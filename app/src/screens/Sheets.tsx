@@ -2,7 +2,7 @@ import { Icon } from '../components/Icon';
 import { Sheet } from '../components/Sheet';
 import { DAYS, DAYS_LONG, weekRange } from '../lib/model';
 import { useApp, type Plan } from '../state';
-import { favLabel } from './Suggesties';
+import { favLabel } from '../components/FilterChips';
 
 export function PromptSheet() {
   const { s, set, byId, evalR, week, applyPlan, lab } = useApp();

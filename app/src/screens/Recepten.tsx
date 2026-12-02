@@ -1,5 +1,6 @@
 import { Fragment } from 'react';
 import { Header, OfflineBanner, SearchField } from '../components/Chrome';
+import { FilterChips, useRecipeFilter } from '../components/FilterChips';
 import { Icon } from '../components/Icon';
 import { IngDot } from '../components/IngDot';
 import { Photo } from '../components/Photo';
@@ -198,10 +199,11 @@ function Detail({ r }: { r: Recipe }) {
 
 function List() {
   const { s, set, evalR, byId, desktop } = useApp();
+  const { pass } = useRecipeFilter();
   const rq = s.rq.trim().toLowerCase();
   const picked = s.picked ? byId.get(s.picked) : undefined;
   const list = s.recipes.filter(
-    (r) => r.id !== s.picked && (!rq || r.t.toLowerCase().includes(rq) || r.ings.some((i) => i.k.includes(rq))),
+    (r) => r.id !== s.picked && pass(r) && (!rq || r.t.toLowerCase().includes(rq) || r.ings.some((i) => i.k.includes(rq))),
   );
   const search = <SearchField id="rq" label="Zoek recept" value={s.rq} placeholder="Zoek op recept of ingrediënt" onChange={(v) => set({ rq: v })} />;
   return (
@@ -216,13 +218,14 @@ function List() {
         </button>
       )}
       {!desktop && search}
+      <FilterChips />
       <OfflineBanner />
-      {rq && list.length === 0 && (
+      {s.recipes.length > 0 && list.length === 0 && (
         <div className="empty-block">
-          <p className="empty-title">Geen recepten voor “{s.rq.trim()}”</p>
-          <p className="empty-text">Nieuwe recepten voeg je toe in Mealie; ze verschijnen hier vanzelf.</p>
-          <button type="button" className="link-btn" onClick={() => set({ rq: '' })}>
-            Zoekterm wissen
+          <p className="empty-title">Geen recepten gevonden</p>
+          <p className="empty-text">Niets past bij je zoekterm en filters. Nieuwe recepten en tags voeg je toe in Mealie; ze verschijnen hier vanzelf.</p>
+          <button type="button" className="link-btn" onClick={() => set({ rq: '', kact: {}, meal: null })}>
+            Zoekterm en filters wissen
           </button>
         </div>
       )}

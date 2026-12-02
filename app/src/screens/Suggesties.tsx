@@ -1,11 +1,11 @@
 import { Header, OfflineBanner, useGoTab } from '../components/Chrome';
+import { FilterChips, useRecipeFilter } from '../components/FilterChips';
 import { Icon } from '../components/Icon';
 import { IngDot, isMissing } from '../components/IngDot';
 import { Photo } from '../components/Photo';
 import { status, toggleIng, type Recipe } from '../lib/model';
 import { useApp } from '../state';
 
-export const favLabel = (key: string) => (key === '__fav' ? 'Favorieten' : key);
 
 export function openPrompt(set: ReturnType<typeof useApp>['set'], id: string) {
   set({ prompt: id, sheetMode: 'choose', conflict: null, moving: null });
@@ -154,16 +154,11 @@ function DetailPane({ sel }: { sel: Card | null }) {
 }
 
 export function Suggesties() {
-  const { s, set, evalR, shownF, meals, favs, desktop } = useApp();
+  const { s, set, evalR, desktop } = useApp();
   const go = useGoTab();
   const haveCount = Object.keys(s.have).length;
   const stapleCount = Object.keys(s.staples).length;
-  const favSet = new Set(favs);
-
-  const meal = s.meal && meals.includes(s.meal) ? s.meal : null;
-
-  const pass = (r: (typeof s.recipes)[number]) =>
-    (!meal || r.tags.includes(meal)) && Object.keys(s.kact).every((key) => (key === '__fav' ? favSet.has(r.id) : r.tags.includes(key)));
+  const { pass } = useRecipeFilter();
 
   const cards: Card[] = s.recipes
     .filter(pass)
@@ -265,47 +260,7 @@ export function Suggesties() {
           <Icon name="gear" size={19} stroke={1.8} />
         </button>
       </Header>
-      {(meals.length > 0 || shownF.length > 0) && (
-        <div role="group" aria-label="Filter suggesties" className="chips">
-          {meals.length > 0 && (
-            <span className="meal-pick">
-              <select aria-label="Soort maaltijd" className={meal ? 'chip on' : 'chip'} value={meal ?? ''} onChange={(ev) => set({ meal: ev.target.value || null })}>
-                <option value="">Alle maaltijden</option>
-                {meals.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-              <span aria-hidden="true" className={meal ? 'meal-chev on' : 'meal-chev'}>
-                <Icon name="chevronDown" size={16} stroke={2.4} />
-              </span>
-            </span>
-          )}
-          {shownF.map((key) => {
-            const on = !!s.kact[key];
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={on}
-                className={on ? 'chip on' : 'chip'}
-                onClick={() =>
-                  set((st) => {
-                    const k = { ...st.kact };
-                    if (k[key]) delete k[key];
-                    else k[key] = true;
-                    return { kact: k };
-                  })
-                }
-              >
-                {key === '__fav' && <Icon name="heart" size={15} stroke={2.2} />}
-                {favLabel(key)}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <FilterChips />
       {!noCache && <OfflineBanner />}
       {desktop ? (
         <div className="sug-cols">
