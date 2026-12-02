@@ -2211,6 +2211,100 @@ p {
 .app-desk .connect-body {
   padding: 24px 28px 30px;
 }
+
+/* split layout: the phone hero becomes a panel next to the form */
+.app-desk .connect-scroll {
+  padding: 0;
+}
+.app-desk .connect-card.connect-split {
+  max-width: none;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(460px, 1fr);
+  min-height: 100%;
+}
+.connect-panel {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 40px 48px 48px;
+  min-height: 560px;
+}
+.app-desk .connect-panel .connect-hero {
+  position: absolute;
+  inset: 0;
+  height: auto;
+}
+.app-desk .connect-panel .connect-hero svg {
+  height: 100%;
+}
+.connect-panel .connect-brand {
+  top: 40px;
+  left: 48px;
+  bottom: auto;
+  font-size: 15px;
+  gap: 10px;
+}
+.connect-pitch {
+  position: relative;
+  max-width: 460px;
+  padding: 28px;
+  border-radius: 22px;
+  background: rgba(20, 17, 15, 0.72);
+  backdrop-filter: blur(12px);
+}
+.connect-pitch .display-28 {
+  margin: 0 0 18px;
+}
+.connect-pitch ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.connect-pitch li {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.pitch-ic {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(20, 17, 15, 0.7);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pitch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #d9cec2;
+}
+.pitch-text strong {
+  font-size: 15px;
+  color: var(--text);
+}
+.app-desk .connect-form {
+  width: 100%;
+  max-width: 420px;
+  margin: auto;
+  padding: 40px 0;
+}
+.app-desk .connect-split {
+  background: var(--surface);
+}
 .app-desk .screen-col {
   max-width: 880px;
   margin: 0 auto;

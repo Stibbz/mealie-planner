@@ -33,8 +33,38 @@ function Hero() {
   );
 }
 
+const PITCH = [
+  { icon: 'jar', title: 'Voorraad', text: 'Vink aan wat je hebt; vaste ingrediënten tellen altijd mee.' },
+  { icon: 'sparkle', title: 'Suggesties', text: 'Je recepten uit Mealie, gesorteerd op wat je al in huis hebt.' },
+  { icon: 'calendar', title: 'Weekplanner', text: 'Plan de week en krijg één boodschappenlijst voor alles wat ontbreekt.' },
+] as const;
+
+function DeskPanel() {
+  return (
+    <div className="connect-panel">
+      <Hero />
+      <div className="connect-pitch">
+        <p className="display-28">Kook met wat je in huis hebt.</p>
+        <ul>
+          {PITCH.map((p) => (
+            <li key={p.title}>
+              <span className="pitch-ic">
+                <Icon name={p.icon} size={20} stroke={2} />
+              </span>
+              <span className="pitch-text">
+                <strong>{p.title}</strong>
+                <span>{p.text}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 export function Connect() {
-  const { s, set, connect } = useApp();
+  const { s, set, connect, desktop } = useApp();
   const [user, setUser] = useState('');
   const [pw, setPw] = useState('');
   const [tok, setTok] = useState('');
@@ -45,12 +75,17 @@ export function Connect() {
   const login = s.auth === 'login';
   return (
     <div className="screen-scroll connect-scroll">
-      <div className="connect-card">
-        <Hero />
-        <form className="connect-body" onSubmit={submit}>
+      <div className={desktop ? 'connect-card connect-split' : 'connect-card'}>
+        {desktop ? <DeskPanel /> : <Hero />}
+        <form className={desktop ? 'connect-body connect-form' : 'connect-body'} onSubmit={submit}>
           <div>
+            {desktop && <p className="eyebrow">Stap 1 van 2</p>}
             <h1 className="display-30">Verbind met je Mealie</h1>
-            <p className="lede">Log in met je Mealie-account. Daarna zie je wat je kunt koken met wat je in huis hebt.</p>
+            <p className="lede">
+              {desktop
+                ? 'Log in met je Mealie-account. Recepten maak en bewerk je in Mealie; deze app leest alleen mee.'
+                : 'Log in met je Mealie-account. Daarna zie je wat je kunt koken met wat je in huis hebt.'}
+            </p>
           </div>
           <div className="stack-16">
             <div>
