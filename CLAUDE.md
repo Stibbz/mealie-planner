@@ -1,6 +1,6 @@
 # mealie-planner (Keukenkast)
 
-Phone-first React/Vite SPA at `mealieplanner.$DOMAINNAME_CLOUD_SERVER`: tick what is in the house, get Mealie recipes ranked by what you can make, plan the week and build a shopping list. Design source: Claude Design canvas "Mealie – Wat kan ik koken?" — the phone frames only. The desktop layout is derived from those phone screens (see Desktop); the canvas's own desktop frames are an older version and are not followed.
+Phone-first React/Vite SPA at `mealieplanner.$DOMAINNAME_CLOUD_SERVER`: tick what is in the house, get Mealie recipes ranked by what you can make, plan the week and build a shopping list. Design source: Claude Design canvas "Mealie – Wat kan ik koken?" — the phone frames lead; desktop is derived from them. The desktop layout is derived from those phone screens (see Desktop); the canvas's own desktop frames are an older version and are not followed.
 
 ## Commands
 - `cd app && npm run dev` — dev server; proxies `/mealie/*` to `VITE_MEALIE_URL` (default `http://localhost:9091`, Mealie's published port) and `/api/state` to `localhost:8080`
@@ -29,12 +29,13 @@ Phone-first React/Vite SPA at `mealieplanner.$DOMAINNAME_CLOUD_SERVER`: tick wha
 - One breakpoint: `desktop` in `src/state.tsx` (`matchMedia('(min-width: 1024px)')`, in the app context). Every screen is the same component; the wide layout is a branch on that flag plus the `.app-desk` section at the end of `styles.css`. Phone CSS is never touched by it.
 - Chrome: `SideNav` (brand, the four tabs, refresh/offline footer) replaces `TabBar`; the content pane scrolls on its own. Search and the page action move into `Header`'s children slot. Toast goes bottom right. Sheets become centred dialogs (close button, Escape; the full-height filter sheet keeps its own "Klaar").
 - Nothing hidden behind a gesture: `SwipeRow` renders a desktop variant where the back panel folds out under the row from a chevron (reusing `state.swipe` as "which row is open") and a one-shot action becomes a trash button at the end of the row. Help texts and aria-labels say "klik", not "veeg". `.list` becomes a grid of cards instead of one panel.
+- Connect is a split layout on desktop (pitch panel + form, "Stap 1 van 2"); the phone keeps the hero card.
 - Per tab: Voorraad is a multi-column ingredient grid; Suggesties puts the card grid next to a sticky pane holding the opened recipe (its own scroll — do not drop that, the pane is taller than the viewport); Recepten shows ingredients beside the steps and a 4-up tile grid; Weekplanner drops the segmented control and shows the week plan and the shopping list side by side.
 - Checking a change: there is no Mealie in the sandbox, so seed `keukenkast:v1` + `keukenkast:recipes:v1` in localStorage, serve `app/dist` and screenshot with the playwright-core under `ha-dashboard/.ds-sync/node_modules` (`~/.cache/ms-playwright/chromium_headless_shell-1243`, `--no-sandbox --disable-dev-shm-usage --disable-gpu`, one page that is resized — a second `newPage` crashes the browser).
 
 ## Open items
 - **Check the tagging agent's results.** The design's filter tags (Kip, Gehakt, Vegetarisch, Snel, Eiwitrijk, Koolhydraatarm) are being created in Mealie and assigned to recipes by a separate agent session (started 2026-11-29). Once it is done, check the tags and their recipe counts in Mealie, then decide whether to restore the design's filter behaviour that was left out because those tags did not exist yet:
-  - Default chips: those six tags plus Favorieten (now: the 5 most-used tags that are not meal types + Favorieten, `shownF` in `src/state.tsx`). Meal-type tags (`MEAL_TYPES` in `src/lib/model.ts`) are never chips: Suggesties has a single-select dropdown for them, default `Hoofdgerecht`, not persisted.
+  - Default chips: those six tags plus Favorieten (now: the 5 most-used tags that are not meal types + Favorieten, `shownF` in `src/state.tsx`). Suggesties and Recepten share one filter state (`FilterChips`/`useRecipeFilter` in `src/components/FilterChips.tsx`). Meal-type tags (`MEAL_TYPES` in `src/lib/model.ts`) are never chips: Suggesties has a single-select dropdown for them, default `Hoofdgerecht`, not persisted.
   - Kip / Gehakt / Vegetarisch are mutually exclusive: picking one turns the others off (`PROT` in the design).
   - The Vegetarisch chip is labelled "Vega" (`favLabel` in `src/screens/Suggesties.tsx`).
 
