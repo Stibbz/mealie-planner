@@ -1,0 +1,161 @@
+import { useRef } from 'react';
+import { Header, OfflineBanner, SearchField } from '../components/Chrome';
+import { Icon } from '../components/Icon';
+import { SwipeRow } from '../components/SwipeRow';
+import { baseDays, daysLeft, extendIng, status, TIERS, toggleIng, withDays } from '../lib/model';
+import { useApp } from '../state';
+
+export function Voorraad() {
+  const app = useApp();
+  const { s, set, say, snap, foods, lab, desktop } = app;
+
+  const setStaple = (k: string, on: boolean) => {
+    const undo = snap();
+    set((st) => {
+      const staples = { ...st.staples };
+      const have = { ...st.have };
+      const extra = { ...st.extra };
+      const out = { ...st.out };
+      if (on) {
+        staples[k] = true;
+        delete have[k];
+        delete extra[k];
+      } else delete staples[k];
+      delete out[k];
+      return { staples, have, extra, out, swipe: null };
+    });
+    say(lab(k) + (on ? ' staat nu bij Altijd in huis' : ' is niet meer Altijd in huis'), undo);
+  };
+
+  const setDays = (k: string, days: number) => set((st) => ({ life: withDays(st.life, k, days) }));
+
+  const rankUsage = useRef(s.usage);
+  const extend = (k: string) => {
+    const undo = snap();
+    const next = extendIng(app.s, k);
+    set(next);
+    say(`${lab(k)}: ${daysLeft({ ...app.s, ...next }, k)} in huis`, undo);
+  };
+
+  const q = s.q.trim().toLowerCase();
+  const ranked = foods
+    .map((f) => ({ f, score: f.n + (rankUsage.current[f.k] ?? 0) * 6 }))
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.f)
+    .filter((f) => !q || f.label.toLowerCase().includes(q));
+
+  const haveCount = Object.keys(s.have).length;
+  const stapleCount = Object.keys(s.staples).length;
+  const tabIndex = desktop ? undefined : -1;
+  const search = <SearchField id="vq" label="Zoek in voorraad" value={s.q} placeholder="Zoek ingrediënt" onChange={(v) => set({ q: v, swipe: null })} />;
+
+  return (
+    <div className="tab-scroll">
+      <Header title="Voorraad" sub={`${haveCount} in huis · ${stapleCount} altijd in huis`}>{desktop && search}</Header>
+      {!desktop && search}
+      <OfflineBanner />
+      {s.loading && foods.length === 0 && <p className="empty-card">Ingrediënten ophalen uit Mealie…</p>}
+      {!s.loading && ranked.length === 0 && q && (
+        <p className="empty-card">Geen ingrediënt gevonden voor “{s.q.trim()}”. De lijst komt uit de recepten in Mealie.</p>
+      )}
+      {ranked.length > 0 && (
+        <ul className="list">
+          {ranked.map((f) => {
+            const k = f.k;
+            const st = status(s, k);
+            const isS = !!s.staples[k];
+            const subA = st === 'have' ? 'In huis' : st === 'altijd' ? 'Altijd in huis' : st === 'op' ? 'Op' : `in ${f.n} ${f.n === 1 ? 'recept' : 'recepten'}`;
+            const subB = st === 'have' ? ' · ' + daysLeft(s, k) : st === 'op' ? ' · staat op je boodschappenlijst' : '';
+            const word = st === 'have' ? 'in huis' : st === 'altijd' ? 'altijd in huis' : st === 'op' ? 'op' : 'niet in huis';
+            return (
+              <SwipeRow
+                key={k}
+                id={'v:' + k}
+                className="row-btn row-58 vrow-main"
+                ariaLabel={
+                  desktop
+                    ? `${f.label}: ${word}. Klik om te wisselen.`
+                    : `${f.label}: ${word}. Tik om te wisselen, houd ingedrukt voor Altijd in huis.`
+                }
+                openWidth={300}
+                back={
+                  <>
+                    <button type="button" tabIndex={tabIndex} className="sp-btn" style={{ width: 36 }} aria-label={`${f.label}: een dag korter`} onClick={() => setDays(k, baseDays(s, k) - 1)}>
+                      <b>−</b>
+                    </button>
+                    <span className="sp-days" aria-hidden="true">
+                      {baseDays(s, k)} d
+                    </span>
+                    <button type="button" tabIndex={tabIndex} className="sp-btn" style={{ width: 36 }} aria-label={`${f.label}: een dag langer`} onClick={() => setDays(k, baseDays(s, k) + 1)}>
+                      <b>+</b>
+                    </button>
+                    {TIERS.map((t) => (
+                      <button
+                        key={t.label}
+                        type="button"
+                        tabIndex={tabIndex}
+                        className={baseDays(s, k) === t.days ? 'sp-btn on' : 'sp-btn'}
+                        style={{ width: 48 }}
+                        aria-label={`${f.label}: ${t.label.toLowerCase()} op voorraad, ${t.days} dagen`}
+                        onClick={() => setDays(k, t.days)}
+                      >
+                        {t.label}
+                        <b>{t.days}</b>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      tabIndex={tabIndex}
+                      className={isS ? 'sp-btn on' : 'sp-btn'}
+                      style={{ width: 44 }}
+                      aria-label={isS ? `${f.label}: niet meer altijd in huis` : `${f.label}: altijd in huis maken`}
+                      aria-pressed={isS}
+                      onClick={() => setStaple(k, !isS)}
+                    >
+                      <Icon name="infinity" size={18} stroke={1.7} />
+                    </button>
+                  </>
+                }
+                onTap={() => {
+                  const before = status(app.s, k);
+                  set((cur) => toggleIng(cur, k));
+                  if (before === 'none' && toggleIng(app.s, k).life !== app.s.life) say(lab(k) + ' ging langer mee dan gedacht, schatting aangepast');
+                  else if (before === 'altijd') say(lab(k) + ' is op en staat op je boodschappenlijst');
+                }}
+                onLongPress={() => setStaple(k, !isS)}
+                trailing={
+                  st === 'have' && (
+                    <button type="button" className="vrow-ext" aria-label={`${f.label}: nog een week in huis houden`} onClick={() => extend(k)}>
+                      + week
+                    </button>
+                  )
+                }
+              >
+                <span aria-hidden="true" className={`dot26 dot-${st}`}>
+                  {st === 'have' && <Icon name="check" size={15} stroke={3} />}
+                  {st === 'altijd' && <Icon name="infinity" size={14} stroke={1.7} />}
+                  {st === 'op' && <Icon name="x" size={14} stroke={3} />}
+                </span>
+                <span className="row-text">
+                  <span className="row-label">{f.label}</span>
+                  <span className="row-sub">
+                    <span className={`sub-${st}`}>{subA}</span>
+                    {subB}
+                  </span>
+                </span>
+              </SwipeRow>
+            );
+          })}
+        </ul>
+      )}
+      <p className="help help-bottom">
+        {desktop ? 'Klik' : 'Tik'} om aan te vinken wat je in huis hebt.{' '}
+        {desktop ? 'Klik op de chevron achter een rij' : 'Veeg naar links'} om te kiezen hoe lang je iets gemiddeld in huis hebt: kort (7 dagen), middel (14) of lang (30), of met + en −
+        per dag. De knop met <span className="text-violet">∞</span>
+        {desktop ? '' : ' (of ingedrukt houden)'} zet het bij Altijd in huis; dat gaat nooit uit. Wat je aanvinkt gaat na die tijd
+        vanzelf uit. Dat is geen houdbaarheidsdatum maar een schatting, zodat je voorraad klopt ook als je iets tussendoor opeet. Met ‘+ week’ houd je het een week langer.
+        De app past de schatting per ingrediënt aan op wat je uitvinkt, verlengt, kookt of snel weer aanvinkt.
+      </p>
+    </div>
+  );
+}

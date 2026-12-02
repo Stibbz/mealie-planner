@@ -1,0 +1,23 @@
+# Ignore everything by default (house convention -- see evtrip/.gitignore)
+*
+
+!.gitignore
+!docker-compose.*
+!*.md
+
+# App source, but never node_modules or the build output
+!app/
+app/*
+!app/Dockerfile
+!app/.dockerignore
+!app/package.json
+!app/package-lock.json
+!app/tsconfig.json
+!app/vite.config.ts
+!app/index.html
+!app/src/
+!app/src/**
+!app/server/
+!app/server/**
+!app/public/
+!app/public/**

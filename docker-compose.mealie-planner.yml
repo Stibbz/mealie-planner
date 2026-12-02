@@ -1,0 +1,38 @@
+services:
+  mealie-planner:
+    build:
+      context: ${USERDIR}/Docker/mealie-planner/app
+    container_name: mealie-planner
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      # Household and account state; must exist and be writable by PUID.
+      - ${USERDIR}/Docker/mealie-planner/data:/data
+    environment:
+      # /mealie/* is proxied to this address, so the browser never calls Mealie cross-origin.
+      # The browser sends its own Mealie token; this container holds no credentials.
+      MEALIE_URL: http://mealie:9000
+      # Used for "Openen in Mealie" links and as the default server on the connect screen.
+      MEALIE_PUBLIC_URL: https://mealie.$DOMAINNAME_CLOUD_SERVER
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - external
+    labels:
+      - "traefik.enable=true"
+      ## HTTP Routers
+      - "traefik.http.routers.mealie-planner-rtr.entrypoints=websecure"
+      - "traefik.http.routers.mealie-planner-rtr.rule=Host(`mealieplanner.$DOMAINNAME_CLOUD_SERVER`)"
+      ## Middlewares
+      - "traefik.http.routers.mealie-planner-rtr.middlewares=chain-authentik@file"
+      ## HTTP Services
+      - "traefik.http.routers.mealie-planner-rtr.service=mealie-planner-svc"
+      - "traefik.http.services.mealie-planner-svc.loadbalancer.server.port=8080"
+
+# sudo docker compose up -d --build mealie-planner

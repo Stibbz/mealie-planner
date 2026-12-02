@@ -1,0 +1,277 @@
+import { createHash } from 'node:crypto';
+import { createReadStream, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import { dirname, extname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const required = (name) => {
+  const v = process.env[name];
+  if (!v) {
+    console.error(`${name} is required`);
+    process.exit(1);
+  }
+  return v.replace(/\/+$/, '');
+};
+
+const MEALIE = new URL(required('MEALIE_URL'));
+const MEALIE_PUBLIC_URL = required('MEALIE_PUBLIC_URL');
+const PORT = Number(process.env.PORT ?? 8080);
+const DATA_DIR = resolve(process.env.DATA_DIR ?? '/data');
+const STATIC_DIR = resolve(process.env.STATIC_DIR ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'dist'));
+
+const PROXY_LIMIT = 2 * 1024 * 1024;
+const STATE_LIMIT = 256 * 1024;
+const SELF_TTL = 60_000;
+
+const upstream = MEALIE.protocol === 'https:' ? https : http;
+const basePath = MEALIE.pathname.replace(/\/+$/, '');
+
+mkdirSync(DATA_DIR, { recursive: true });
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function sendJson(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+// ---------- who is asking ----------
+
+const selves = new Map();
+
+async function whoAmI(authorization) {
+  if (!authorization?.startsWith('Bearer ')) throw new HttpError(401, 'missing token');
+  const key = createHash('sha256').update(authorization).digest('hex');
+  const hit = selves.get(key);
+  if (hit && hit.until > Date.now()) return hit.self;
+
+  let res;
+  try {
+    res = await fetch(`${MEALIE.origin}${basePath}/api/users/self`, {
+      headers: { Authorization: authorization, Accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new HttpError(502, 'mealie unreachable');
+  }
+  if (res.status === 401 || res.status === 403) throw new HttpError(401, 'invalid token');
+  if (!res.ok) throw new HttpError(502, `mealie answered ${res.status}`);
+  const user = await res.json();
+  // These become file names.
+  const safe = (v) => typeof v === 'string' && /^[0-9a-f-]{8,64}$/i.test(v);
+  if (!safe(user.id) || !safe(user.householdId)) throw new HttpError(502, 'unexpected user response');
+
+  const self = { userId: user.id, householdId: user.householdId };
+  for (const [k, v] of selves) if (v.until <= Date.now()) selves.delete(k);
+  selves.set(key, { self, until: Date.now() + SELF_TTL });
+  return self;
+}
+
+// ---------- state ----------
+
+const isFlag = (v) => v === true;
+const isNumber = (v) => Number.isFinite(v);
+
+const HOUSEHOLD = {
+  staples: { map: isFlag },
+  have: { map: isNumber },
+  out: { map: isFlag },
+  usage: { map: isNumber },
+  life: { map: isNumber },
+  extra: { map: isNumber },
+  gone: { map: isNumber },
+  bought: { map: isFlag },
+  dismissed: { map: isFlag },
+  picked: { value: (v) => v === null || typeof v === 'string' },
+  onboarded: { value: (v) => typeof v === 'boolean' },
+};
+const USER = {
+  shownF: { value: (v) => v === null || (Array.isArray(v) && v.every((x) => typeof x === 'string')) },
+};
+
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function read(file) {
+  try {
+    return JSON.parse(readFileSync(join(DATA_DIR, file), 'utf8'));
+  } catch (e) {
+    // A damaged file must fail loudly rather than be overwritten with an empty one.
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+function write(file, data) {
+  const target = join(DATA_DIR, file);
+  writeFileSync(target + '.tmp', JSON.stringify(data), { flush: true });
+  renameSync(target + '.tmp', target);
+}
+
+// Map fields merge per key (null removes), so two people changing different
+// items never overwrite each other.
+function merge(file, schema, patch) {
+  const fields = Object.keys(schema).filter((f) => Object.hasOwn(patch, f));
+  if (!fields.length) return;
+  const data = read(file) ?? {};
+  for (const f of fields) {
+    const rule = schema[f];
+    const v = patch[f];
+    if (rule.value) {
+      if (!rule.value(v)) throw new HttpError(400, `bad value for ${f}`);
+      data[f] = v;
+      continue;
+    }
+    if (!isObject(v)) throw new HttpError(400, `bad value for ${f}`);
+    const map = { ...data[f] };
+    for (const [k, x] of Object.entries(v)) {
+      if (k === '__proto__') continue;
+      if (x === null) delete map[k];
+      else if (rule.map(x)) map[k] = x;
+      else throw new HttpError(400, `bad value in ${f}`);
+    }
+    data[f] = map;
+  }
+  write(file, data);
+}
+
+async function readBody(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit) throw new HttpError(413, 'body too large');
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function state(req, res) {
+  if (req.method !== 'GET' && req.method !== 'PATCH') throw new HttpError(405, 'method not allowed');
+  const { userId, householdId } = await whoAmI(req.headers.authorization);
+  const householdFile = `household-${householdId}.json`;
+  const userFile = `user-${userId}.json`;
+  if (req.method === 'PATCH') {
+    let patch;
+    try {
+      patch = JSON.parse(await readBody(req, STATE_LIMIT));
+    } catch (e) {
+      throw e instanceof HttpError ? e : new HttpError(400, 'invalid json');
+    }
+    if (!isObject(patch)) throw new HttpError(400, 'invalid patch');
+    merge(householdFile, HOUSEHOLD, patch);
+    merge(userFile, USER, patch);
+  }
+  sendJson(res, 200, { userId, householdId, household: read(householdFile), user: read(userFile) });
+}
+
+// ---------- Mealie passthrough ----------
+
+// The browser supplies its own Bearer token; this server holds no credentials.
+function proxy(req, res) {
+  if (Number(req.headers['content-length'] ?? 0) > PROXY_LIMIT) throw new HttpError(413, 'body too large');
+  const headers = { ...req.headers, host: MEALIE.host, 'x-real-ip': req.socket.remoteAddress ?? '' };
+  delete headers.connection;
+  const out = upstream.request(
+    {
+      protocol: MEALIE.protocol,
+      hostname: MEALIE.hostname,
+      port: MEALIE.port,
+      method: req.method,
+      path: basePath + req.url.slice('/mealie'.length),
+      headers,
+      timeout: 60_000,
+    },
+    (from) => {
+      res.writeHead(from.statusCode ?? 502, from.headers);
+      from.pipe(res);
+      from.on('error', () => res.destroy());
+    },
+  );
+  out.on('timeout', () => out.destroy(new Error('timeout')));
+  out.on('error', () => {
+    if (res.headersSent) res.destroy();
+    else sendJson(res, 502, { error: 'mealie unreachable' });
+  });
+  let size = 0;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size > PROXY_LIMIT) out.destroy(new Error('body too large'));
+  });
+  res.on('close', () => {
+    if (!res.writableFinished) out.destroy();
+  });
+  req.pipe(out);
+}
+
+// ---------- static app ----------
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+const isFile = (p) => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
+function serveStatic(req, res, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method not allowed');
+  let file;
+  try {
+    file = resolve(STATIC_DIR, '.' + decodeURIComponent(pathname));
+  } catch {
+    throw new HttpError(400, 'bad path');
+  }
+  const asset = pathname.startsWith('/assets/');
+  if (!file.startsWith(STATIC_DIR + sep) || !isFile(file)) {
+    if (asset) throw new HttpError(404, 'not found');
+    file = join(STATIC_DIR, 'index.html');
+  }
+  res.writeHead(200, {
+    'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
+    'Content-Length': statSync(file).size,
+    'Cache-Control': asset ? 'public, max-age=31536000, immutable' : 'no-store, no-cache, must-revalidate',
+  });
+  if (req.method === 'HEAD') res.end();
+  else createReadStream(file).on('error', () => res.destroy()).pipe(res);
+}
+
+// ---------- server ----------
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const pathname = (req.url ?? '/').split('?')[0];
+    if (pathname.startsWith('/mealie/')) proxy(req, res);
+    else if (pathname === '/api/state') await state(req, res);
+    else if (pathname === '/config.json') sendJson(res, 200, { mealieUrl: MEALIE_PUBLIC_URL });
+    else serveStatic(req, res, pathname);
+  } catch (e) {
+    const status = e instanceof HttpError ? e.status : 500;
+    if (status === 500) console.error(e);
+    if (res.headersSent) res.destroy();
+    else sendJson(res, status, { error: e instanceof HttpError ? e.message : 'internal error' });
+  }
+});
+
+server.listen(PORT, () => console.log(`mealie-planner listening on :${PORT}`));
+
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(0));
