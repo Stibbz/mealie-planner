@@ -126,7 +126,7 @@ export function Voorraad() {
                 trailing={
                   st === 'have' && (
                     <button type="button" className="vrow-ext" aria-label={`${f.label}: nog een week in huis houden`} onClick={() => extend(k)}>
-                      + week
+                      +1w
                     </button>
                   )
                 }
@@ -153,7 +153,7 @@ export function Voorraad() {
         {desktop ? 'Klik op de chevron achter een rij' : 'Veeg naar links'} om te kiezen hoe lang je iets gemiddeld in huis hebt: kort (7 dagen), middel (14) of lang (30), of met + en −
         per dag. De knop met <span className="text-violet">∞</span>
         {desktop ? '' : ' (of ingedrukt houden)'} zet het bij Altijd in huis; dat gaat nooit uit. Wat je aanvinkt gaat na die tijd
-        vanzelf uit. Dat is geen houdbaarheidsdatum maar een schatting, zodat je voorraad klopt ook als je iets tussendoor opeet. Met ‘+ week’ houd je het een week langer.
+        vanzelf uit. Dat is geen houdbaarheidsdatum maar een schatting, zodat je voorraad klopt ook als je iets tussendoor opeet. Met ‘+1w’ houd je het een week langer.
         De app past de schatting per ingrediënt aan op wat je uitvinkt, verlengt, kookt of snel weer aanvinkt.
       </p>
     </div>
