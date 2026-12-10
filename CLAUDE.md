@@ -18,7 +18,7 @@ Phone-first React/Vite SPA at `mealieplanner.$DOMAINNAME_CLOUD_SERVER`: tick wha
 
 ## State and sync
 - `GET`/`PATCH /api/state`: the server resolves the Bearer token with Mealie's `/api/users/self` (cached 60 s) and reads/writes `data/household-<id>.json` and `data/user-<id>.json`. `data/` must be writable by `PUID`.
-- Per household: pantry (`have` expires after 7 days, `staples` = Altijd in huis, `out` = staple that ran out), usage counts, chosen recipe, bought/dismissed shopping items, onboarding done. Per account: shown filter chips (`shownF`). Per device only: server address and token. Nothing of this is written to Mealie.
+- Per household: pantry (`have` expires after 7 days, `staples` = Meestal in huis, `out` = staple that ran out), usage counts, chosen recipe, bought/dismissed shopping items, onboarding done. Per account: shown filter chips (`shownF`). Per device only: server address and token. Nothing of this is written to Mealie.
 - Patches are per key (`null` removes), so concurrent edits to different items both survive; same item = last write wins.
 - localStorage keeps a working copy plus `syncBase` (server state last seen); the difference is what still has to be sent, which covers offline edits. Merge rules are in `src/lib/shared.ts`. Sync runs after changes, on focus and every 30 s.
 - First contact of a device with a household merges both sides (server wins on conflicts). Data of another household is discarded, never uploaded.

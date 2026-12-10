@@ -2,7 +2,7 @@ import type { Status } from '../lib/model';
 import { Icon } from './Icon';
 
 // Status chip in front of a recipe ingredient: green check (in huis), violet
-// infinity (altijd in huis), red plus/x (ontbreekt / op), dashed (optioneel).
+// infinity (meestal in huis), red plus/x (ontbreekt / op), dashed (optioneel).
 export function IngDot({ st, opt }: { st: Status; opt: boolean }) {
   const miss = st === 'none' || st === 'op';
   if (opt && miss)

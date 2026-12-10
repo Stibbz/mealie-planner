@@ -19,8 +19,8 @@ export function Staples() {
       <div className="screen-scroll">
         <div className="staples-head">
           <p className="eyebrow">Stap 2 van 2</p>
-          <h1 className="display-30">Wat heb je altijd in huis?</h1>
-          <p className="lede">De meest gebruikte ingrediënten uit je recepten. Wat je hier aanvinkt, telt altijd mee en verloopt nooit.</p>
+          <h1 className="display-30">Wat heb je meestal in huis?</h1>
+          <p className="lede">De meest gebruikte ingrediënten uit je recepten. Wat je hier aanvinkt, telt altijd mee tot je het als op markeert.</p>
         </div>
         <ul className="list list-staples">
           {foods.slice(0, 24).map((f) => {
@@ -61,7 +61,7 @@ export function Staples() {
       </div>
       <div className="footer-bar">
         <button type="button" className="btn-primary btn-52" onClick={() => finish({ ...s.onb })}>
-          {n === 0 ? 'Klaar' : `Klaar · ${n} altijd in huis`}
+          {n === 0 ? 'Klaar' : `Klaar · ${n} meestal in huis`}
         </button>
         <button type="button" className="btn-text btn-44" onClick={() => finish({})}>
           Overslaan

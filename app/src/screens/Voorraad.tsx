@@ -24,7 +24,7 @@ export function Voorraad() {
       delete out[k];
       return { staples, have, extra, out, swipe: null };
     });
-    say(lab(k) + (on ? ' staat nu bij Altijd in huis' : ' is niet meer Altijd in huis'), undo);
+    say(lab(k) + (on ? ' staat nu bij Meestal in huis' : ' is niet meer Meestal in huis'), undo);
   };
 
   const setDays = (k: string, days: number) => set((st) => ({ life: withDays(st.life, k, days) }));
@@ -51,7 +51,7 @@ export function Voorraad() {
 
   return (
     <div className="tab-scroll">
-      <Header title="Voorraad" sub={`${haveCount} in huis · ${stapleCount} altijd in huis`}>{desktop && search}</Header>
+      <Header title="Voorraad" sub={`${haveCount} op voorraad · ${stapleCount} meestal in huis`}>{desktop && search}</Header>
       {!desktop && search}
       <OfflineBanner />
       {s.loading && foods.length === 0 && <p className="empty-card">Ingrediënten ophalen uit Mealie…</p>}
@@ -64,9 +64,9 @@ export function Voorraad() {
             const k = f.k;
             const st = status(s, k);
             const isS = !!s.staples[k];
-            const subA = st === 'have' ? 'In huis' : st === 'altijd' ? 'Altijd in huis' : st === 'op' ? 'Op' : `in ${f.n} ${f.n === 1 ? 'recept' : 'recepten'}`;
+            const subA = st === 'have' ? 'In huis' : st === 'altijd' ? 'Meestal in huis' : st === 'op' ? 'Op' : `in ${f.n} ${f.n === 1 ? 'recept' : 'recepten'}`;
             const subB = st === 'have' ? ' · ' + daysLeft(s, k) : st === 'op' ? ' · staat op je boodschappenlijst' : '';
-            const word = st === 'have' ? 'in huis' : st === 'altijd' ? 'altijd in huis' : st === 'op' ? 'op' : 'niet in huis';
+            const word = st === 'have' ? 'in huis' : st === 'altijd' ? 'meestal in huis' : st === 'op' ? 'op' : 'niet in huis';
             return (
               <SwipeRow
                 key={k}
@@ -75,7 +75,7 @@ export function Voorraad() {
                 ariaLabel={
                   desktop
                     ? `${f.label}: ${word}. Klik om te wisselen.`
-                    : `${f.label}: ${word}. Tik om te wisselen, houd ingedrukt voor Altijd in huis.`
+                    : `${f.label}: ${word}. Tik om te wisselen, houd ingedrukt voor Meestal in huis.`
                 }
                 openWidth={300}
                 back={
@@ -108,7 +108,7 @@ export function Voorraad() {
                       tabIndex={tabIndex}
                       className={isS ? 'sp-btn on' : 'sp-btn'}
                       style={{ width: 44 }}
-                      aria-label={isS ? `${f.label}: niet meer altijd in huis` : `${f.label}: altijd in huis maken`}
+                      aria-label={isS ? `${f.label}: niet meer meestal in huis` : `${f.label}: meestal in huis maken`}
                       aria-pressed={isS}
                       onClick={() => setStaple(k, !isS)}
                     >
@@ -152,7 +152,7 @@ export function Voorraad() {
         {desktop ? 'Klik' : 'Tik'} om aan te vinken wat je in huis hebt.{' '}
         {desktop ? 'Klik op de chevron achter een rij' : 'Veeg naar links'} om te kiezen hoe lang je iets gemiddeld in huis hebt: kort (7 dagen), middel (14) of lang (30), of met + en −
         per dag. De knop met <span className="text-violet">∞</span>
-        {desktop ? '' : ' (of ingedrukt houden)'} zet het bij Altijd in huis; dat gaat nooit uit. Wat je aanvinkt gaat na die tijd
+        {desktop ? '' : ' (of ingedrukt houden)'} zet het bij Meestal in huis; dat gaat niet vanzelf uit. Wat je aanvinkt gaat na die tijd
         vanzelf uit. Dat is geen houdbaarheidsdatum maar een schatting, zodat je voorraad klopt ook als je iets tussendoor opeet. Met ‘+1w’ houd je het een week langer.
         De app past de schatting per ingrediënt aan op wat je uitvinkt, verlengt, kookt of snel weer aanvinkt.
       </p>

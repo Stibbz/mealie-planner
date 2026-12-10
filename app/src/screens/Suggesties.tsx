@@ -254,7 +254,7 @@ export function Suggesties() {
     <div className="tab-scroll">
       <Header
         title="Suggesties"
-        sub={haveCount === 0 ? `Op basis van je ${stapleCount} vaste ingrediënten` : `Op basis van ${haveCount} in huis + ${stapleCount} altijd`}
+        sub={haveCount === 0 ? `Op basis van je ${stapleCount} vaste ingrediënten` : `Op basis van ${haveCount} in huis + ${stapleCount} meestal`}
       >
         <button type="button" className="hdr-icon" aria-label="Filters instellen" aria-haspopup="dialog" onClick={() => set({ fset: true })}>
           <Icon name="gear" size={19} stroke={1.8} />
