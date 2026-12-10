@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { Header, OfflineBanner, SearchField } from '../components/Chrome';
+import { Header, OfflineBanner, Toolbar } from '../components/Chrome';
 import { FilterChips, useRecipeFilter } from '../components/FilterChips';
 import { Icon } from '../components/Icon';
 import { IngDot } from '../components/IngDot';
@@ -205,20 +205,34 @@ function List() {
   const list = s.recipes.filter(
     (r) => r.id !== s.picked && pass(r) && (!rq || r.t.toLowerCase().includes(rq) || r.ings.some((i) => i.k.includes(rq))),
   );
-  const search = <SearchField id="rq" label="Zoek recept" value={s.rq} placeholder="Zoek op recept of ingrediënt" onChange={(v) => set({ rq: v })} />;
+  if (s.rsort === 'naam') list.sort((a, b) => a.t.localeCompare(b.t, 'nl'));
+  else if (s.rsort === 'ontbreekt') list.sort((a, b) => evalR(a).missing.length - evalR(b).missing.length || a.t.localeCompare(b.t, 'nl'));
+  else if (s.rsort === 'tijd') list.sort((a, b) => (a.min ?? Infinity) - (b.min ?? Infinity) || a.t.localeCompare(b.t, 'nl'));
   return (
     <>
-      <Header title="Recepten" sub={desktop ? `${s.recipes.length} recepten in Mealie` : undefined}>
-        {desktop && search}
-      </Header>
+      <Header title="Recepten" sub={desktop ? `${s.recipes.length} recepten in Mealie` : undefined} />
       {picked && (
         <button type="button" className="back-banner" onClick={() => set({ view: picked.id })}>
           <Icon name="chevronLeft" size={18} stroke={2.4} />
           <span className="ellipsis">Terug naar {picked.t}</span>
         </button>
       )}
-      {!desktop && search}
       <FilterChips />
+      <Toolbar
+        id="rq"
+        label="Zoek recept"
+        value={s.rq}
+        placeholder="Zoek op recept of ingrediënt"
+        onChange={(v) => set({ rq: v })}
+        sort={s.rsort}
+        sorts={[
+          ['standaard', 'standaard'],
+          ['naam', 'naam'],
+          ['ontbreekt', 'minst ontbrekend'],
+          ['tijd', 'bereidingstijd'],
+        ]}
+        onSort={(v) => set({ rsort: v })}
+      />
       <OfflineBanner />
       {s.recipes.length > 0 && list.length === 0 && (
         <div className="empty-block">

@@ -1,8 +1,8 @@
 import { useRef } from 'react';
-import { Header, OfflineBanner, SearchField } from '../components/Chrome';
+import { Header, OfflineBanner, Toolbar } from '../components/Chrome';
 import { Icon } from '../components/Icon';
 import { SwipeRow } from '../components/SwipeRow';
-import { baseDays, daysLeft, extendIng, status, TIERS, toggleIng, withDays } from '../lib/model';
+import { baseDays, daysLeft, daysLeftN, extendIng, status, TIERS, toggleIng, withDays } from '../lib/model';
 import { useApp } from '../state';
 
 export function Voorraad() {
@@ -38,21 +38,43 @@ export function Voorraad() {
   };
 
   const q = s.q.trim().toLowerCase();
+  const statusRank = (k: string) => {
+    const t = status(s, k);
+    return t === 'have' ? 0 : t === 'altijd' ? 1 : t === 'op' ? 2 : 3;
+  };
+  const byName = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label, 'nl');
   const ranked = foods
     .map((f) => ({ f, score: f.n + (rankUsage.current[f.k] ?? 0) * 6 }))
     .sort((a, b) => b.score - a.score)
     .map((x) => x.f)
     .filter((f) => !q || f.label.toLowerCase().includes(q));
+  if (s.vsort === 'naam') ranked.sort(byName);
+  else if (s.vsort === 'status') ranked.sort((a, b) => statusRank(a.k) - statusRank(b.k) || byName(a, b));
+  else if (s.vsort === 'dagen')
+    ranked.sort((a, b) => (status(s, a.k) === 'have' ? daysLeftN(s, a.k) : Infinity) - (status(s, b.k) === 'have' ? daysLeftN(s, b.k) : Infinity) || byName(a, b));
 
   const haveCount = Object.keys(s.have).length;
   const stapleCount = Object.keys(s.staples).length;
   const tabIndex = desktop ? undefined : -1;
-  const search = <SearchField id="vq" label="Zoek in voorraad" value={s.q} placeholder="Zoek ingrediënt" onChange={(v) => set({ q: v, swipe: null })} />;
 
   return (
     <div className="tab-scroll">
-      <Header title="Voorraad" sub={`${haveCount} op voorraad · ${stapleCount} meestal in huis`}>{desktop && search}</Header>
-      {!desktop && search}
+      <Header title="Voorraad" sub={`${haveCount} op voorraad · ${stapleCount} meestal in huis`} />
+      <Toolbar
+        id="vq"
+        label="Zoek in voorraad"
+        value={s.q}
+        placeholder="Zoek ingrediënt"
+        onChange={(v) => set({ q: v, swipe: null })}
+        sort={s.vsort}
+        sorts={[
+          ['gebruik', 'meest gebruikt'],
+          ['naam', 'naam'],
+          ['status', 'op voorraad eerst'],
+          ['dagen', 'bijna op'],
+        ]}
+        onSort={(v) => set({ vsort: v })}
+      />
       <OfflineBanner />
       {s.loading && foods.length === 0 && <p className="empty-card">Ingrediënten ophalen uit Mealie…</p>}
       {!s.loading && ranked.length === 0 && q && (

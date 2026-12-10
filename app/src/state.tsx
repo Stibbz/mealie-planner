@@ -37,6 +37,10 @@ export interface State extends Saved {
   meal: string | null;
   q: string;
   rq: string;
+  sq: string;
+  vsort: string;
+  ssort: string;
+  rsort: string;
   serv: number | null;
   steps: Record<number, true>;
   toast: string | null;
@@ -99,6 +103,10 @@ function initial(): State {
     meal: DEFAULT_MEAL,
     q: '',
     rq: '',
+    sq: '',
+    vsort: 'gebruik',
+    ssort: 'match',
+    rsort: 'standaard',
     serv: null,
     steps: {},
     toast: null,

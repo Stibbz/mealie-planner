@@ -1,4 +1,4 @@
-import { Header, OfflineBanner, useGoTab } from '../components/Chrome';
+import { Header, OfflineBanner, Toolbar, useGoTab } from '../components/Chrome';
 import { FilterChips, useRecipeFilter } from '../components/FilterChips';
 import { Icon } from '../components/Icon';
 import { IngDot, isMissing } from '../components/IngDot';
@@ -160,17 +160,21 @@ export function Suggesties() {
   const stapleCount = Object.keys(s.staples).length;
   const { pass } = useRecipeFilter();
 
+  const sq = s.sq.trim().toLowerCase();
+  const byTitle = (a: Card, b: Card) => a.r.t.localeCompare(b.r.t, 'nl');
+  const order: Record<string, (a: Card, b: Card) => number> = {
+    match: (a, b) =>
+      (a.r.id === s.picked ? -1 : 0) - (b.r.id === s.picked ? -1 : 0) || a.e.missing.length - b.e.missing.length || b.e.used - a.e.used || byTitle(a, b),
+    naam: byTitle,
+    tijd: (a, b) => (a.r.min ?? Infinity) - (b.r.min ?? Infinity) || byTitle(a, b),
+    inhuis: (a, b) => b.e.haveN - a.e.haveN || byTitle(a, b),
+  };
   const cards: Card[] = s.recipes
     .filter(pass)
+    .filter((r) => !sq || r.t.toLowerCase().includes(sq) || r.ings.some((i) => i.k.includes(sq) || i.label.toLowerCase().includes(sq)))
     .map((r) => ({ r, e: evalR(r) }))
     .filter((x) => x.e.req.length > 0)
-    .sort(
-      (a, b) =>
-        (a.r.id === s.picked ? -1 : 0) - (b.r.id === s.picked ? -1 : 0) ||
-        a.e.missing.length - b.e.missing.length ||
-        b.e.used - a.e.used ||
-        a.r.t.localeCompare(b.r.t, 'nl'),
-    );
+    .sort(order[s.ssort] ?? order.match);
 
   const noCache = s.recipes.length === 0;
   const sel = cards.find((c) => c.r.id === s.open) ?? null;
@@ -241,7 +245,7 @@ export function Suggesties() {
         <div className="empty-block">
           <p className="empty-title">Geen recepten met deze filters</p>
           <p className="empty-text">De filters volgen de tags en favorieten in Mealie. Voeg daar een tag toe of zet een filter uit.</p>
-          <button type="button" className="link-btn" onClick={() => set({ kact: {}, meal: null })}>
+          <button type="button" className="link-btn" onClick={() => set({ kact: {}, meal: null, sq: '' })}>
             Filters wissen
           </button>
         </div>
@@ -261,6 +265,21 @@ export function Suggesties() {
         </button>
       </Header>
       <FilterChips />
+      <Toolbar
+        id="sq"
+        label="Zoek recept"
+        value={s.sq}
+        placeholder="Zoek op recept of ingrediënt"
+        onChange={(v) => set({ sq: v })}
+        sort={s.ssort}
+        sorts={[
+          ['match', 'beste match'],
+          ['naam', 'naam'],
+          ['tijd', 'bereidingstijd'],
+          ['inhuis', 'meeste in huis'],
+        ]}
+        onSort={(v) => set({ ssort: v })}
+      />
       {!noCache && <OfflineBanner />}
       {desktop ? (
         <div className="sug-cols">

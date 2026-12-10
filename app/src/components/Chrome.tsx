@@ -152,3 +152,39 @@ export function OfflineBanner() {
     </div>
   );
 }
+
+export function Toolbar({
+  id,
+  label,
+  value,
+  placeholder,
+  onChange,
+  sort,
+  sorts,
+  onSort,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  placeholder: string;
+  onChange: (v: string) => void;
+  sort: string;
+  sorts: [string, string][];
+  onSort: (v: string) => void;
+}) {
+  return (
+    <div className="toolbar">
+      <SearchField id={id} label={label} value={value} placeholder={placeholder} onChange={onChange} />
+      <label className="sortsel">
+        <span className="sr-only">Sorteren</span>
+        <select value={sort} onChange={(e) => onSort(e.target.value)}>
+          {sorts.map(([k, l]) => (
+            <option key={k} value={k}>
+              Sorteer: {l}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}

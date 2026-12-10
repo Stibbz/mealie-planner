@@ -242,8 +242,10 @@ export function settle(s: Pick<Pantry, 'have' | 'life' | 'extra' | 'gone'>): Pic
   return { have, extra: Object.fromEntries(Object.entries(s.extra).filter(([k]) => k in have)), gone };
 }
 
+export const daysLeftN = (p: Pantry, k: string) => Math.max(1, Math.ceil((p.have[k] + shelfDays(p, k) * DAY_MS - Date.now()) / DAY_MS));
+
 export function daysLeft(p: Pantry, k: string): string {
-  const n = Math.max(1, Math.ceil((p.have[k] + shelfDays(p, k) * DAY_MS - Date.now()) / DAY_MS));
+  const n = daysLeftN(p, k);
   return n === 1 ? 'meestal nog 1 dag' : `meestal nog ${n} dagen`;
 }
 
