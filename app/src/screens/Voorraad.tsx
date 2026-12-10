@@ -61,6 +61,30 @@ export function Voorraad() {
   return (
     <div className="tab-scroll">
       <Header title="Voorraad" sub={`${haveCount} op voorraad · ${stapleCount} meestal in huis`} />
+      <section className="vinfo" aria-label="Uitleg">
+        <div className="vinfo-row">
+          <span aria-hidden="true" className="dot26 dot-altijd">
+            <Icon name="infinity" size={14} stroke={1.7} />
+          </span>
+          <p>
+            <strong>Meestal in huis</strong>: ingrediënten die je meestal wel in huis hebt. Zodra je deze items markeert als niet op voorraad, eindigen ze direct op de boodschappenlijst.
+          </p>
+        </div>
+        <div className="vinfo-row">
+          <span aria-hidden="true" className="dot26 dot-have">
+            <Icon name="check" size={15} stroke={3} />
+          </span>
+          <p>
+            <strong>Op voorraad</strong>: ingrediënten die je nu op voorraad hebt. De tijdsindicatie is geen houdbaarheidsdatum, maar geeft aan na hoeveel tijd ze automatisch weer worden gemarkeerd als “niet op voorraad”. Dit helpt om je voorraad actueel te houden.
+          </p>
+        </div>
+        <div className="vinfo-row">
+          <span aria-hidden="true" className="dot26 dot-none" />
+          <p>
+            <strong>Niet op voorraad</strong>.
+          </p>
+        </div>
+      </section>
       <Toolbar
         id="vq"
         label="Zoek in voorraad"

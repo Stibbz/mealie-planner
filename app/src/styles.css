@@ -2483,3 +2483,29 @@ p {
 .app-desk .toolbar .search-wrap {
   flex: 0 1 360px;
 }
+.vinfo {
+  margin: 0 16px 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.vinfo-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.vinfo-row p {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.vinfo-row strong {
+  color: var(--text);
+}
+.app-desk .vinfo {
+  margin: 0 32px 22px;
+  max-width: 920px;
+}
