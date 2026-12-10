@@ -28,9 +28,9 @@ services:
       - "traefik.enable=true"
       ## HTTP Routers
       - "traefik.http.routers.mealie-planner-rtr.entrypoints=websecure"
-      - "traefik.http.routers.mealie-planner-rtr.rule=Host(`mealieplanner.$DOMAINNAME_CLOUD_SERVER`)"
+      - "traefik.http.routers.mealie-planner-rtr.rule=Host(`mealieplanner.$DOMAINNAME_CLOUD_SERVER`) && ClientIP(`172.39.0.9/32`)"
       ## Middlewares
-      - "traefik.http.routers.mealie-planner-rtr.middlewares=chain-authentik@file"
+      - "traefik.http.routers.mealie-planner-rtr.middlewares=chain-cf-access@file"
       ## HTTP Services
       - "traefik.http.routers.mealie-planner-rtr.service=mealie-planner-svc"
       - "traefik.http.services.mealie-planner-svc.loadbalancer.server.port=8080"
