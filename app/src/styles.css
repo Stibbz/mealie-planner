@@ -1777,6 +1777,28 @@ p {
   line-height: 1.45;
   color: var(--muted-2);
 }
+.frow {
+  display: flex;
+  align-items: center;
+}
+.frow-move {
+  display: flex;
+  padding-right: 8px;
+}
+.frow-btn {
+  width: 40px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-2);
+}
+.frow-btn:first-child svg {
+  transform: rotate(180deg);
+}
+.frow-btn:disabled {
+  opacity: 0.25;
+}
 .fsheet-scroll {
   flex: 1;
   padding-bottom: max(24px, env(safe-area-inset-bottom));

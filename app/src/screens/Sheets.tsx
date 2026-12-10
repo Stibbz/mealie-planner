@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { SearchField } from '../components/Chrome';
 import { Icon } from '../components/Icon';
 import { Sheet } from '../components/Sheet';
 import { DAYS, DAYS_LONG, weekRange } from '../lib/model';
@@ -156,10 +158,58 @@ export function PromptSheet() {
 }
 
 export function FilterSheet() {
-  const { s, set, tags, shownF, favs } = useApp();
-  if (!s.fset) return null;
+  const { s } = useApp();
+  return s.fset ? <FilterPicker /> : null;
+}
+
+function FilterPicker() {
+  const { set, tags, shownF, favs } = useApp();
+  const [q, setQ] = useState('');
+  const [order, setOrder] = useState<string[]>(() => {
+    const rest = ['__fav', ...tags.map(([t]) => t)].filter((k) => !shownF.includes(k));
+    rest.sort((a, b) => favLabel(a).localeCompare(favLabel(b), 'nl', { sensitivity: 'base' }));
+    return [...shownF, ...rest];
+  });
   const close = () => set({ fset: false });
-  const options: [string, number][] = [['__fav', favs.length], ...tags];
+  const counts = new Map<string, number>([['__fav', favs.length], ...tags]);
+  const known = new Set(order);
+  const all = [...order, ...['__fav', ...tags.map(([t]) => t)].filter((k) => !known.has(k))];
+  const needle = q.trim().toLowerCase();
+  const visible = needle ? all.filter((k) => favLabel(k).toLowerCase().includes(needle)) : all;
+  const on = new Set(shownF);
+
+  const commit = (next: string[], nextOn: Set<string>) => {
+    setOrder(next);
+    set((st) => {
+      const kact = { ...st.kact };
+      Object.keys(kact).forEach((k) => !nextOn.has(k) && delete kact[k]);
+      return { shownF: next.filter((k) => nextOn.has(k)), kact };
+    });
+  };
+  const toggle = (key: string) => {
+    const nextOn = new Set(on);
+    let next = [...all];
+    if (nextOn.has(key)) nextOn.delete(key);
+    else {
+      nextOn.add(key);
+      next = next.filter((k) => k !== key);
+      let last = -1;
+      next.forEach((k, i) => nextOn.has(k) && k !== key && (last = i));
+      next.splice(last + 1, 0, key);
+    }
+    commit(next, nextOn);
+  };
+  const move = (key: string, dir: -1 | 1) => {
+    const next = [...all];
+    const i = next.indexOf(key);
+    let j = i + dir;
+    while (j >= 0 && j < next.length && !on.has(next[j])) j += dir;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    commit(next, on);
+  };
+  const checked = all.filter((k) => on.has(k));
+
   return (
     <Sheet label="Filters instellen" onClose={close} full>
       <div className="fsheet-head">
@@ -168,37 +218,24 @@ export function FilterSheet() {
           Klaar
         </button>
       </div>
-      <p className="fsheet-lede">Kies welke filters je boven Suggesties ziet. Alle tags uit Mealie staan hier; nieuwe tags verschijnen vanzelf.</p>
+      <p className="fsheet-lede">Kies welke filters je boven Suggesties ziet en zet ze in de volgorde die je wilt. Alle tags uit Mealie staan hier; nieuwe tags verschijnen vanzelf.</p>
+      <SearchField id="filter-search" label="Filters zoeken" value={q} placeholder="Zoek een filter" onChange={setQ} />
       <div className="fsheet-scroll">
         <ul className="list">
-          {options.map(([key, count]) => {
-            const on = shownF.includes(key);
+          {visible.map((key) => {
+            const isOn = on.has(key);
+            const count = counts.get(key) ?? 0;
+            const ci = checked.indexOf(key);
             return (
-              <li key={key} className="list-item">
-                <button
-                  type="button"
-                  aria-pressed={on}
-                  className="row-btn row-56"
-                  onClick={() =>
-                    set((st) => {
-                      const cur = [...shownF];
-                      const kact = { ...st.kact };
-                      const i = cur.indexOf(key);
-                      if (i >= 0) {
-                        cur.splice(i, 1);
-                        delete kact[key];
-                      } else cur.push(key);
-                      return { shownF: cur, kact };
-                    })
-                  }
-                >
+              <li key={key} className="list-item frow">
+                <button type="button" aria-pressed={isOn} className="row-btn row-56 grow" onClick={() => toggle(key)}>
                   <span className="row-text grow">
                     <span className="row-label">{favLabel(key)}</span>
                     <span className="row-sub">
                       {key === '__fav' ? `Je favorieten in Mealie · ${count} recepten` : `Tag in Mealie · ${count} ${count === 1 ? 'recept' : 'recepten'}`}
                     </span>
                   </span>
-                  {on ? (
+                  {isOn ? (
                     <span aria-hidden="true" className="dot26 dot-accent">
                       <Icon name="check" size={15} stroke={3} />
                     </span>
@@ -206,9 +243,20 @@ export function FilterSheet() {
                     <span aria-hidden="true" className="dot26 dot-off" />
                   )}
                 </button>
+                {isOn && !needle && (
+                  <span className="frow-move">
+                    <button type="button" className="frow-btn" aria-label={`${favLabel(key)} omhoog`} disabled={ci === 0} onClick={() => move(key, -1)}>
+                      <Icon name="chevronDown" size={18} stroke={2.4} />
+                    </button>
+                    <button type="button" className="frow-btn" aria-label={`${favLabel(key)} omlaag`} disabled={ci === checked.length - 1} onClick={() => move(key, 1)}>
+                      <Icon name="chevronDown" size={18} stroke={2.4} />
+                    </button>
+                  </span>
+                )}
               </li>
             );
           })}
+          {visible.length === 0 && <li className="list-item row-sub" style={{ padding: 16 }}>Geen filters gevonden</li>}
         </ul>
       </div>
     </Sheet>
