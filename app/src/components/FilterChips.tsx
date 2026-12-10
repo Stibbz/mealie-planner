@@ -3,6 +3,22 @@ import { Icon } from './Icon';
 
 export const favLabel = (key: string) => (key === '__fav' ? 'Favorieten' : key);
 
+const isVega = (k: string) => /^vega/i.test(k);
+const isMeat = (k: string) => /^(kip|gehakt|vis)$/i.test(k);
+
+// Vega and Kip/Gehakt/Vis exclude each other: switching one on clears the other side.
+export function toggleFilter(kact: Record<string, true>, key: string) {
+  const k = { ...kact };
+  if (k[key]) {
+    delete k[key];
+    return k;
+  }
+  const clash = isVega(key) ? isMeat : isMeat(key) ? isVega : null;
+  if (clash) Object.keys(k).forEach((o) => clash(o) && delete k[o]);
+  k[key] = true;
+  return k;
+}
+
 // Suggesties and Recepten share one filter state (meal type + chips), so a
 // choice made on one tab still holds on the other.
 export function useRecipeFilter() {
@@ -43,16 +59,8 @@ export function FilterChips() {
             type="button"
             aria-pressed={on}
             className={on ? 'chip on' : 'chip'}
-            onClick={() =>
-              set((st) => {
-                const k = { ...st.kact };
-                if (k[key]) delete k[key];
-                else k[key] = true;
-                return { kact: k };
-              })
-            }
+            onClick={() => set((st) => ({ kact: toggleFilter(st.kact, key) }))}
           >
-            {key === '__fav' && <Icon name="heart" size={15} stroke={2.2} />}
             {favLabel(key)}
           </button>
         );
