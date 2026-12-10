@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { Header, OfflineBanner, Toolbar } from '../components/Chrome';
 import { Icon } from '../components/Icon';
+import { IngCard } from '../components/IngCard';
 import { SwipeRow } from '../components/SwipeRow';
 import { baseDays, daysLeft, daysLeftN, extendIng, status, TIERS, toggleIng, withDays } from '../lib/model';
 import { useApp } from '../state';
@@ -80,7 +81,14 @@ export function Voorraad() {
       {!s.loading && ranked.length === 0 && q && (
         <p className="empty-card">Geen ingrediënt gevonden voor “{s.q.trim()}”. De lijst komt uit de recepten in Mealie.</p>
       )}
-      {ranked.length > 0 && (
+      {ranked.length > 0 && desktop && (
+        <ul className="list">
+          {ranked.map((f) => (
+            <IngCard key={f.k} k={f.k} name={f.label} label={f.label} hint={`in ${f.n} ${f.n === 1 ? 'recept' : 'recepten'}`} />
+          ))}
+        </ul>
+      )}
+      {ranked.length > 0 && !desktop && (
         <ul className="list">
           {ranked.map((f) => {
             const k = f.k;
@@ -172,8 +180,8 @@ export function Voorraad() {
       )}
       <p className="help help-bottom">
         {desktop ? 'Klik' : 'Tik'} om aan te vinken wat je in huis hebt.{' '}
-        {desktop ? 'Klik op de chevron achter een rij' : 'Veeg naar links'} om te kiezen hoe lang je iets gemiddeld in huis hebt: kort (7 dagen), middel (14) of lang (30), of met + en −
-        per dag. De knop met <span className="text-violet">∞</span>
+        {desktop ? 'Klik op een rij' : 'Veeg naar links'} om te kiezen hoe lang je iets gemiddeld in huis hebt: kort (7 dagen), middel (14) of lang (30), of met + en −
+        per dag. {desktop && 'De dagenknop telt wat er nog over is: klik voor een dag erbij, rechtsklik voor een dag eraf. '}De knop met <span className="text-violet">∞</span>
         {desktop ? '' : ' (of ingedrukt houden)'} zet het bij Meestal in huis; dat gaat niet vanzelf uit. Wat je aanvinkt gaat na die tijd
         vanzelf uit. Dat is geen houdbaarheidsdatum maar een schatting, zodat je voorraad klopt ook als je iets tussendoor opeet. Met ‘+1w’ houd je het een week langer.
         De app past de schatting per ingrediënt aan op wat je uitvinkt, verlengt, kookt of snel weer aanvinkt.

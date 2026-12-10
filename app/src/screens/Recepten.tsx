@@ -50,7 +50,7 @@ function Detail({ r }: { r: Recipe }) {
                 onClick={() => set((cur) => toggleIng(cur, i.k))}
               >
                 <IngDot st={st} opt={i.opt} />
-                <span className="ing-line-text">
+                <span className={i.opt && (st === 'none' || st === 'op') ? 'ing-line-text ing-optional' : 'ing-line-text'}>
                   {amount && <strong>{amount}</strong>} {i.label}
                   {i.q == null && i.unit ? `, ${i.unit}` : ''}
                   {i.opt ? ' (optioneel)' : ''}

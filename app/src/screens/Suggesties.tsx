@@ -1,6 +1,7 @@
 import { Header, OfflineBanner, Toolbar, useGoTab } from '../components/Chrome';
 import { FilterChips, useRecipeFilter } from '../components/FilterChips';
 import { Icon } from '../components/Icon';
+import { IngCard } from '../components/IngCard';
 import { IngDot, isMissing } from '../components/IngDot';
 import { Photo } from '../components/Photo';
 import { status, toggleIng, type Recipe } from '../lib/model';
@@ -83,8 +84,22 @@ function Stats({ e }: { e: Card['e'] }) {
   );
 }
 
-function Ings({ r }: { r: Recipe }) {
+function Ings({ r, cards }: { r: Recipe; cards?: boolean }) {
   const { s, set, lab, desktop } = useApp();
+  if (cards) {
+    const rank = (i: Recipe['ings'][number]) => {
+      const st = status(s, i.k);
+      return st === 'have' ? 2 : st === 'altijd' ? 3 : i.opt ? 1 : 0;
+    };
+    const sorted = [...r.ings].sort((a, b) => rank(a) - rank(b));
+    return (
+      <ul className="ing-cards">
+        {sorted.map((i) => (
+          <IngCard key={i.k} k={i.k} name={i.label} optional={i.opt} hint="Ontbreekt" label={i.label} />
+        ))}
+      </ul>
+    );
+  }
   return (
     <ul className="card-ings">
       {r.ings.map((i) => {
@@ -147,7 +162,7 @@ function DetailPane({ sel }: { sel: Card | null }) {
       <div className="pane-stats">
         <Stats e={e} />
       </div>
-      <Ings r={r} />
+      <Ings r={r} cards />
       <PickButton r={r} />
     </aside>
   );

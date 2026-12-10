@@ -205,12 +205,18 @@ export const withDays = (life: Record<string, number>, k: string, days: number) 
 });
 
 // "+ week": the item is still there, so the shelf life was too short.
-export function extendIng(p: Pantry, k: string): Pick<Pantry, 'life' | 'extra'> {
+export function extendIng(p: Pantry, k: string, days = EXTEND_DAYS): Pick<Pantry, 'life' | 'extra'> {
   if (p.have[k] == null) return { life: p.life, extra: p.extra };
   return {
-    life: learn(p.life, k, elapsedDays(p.have[k]) + EXTEND_DAYS, true),
-    extra: { ...p.extra, [k]: (p.extra[k] ?? 0) + EXTEND_DAYS },
+    life: learn(p.life, k, elapsedDays(p.have[k]) + days, true),
+    extra: { ...p.extra, [k]: (p.extra[k] ?? 0) + days },
   };
+}
+
+// One day less for the current stock only; the learned shelf life stays as it was.
+export function shortenIng(p: Pantry, k: string): Pick<Pantry, 'life' | 'extra'> {
+  if (p.have[k] == null || daysLeftN(p, k) <= 1) return { life: p.life, extra: p.extra };
+  return { life: p.life, extra: { ...p.extra, [k]: (p.extra[k] ?? 0) - 1 } };
 }
 
 // A recipe used these up.
