@@ -46,6 +46,48 @@ function wordSim(x, y) {
   return c >= 0.5 ? c * 0.8 : 0;
 }
 
+// The merge scan compares every pair of foods, so it works on prepared names:
+// words as numbers with their pair scores memoised, and the compound check's
+// joined and sorted strings computed once.
+export function prepareNames(names) {
+  const ids = new Map();
+  const words = [];
+  const prepared = names.map((n) => {
+    const toks = simTokens(n);
+    const joined = toks.join('');
+    return {
+      toks,
+      ids: toks.map((t) => {
+        if (!ids.has(t)) { ids.set(t, words.length); words.push(t); }
+        return ids.get(t);
+      }),
+      joined,
+      sorted: [...joined].sort().join(''),
+    };
+  });
+  const W = words.length;
+  const memo = new Float32Array(W * W).fill(-1);
+  const ws = (x, y) => {
+    const k = x * W + y;
+    let v = memo[k];
+    if (v < 0) { v = wordSim(words[x], words[y]); memo[k] = v; memo[y * W + x] = v; }
+    return v;
+  };
+  const dir = (X, Y) => {
+    let t = 0;
+    for (const x of X) { let best = 0; for (const y of Y) { const v = ws(x, y); if (v > best) best = v; } t += best; }
+    return t / X.length;
+  };
+  const similarity = (i, j) => {
+    const a = prepared[i], b = prepared[j];
+    if (!a.ids.length || !b.ids.length) return 0;
+    if (a.joined.length === b.joined.length && a.sorted === b.sorted &&
+        (b.toks.every((t) => a.joined.includes(t)) || a.toks.every((t) => b.joined.includes(t)))) return 1;
+    return Math.min(dir(a.ids, b.ids), dir(b.ids, a.ids));
+  };
+  return similarity;
+}
+
 export function nameSimilarity(a, b) {
   const A = simTokens(a), B = simTokens(b);
   if (!A.length || !B.length) return 0;
@@ -88,7 +130,17 @@ const macroOrNull = (v, field) => {
   return Math.round(n * 1000) / 1000;
 };
 
+// Columns added after the first import. Additive, so the server adds them on start
+// instead of needing a migration run first.
+function ensureColumns(db) {
+  const cols = new Set(db.prepare(`PRAGMA table_info(food_source)`).all().map((c) => c.name));
+  if (!cols.has('approved')) db.exec(`ALTER TABLE food_source ADD COLUMN approved INTEGER NOT NULL DEFAULT 0`);
+  if (!cols.has('favorite')) db.exec(`ALTER TABLE food_source ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0`);
+  if (!cols.has('brand')) db.exec(`ALTER TABLE food_source ADD COLUMN brand TEXT`);
+}
+
 export function createNutrition(db) {
+  ensureColumns(db);
   const q = {
     summary: db.prepare(`SELECT reason, COUNT(*) n, SUM(times_logged) logs
                          FROM review_queue GROUP BY reason`),
@@ -106,7 +158,7 @@ export function createNutrition(db) {
     queue: db.prepare(`
       SELECT id, name, brand, class, times_logged, review_state, default_grams,
              macro_source, matched_as, kcal, protein, carb, fat,
-             is_substitute, match_score, macro_delta, candidates, merged_count, reason
+             is_substitute, approved, match_score, macro_delta, candidates, merged_count, reason
       FROM review_queue
       WHERE (?1 = '' OR review_state = ?1)
       ORDER BY review_state = 'pending' DESC, times_logged DESC, name
@@ -120,11 +172,12 @@ export function createNutrition(db) {
     members: db.prepare(`SELECT id, name, brand, times_logged, merged_into
                          FROM food WHERE merged_into = ? ORDER BY times_logged DESC`),
     sources: db.prepare(`
-      SELECT s.food_id AS member_id, s.source, s.source_ref, s.source_name, s.basis_unit, s.kcal, s.protein, s.carb, s.fat,
+      SELECT s.food_id AS member_id, s.source, s.source_ref, s.source_name, s.brand, s.basis_unit,
+             s.kcal, s.protein, s.carb, s.fat,
              s.satfat, s.sugar, s.fiber, s.salt, s.sales_unit_size, s.gtin,
-             s.match_status, s.match_score, s.macro_delta, s.is_substitute, s.approved
+             s.match_status, s.match_score, s.macro_delta, s.is_substitute, s.approved, s.favorite
       FROM food_source s JOIN food_root r ON r.food_id = s.food_id
-      WHERE r.root_id = ? ORDER BY
+      WHERE r.root_id = ? ORDER BY s.favorite DESC,
         CASE s.source WHEN 'manual' THEN 0 WHEN 'ah' THEN 1 WHEN 'nevo' THEN 2 ELSE 3 END`),
     portions: db.prepare(`SELECT p.source, p.name, p.grams, p.is_usda_shape, p.is_suspect
                           FROM food_portion p JOIN food_root r ON r.food_id = p.food_id
@@ -150,6 +203,19 @@ export function createNutrition(db) {
     demoteOthers: db.prepare(`UPDATE food_source SET is_substitute = 1
       WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?)
         AND NOT (source = ? AND source_ref IS ?) AND source <> 'yazio'`),
+    insertEntry: db.prepare(`INSERT OR REPLACE INTO food_source
+      (food_id,source,source_ref,source_name,brand,basis_unit,kcal,protein,carb,fat,satfat,sugar,fiber,salt,
+       sales_unit_size,gtin,match_status,is_substitute,approved)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,1)`),
+    setFavorite: db.prepare(`UPDATE food_source SET favorite = ?
+      WHERE source = ? AND source_ref IS ?
+        AND food_id IN (SELECT food_id FROM food_root WHERE root_id = ?)`),
+    removeSource: db.prepare(`DELETE FROM food_source
+      WHERE source = ? AND source_ref IS ?
+        AND food_id IN (SELECT food_id FROM food_root WHERE root_id = ?)`),
+    removeCandidate: db.prepare(`DELETE FROM food_candidate
+      WHERE source = ? AND source_ref IS ?
+        AND food_id IN (SELECT food_id FROM food_root WHERE root_id = ?)`),
     setState: db.prepare(`UPDATE food SET review_state = ?, updated_at = datetime('now') WHERE id = ?`),
     setGrams: db.prepare(`UPDATE food SET default_grams = ?, updated_at = datetime('now') WHERE id = ?`),
     setNote: db.prepare(`UPDATE food SET note = ?, updated_at = datetime('now') WHERE id = ?`),
@@ -224,6 +290,14 @@ export function createNutrition(db) {
     };
   }
 
+  function sourceOf(id, body) {
+    const source = String(body.source ?? '');
+    if (!SOURCES.has(source)) throw new NutritionError(400, 'bad source');
+    const ref = body.source_ref == null ? null : String(body.source_ref);
+    if (!q.sourceRow.get(id, source, ref)) throw new NutritionError(400, 'that source is not on this food');
+    return { source, ref };
+  }
+
   function act(idRaw, body) {
     const id = int(idRaw);
     if (!q.food.get(id)) throw new NutritionError(404, 'no such food');
@@ -273,6 +347,49 @@ export function createNutrition(db) {
       if (!row) throw new NutritionError(400, 'that source is not on this food');
       if (action === 'approve' && row.kcal == null) throw new NutritionError(409, 'that source has no macros');
       q.setApproved.run(action === 'approve' ? 1 : 0, source, ref, id);
+      return detail(id);
+    }
+
+    if (action === 'favorite' || action === 'unfavorite') {
+      const { source, ref } = sourceOf(id, body);
+      q.setFavorite.run(action === 'favorite' ? 1 : 0, source, ref, id);
+      return detail(id);
+    }
+
+    // A bad match goes for good: the candidate it came from goes too, so it is not
+    // offered again as an alternative.
+    if (action === 'remove') {
+      const { source, ref } = sourceOf(id, body);
+      q.removeSource.run(source, ref, id);
+      q.removeCandidate.run(source, ref, id);
+      return detail(id);
+    }
+
+    // A hand-made entry: typed from a label, or filled from an AH product and
+    // perhaps corrected. Either way the person checked it, so it starts approved,
+    // and it becomes the entry in use.
+    if (action === 'add') {
+      const text = (v, field, max) => {
+        const t = String(v ?? '').trim().slice(0, max);
+        if (!t) throw new NutritionError(400, `${field} is required`);
+        return t;
+      };
+      const title = text(body.title, 'title', 200);
+      const brand = text(body.brand, 'brand', 100);
+      const macros = body.macros ?? {};
+      const vals = MACRO_FIELDS.map((f) => macroOrNull(macros[f], f));
+      for (const f of ['kcal', 'protein', 'carb', 'fat']) {
+        if (vals[MACRO_FIELDS.indexOf(f)] == null) throw new NutritionError(400, `${f} is required`);
+      }
+      const unit = macros.basis_unit === 'ml' ? 'ml' : 'g';
+      const ahId = body.ah_id == null || body.ah_id === '' ? null : int(body.ah_id);
+      const source = ahId ? 'ah' : 'manual';
+      const ref = ahId ? String(ahId) : `hand-${Date.now()}`;
+      const opt = (v, max) => (v == null || v === '' ? null : String(v).slice(0, max));
+      q.insertEntry.run(id, source, ref, title, brand, unit, ...vals,
+        opt(body.sales_unit_size, 60), opt(body.gtin, 20), ahId ? 'ah_lookup' : 'manual');
+      q.demoteOthers.run(id, source, ref);
+      q.setState.run('confirmed', id);
       return detail(id);
     }
 
@@ -345,9 +462,10 @@ export function createNutrition(db) {
 
     const warn = new Set();
     const refused = [];
+    const similarity = prepareNames(foods.map((f) => f.name));
     for (let i = 0; i < foods.length; i++) {
       for (let j = i + 1; j < foods.length; j++) {
-        const sc = nameSimilarity(foods[i].name, foods[j].name);
+        const sc = similarity(i, j);
         if (sc < MERGE_MIN) continue;
         const r = ratio(foods[i], foods[j]);
         if (r != null && r > MERGE_MAX_RATIO) {

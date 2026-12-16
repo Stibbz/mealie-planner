@@ -230,6 +230,8 @@ export interface FoodSourceRow extends Macros {
   macro_delta: number | null;
   is_substitute: number;
   approved: number;
+  favorite?: number;
+  brand?: string | null;
   member_id: number;
   vs_yazio?: { kcal: number | null; protein: number | null; carb: number | null; fat: number | null };
 }
@@ -293,6 +295,18 @@ export type FoodAction =
   | { action: 'manual'; label?: string; macros: Record<string, string | number | null> }
   | { action: 'approve'; source: FoodSourceName; source_ref: string | null }
   | { action: 'unapprove'; source: FoodSourceName; source_ref: string | null }
+  | { action: 'favorite'; source: FoodSourceName; source_ref: string | null }
+  | { action: 'unfavorite'; source: FoodSourceName; source_ref: string | null }
+  | { action: 'remove'; source: FoodSourceName; source_ref: string | null }
+  | {
+      action: 'add';
+      title: string;
+      brand: string;
+      macros: Record<string, string | number | null>;
+      ah_id?: number | null;
+      sales_unit_size?: string | null;
+      gtin?: string | null;
+    }
   | { action: 'merge'; ids: number[] }
   | { action: 'unmerge'; member_id: number }
   | { action: 'reject' }
@@ -324,3 +338,19 @@ export const actOnFood = (token: string, id: number, body: FoodAction) =>
 
 export const imageUrl = (base: string, id: string, size: 'min-original' | 'original') =>
   `${base}/api/media/recipes/${id}/images/${size}.webp`;
+
+export interface AhProduct extends Macros {
+  id: number;
+  title: string;
+  brand: string | null;
+  sales_unit_size: string | null;
+  gtin?: string | null;
+  category: string | null;
+  has_nutrition: boolean;
+  basis_unit?: 'g' | 'ml';
+}
+
+export const searchAhProducts = (token: string, q: string) =>
+  call<{ items: AhProduct[] }>({ base: '', token }, `/api/nutrition/ah?q=${encodeURIComponent(q)}`, {
+    cache: 'no-store',
+  });
