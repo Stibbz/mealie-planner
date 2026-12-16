@@ -21,3 +21,6 @@ app/*
 !app/server/**
 !app/public/
 !app/public/**
+
+# Personal food log and match cache: local only
+app/server/nutrition/*.json

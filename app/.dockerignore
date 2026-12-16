@@ -2,3 +2,10 @@ node_modules
 dist
 .env
 .env.*
+
+# One-off import tools and their source data: not needed at runtime.
+server/nutrition/*.json
+server/nutrition/*.sh
+server/nutrition/ah-match.mjs
+server/nutrition/ah-macros.mjs
+server/nutrition/PLAN-*.md
