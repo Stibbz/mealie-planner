@@ -4,6 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createNutrition, NutritionError, openNutrition } from './nutrition.mjs';
 
 const required = (name) => {
   const v = process.env[name];
@@ -28,6 +29,20 @@ const upstream = MEALIE.protocol === 'https:' ? https : http;
 const basePath = MEALIE.pathname.replace(/\/+$/, '');
 
 mkdirSync(DATA_DIR, { recursive: true });
+
+const NUTRITION_DB = resolve(process.env.NUTRITION_DB ?? join(DATA_DIR, 'foods.db'));
+let nutrition = null;
+try {
+  const db = openNutrition(NUTRITION_DB);
+  if (db) {
+    nutrition = createNutrition(db);
+    console.log(`nutrition database: ${NUTRITION_DB}`);
+  } else {
+    console.log(`no nutrition database at ${NUTRITION_DB}; the macro screen stays hidden`);
+  }
+} catch (e) {
+  console.error(`nutrition database at ${NUTRITION_DB} could not be opened:`, e.message);
+}
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -170,6 +185,52 @@ async function state(req, res) {
   sendJson(res, 200, { userId, householdId, household: read(householdFile), user: read(userFile) });
 }
 
+// ---------- nutrition ----------
+
+async function nutritionRoute(req, res, pathname, search) {
+  if (!nutrition) throw new HttpError(503, 'no nutrition database');
+  await whoAmI(req.headers.authorization);
+  const rest = pathname.slice('/api/nutrition'.length);
+
+  if (rest === '/summary') {
+    if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+    return sendJson(res, 200, nutrition.summary());
+  }
+
+  if (rest === '/merges') {
+    if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+    return sendJson(res, 200, nutrition.suggestions());
+  }
+
+  if (rest === '/queue') {
+    if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+    const p = new URLSearchParams(search);
+    return sendJson(res, 200, nutrition.queue({
+      state: p.get('state') ?? 'pending',
+      limit: p.get('limit'),
+      offset: p.get('offset'),
+    }));
+  }
+
+  const m = /^\/food\/(\d+)$/.exec(rest);
+  if (m) {
+    if (req.method === 'GET') return sendJson(res, 200, nutrition.detail(m[1]));
+    if (req.method === 'POST') {
+      let body;
+      try {
+        body = JSON.parse(await readBody(req, STATE_LIMIT));
+      } catch (e) {
+        throw e instanceof HttpError ? e : new HttpError(400, 'invalid json');
+      }
+      if (!isObject(body)) throw new HttpError(400, 'invalid body');
+      return sendJson(res, 200, nutrition.act(m[1], body));
+    }
+    throw new HttpError(405, 'method not allowed');
+  }
+
+  throw new HttpError(404, 'not found');
+}
+
 // ---------- Mealie passthrough ----------
 
 // The browser supplies its own Bearer token; this server holds no credentials.
@@ -262,13 +323,18 @@ const server = http.createServer(async (req, res) => {
     const pathname = (req.url ?? '/').split('?')[0];
     if (pathname.startsWith('/mealie/')) proxy(req, res);
     else if (pathname === '/api/state') await state(req, res);
+    else if (pathname.startsWith('/api/nutrition')) {
+      await nutritionRoute(req, res, pathname, (req.url ?? '').split('?')[1] ?? '');
+    }
     else if (pathname === '/config.json') sendJson(res, 200, { mealieUrl: MEALIE_PUBLIC_URL });
     else serveStatic(req, res, pathname);
   } catch (e) {
-    const status = e instanceof HttpError ? e.status : 500;
+    const status = e instanceof HttpError || e instanceof NutritionError ? e.status : 500;
     if (status === 500) console.error(e);
     if (res.headersSent) res.destroy();
-    else sendJson(res, status, { error: e instanceof HttpError ? e.message : 'internal error' });
+    else sendJson(res, status, {
+      error: e instanceof HttpError || e instanceof NutritionError ? e.message : 'internal error',
+    });
   }
 });
 
