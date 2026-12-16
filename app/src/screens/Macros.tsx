@@ -7,6 +7,8 @@ import {
   getNutritionQueue,
   getNutritionSummary,
   MealieError,
+  searchAhProducts,
+  type AhProduct,
   type CandidateRow,
   type FoodAction,
   type FoodDetail,
@@ -42,8 +44,8 @@ const signed = (v: number | null | undefined) =>
 
 function Badge({ item }: { item: QueueItem }) {
   if (!item.macro_source) return <span className="mac-badge warn">Geen waarden</span>;
-  if (item.approved) return <span className="mac-badge ok">Goedgekeurd</span>;
-  return <span className="mac-badge warn">Niet geverifieerd</span>;
+  if (item.approved) return <span className="mac-badge ok">Gevalideerd</span>;
+  return <span className="mac-badge warn">Niet gevalideerd</span>;
 }
 
 function MacroLine({ m, unit = 'g' }: { m: MacroVals; unit?: string }) {
@@ -58,20 +60,294 @@ function MacroLine({ m, unit = 'g' }: { m: MacroVals; unit?: string }) {
   );
 }
 
-const EMPTY_FORM = { kcal: '', protein: '', carb: '', fat: '', satfat: '', sugar: '', fiber: '', salt: '' };
+const EMPTY_ENTRY = {
+  title: '',
+  brand: '',
+  kcal: '',
+  protein: '',
+  carb: '',
+  fat: '',
+  satfat: '',
+  sugar: '',
+  fiber: '',
+  salt: '',
+};
+type EntryForm = typeof EMPTY_ENTRY;
+const REQUIRED: (keyof EntryForm)[] = ['title', 'brand', 'kcal', 'protein', 'carb', 'fat'];
+const MACRO_KEYS = ['kcal', 'protein', 'carb', 'fat', 'satfat', 'sugar', 'fiber', 'salt'] as const;
+
+const asField = (v: number | null | undefined) => (v == null ? '' : String(v).replace('.', ','));
+
+/** A new entry by hand. The title can be looked up on AH, which fills the rest. */
+function AddEntry({
+  token,
+  baseUnit,
+  initialTitle,
+  busy,
+  onAct,
+}: {
+  token: string;
+  baseUnit: string;
+  initialTitle: string;
+  busy: boolean;
+  onAct: (body: FoodAction) => Promise<boolean>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState<EntryForm>({ ...EMPTY_ENTRY });
+  const [unit, setUnit] = useState(baseUnit === 'ml' ? 'ml' : 'g');
+  const [ah, setAh] = useState<AhProduct | null>(null);
+  const [hits, setHits] = useState<AhProduct[] | null>(null);
+  const [looking, setLooking] = useState(false);
+  const [lookErr, setLookErr] = useState('');
+
+  const missing = REQUIRED.filter((k) => !form[k].trim());
+
+  const lookup = async () => {
+    const term = form.title.trim() || initialTitle;
+    if (term.length < 2) return;
+    setLooking(true);
+    setLookErr('');
+    try {
+      const r = await searchAhProducts(token, term);
+      setHits(r.items);
+      if (!r.items.length) setLookErr(`Niets gevonden op ah.nl voor "${term}".`);
+    } catch (e) {
+      setHits(null);
+      setLookErr(e instanceof MealieError && e.status === 0 ? 'ah.nl is niet bereikbaar.' : 'Zoeken op ah.nl mislukt.');
+    } finally {
+      setLooking(false);
+    }
+  };
+
+  const pick = (p: AhProduct) => {
+    setAh(p);
+    setHits(null);
+    if (p.basis_unit) setUnit(p.basis_unit);
+    setForm((f) => ({
+      ...f,
+      title: p.title,
+      brand: p.brand ?? f.brand,
+      ...Object.fromEntries(MACRO_KEYS.map((k) => [k, asField(p[k])])),
+    }));
+  };
+
+  const reset = () => {
+    setOpen(false);
+    setForm({ ...EMPTY_ENTRY });
+    setAh(null);
+    setHits(null);
+    setLookErr('');
+  };
+
+  const save = async () => {
+    const ok = await onAct({
+      action: 'add',
+      title: form.title.trim(),
+      brand: form.brand.trim(),
+      macros: { ...Object.fromEntries(MACRO_KEYS.map((k) => [k, form[k]])), basis_unit: unit },
+      ah_id: ah?.id ?? null,
+      sales_unit_size: ah?.sales_unit_size ?? null,
+      gtin: ah?.gtin ?? null,
+    });
+    if (ok) reset();
+  };
+
+  const field = (k: keyof EntryForm, label: string, decimal = true) => (
+    <label className="mac-field" key={k}>
+      <span>
+        {label}
+        {REQUIRED.includes(k) && ' *'}
+      </span>
+      <input
+        inputMode={decimal ? 'decimal' : 'text'}
+        value={form[k]}
+        placeholder={decimal ? '0' : ''}
+        onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))}
+      />
+    </label>
+  );
+
+  if (!open) {
+    return (
+      <section className="mac-block">
+        <h3>Zelf toevoegen</h3>
+        <p className="mac-meta">Klopt geen enkele variant? Voeg er een toe van het etiket of van ah.nl.</p>
+        <button
+          type="button"
+          className="btn-secondary btn-44 btn-pad"
+          onClick={() => {
+            setOpen(true);
+            setForm((f) => ({ ...f, title: f.title || initialTitle }));
+          }}
+        >
+          Variant toevoegen
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="mac-block">
+      <h3>Zelf toevoegen</h3>
+      <div className="mac-title-row">
+        <label className="mac-field">
+          <span>Titel *</span>
+          <input
+            value={form.title}
+            onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void lookup();
+              }
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          className="btn-secondary btn-44 btn-pad"
+          disabled={looking || (form.title.trim() || initialTitle).length < 2}
+          onClick={() => void lookup()}
+        >
+          {looking ? 'Zoeken…' : 'Zoek op ah.nl'}
+        </button>
+      </div>
+      {lookErr && <p className="mac-meta warn-text">{lookErr}</p>}
+      {hits && hits.length > 0 && (
+        <ul className="mac-cands mac-ah-hits">
+          {hits.map((p) => (
+            <li key={p.id}>
+              <div className="mac-cand-text">
+                <span className="mac-cand-title">{p.title}</span>
+                {p.has_nutrition ? (
+                  <MacroLine m={p} unit={p.basis_unit ?? 'g'} />
+                ) : (
+                  <span className="mac-meta">geen voedingswaarden op ah.nl</span>
+                )}
+                {p.sales_unit_size && <span className="mac-meta">{p.sales_unit_size}</span>}
+              </div>
+              <button type="button" className="btn-secondary btn-44 btn-pad" onClick={() => pick(p)}>
+                Gebruik
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {ah && (
+        <p className="mac-meta">
+          Ingevuld van ah.nl ({ah.title}). Pas aan wat niet klopt.{' '}
+          <button type="button" className="btn-text" onClick={() => setAh(null)}>
+            Niet als AH opslaan
+          </button>
+        </p>
+      )}
+      <div className="mac-form">
+        {field('brand', 'Merk', false)}
+        {field('kcal', 'kcal')}
+        {field('protein', 'Eiwit')}
+        {field('carb', 'Koolhydraten')}
+        {field('fat', 'Vet')}
+        {field('satfat', 'Verzadigd')}
+        {field('sugar', 'Suikers')}
+        {field('fiber', 'Vezels')}
+        {field('salt', 'Zout')}
+      </div>
+      <div className="mac-unit" role="group" aria-label="Per 100">
+        <span className="mac-meta">Per 100</span>
+        {(['g', 'ml'] as const).map((u) => (
+          <button key={u} type="button" className="chip" aria-pressed={unit === u} onClick={() => setUnit(u)}>
+            {u}
+          </button>
+        ))}
+      </div>
+      <p className="mac-meta">
+        Velden met * zijn verplicht. Komma mag: 10,5 en &lt; 0,5 worden begrepen. Een eigen variant staat meteen
+        op gevalideerd en wordt de variant in gebruik.
+      </p>
+      <div className="mac-actions">
+        <button type="button" className="btn-primary btn-44 btn-pad" disabled={busy || missing.length > 0} onClick={() => void save()}>
+          Opslaan
+        </button>
+        <button type="button" className="btn-text btn-44" onClick={reset}>
+          Annuleren
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Merge any other food into this one, for duplicates the suggestions missed. */
+function MergeWith({
+  self,
+  items,
+  busy,
+  onAct,
+}: {
+  self: number;
+  items: QueueItem[];
+  busy: boolean;
+  onAct: (body: FoodAction) => Promise<boolean>;
+}) {
+  const [q, setQ] = useState('');
+  const needle = q.trim().toLowerCase();
+  const hits = needle
+    ? items
+        .filter((it) => it.id !== self && [it.name, it.brand].some((v) => (v ?? '').toLowerCase().includes(needle)))
+        .slice(0, 8)
+    : [];
+  return (
+    <section className="mac-block">
+      <h3>Samenvoegen met</h3>
+      <p className="mac-meta">
+        Zoek een ander product dat hetzelfde is. Het komt onder dit product, met al zijn varianten; losmaken kan altijd.
+      </p>
+      <label className="mac-field">
+        <span>Product</span>
+        <input value={q} placeholder="Zoek op naam" onChange={(e) => setQ(e.target.value)} />
+      </label>
+      {hits.length > 0 && (
+        <ul className="mac-cands">
+          {hits.map((it) => (
+            <li key={it.id}>
+              <div className="mac-cand-text">
+                <span className="mac-cand-title">{it.name}</span>
+                <span className="mac-meta">
+                  {it.brand ? `${it.brand} · ` : ''}
+                  {it.times_logged}×{it.kcal != null && ` · ${num(it.kcal)} kcal`}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary btn-44 btn-pad"
+                disabled={busy}
+                onClick={() => void onAct({ action: 'merge', ids: [it.id] }).then((ok) => ok && setQ(''))}
+              >
+                Samenvoegen
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {needle && hits.length === 0 && <p className="mac-meta">Niets gevonden.</p>}
+    </section>
+  );
+}
 
 function Detail({
   detail,
+  token,
+  items,
   busy,
   onAct,
 }: {
   detail: FoodDetail;
+  token: string;
+  items: QueueItem[];
   busy: boolean;
-  onAct: (body: FoodAction) => void;
+  onAct: (body: FoodAction) => Promise<boolean>;
 }) {
   const { food, members, sources, portions, candidates } = detail;
-  const [manual, setManual] = useState(false);
-  const [form, setForm] = useState({ ...EMPTY_FORM });
+  const [removing, setRemoving] = useState<string | null>(null);
 
   const key = (src: string, ref: string | null | undefined) => `${src}|${ref ?? ''}`;
   const active = sources.find((x) => !x.is_substitute && x.kcal != null);
@@ -91,21 +367,6 @@ function Detail({
   };
   const nevoCands = dedupe(candidates.filter((c) => c.source === 'nevo' && c.kcal != null));
   const ahCands = dedupe(candidates.filter((c) => c.source === 'ah'));
-
-  const field = (k: keyof typeof EMPTY_FORM, label: string, required = false) => (
-    <label className="mac-field" key={k}>
-      <span>
-        {label}
-        {required && ' *'}
-      </span>
-      <input
-        inputMode="decimal"
-        value={form[k]}
-        placeholder="0"
-        onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))}
-      />
-    </label>
-  );
 
   return (
     <div className="mac-detail">
@@ -136,7 +397,7 @@ function Detail({
                   type="button"
                   className="btn-text btn-44"
                   disabled={busy}
-                  onClick={() => onAct({ action: 'unmerge', member_id: m.id })}
+                  onClick={() => void onAct({ action: 'unmerge', member_id: m.id })}
                 >
                   Losmaken
                 </button>
@@ -149,22 +410,38 @@ function Detail({
       <section className="mac-block">
         <h3>Varianten</h3>
         <p className="mac-meta">
-          Albert Heijn en NEVO zijn vertrouwd en staan al goedgekeurd. Yazio komt uit je eigen log en
-          is niet geverifieerd.
+          Albert Heijn en NEVO zijn vertrouwd en staan al op gevalideerd. Yazio komt uit je eigen log en is niet
+          gevalideerd. Markeer met een ster wat je echt koopt; dat mogen er meer zijn.
         </p>
         {!active && <p className="mac-meta">Nog geen bron met waarden.</p>}
         <ul className="mac-srclist">
           {sources.map((src: FoodSourceRow) => {
-            const chosen = key(src.source, src.source_ref) === activeKey;
+            const k = key(src.source, src.source_ref);
+            const chosen = k === activeKey;
+            const ref = { source: src.source, source_ref: src.source_ref };
             return (
-              <li key={`${src.member_id}-${key(src.source, src.source_ref)}`} className={chosen ? 'is-chosen' : ''}>
+              <li key={`${src.member_id}-${k}`} className={chosen ? 'is-chosen' : ''}>
                 <div className="mac-src-top">
                   <div className="mac-src-name">
+                    <button
+                      type="button"
+                      className={`mac-star ${src.favorite ? 'on' : ''}`}
+                      aria-pressed={!!src.favorite}
+                      aria-label={src.favorite ? 'Geen favoriet meer' : 'Favoriet'}
+                      title={src.favorite ? 'Geen favoriet meer' : 'Favoriet'}
+                      disabled={busy}
+                      onClick={() => void onAct({ action: src.favorite ? 'unfavorite' : 'favorite', ...ref })}
+                    >
+                      {src.favorite ? '★' : '☆'}
+                    </button>
                     <span className={`mac-chip src-${src.source}`}>{SOURCE_LABEL[src.source]}</span>
-                    <span>{src.source_name ?? '–'}</span>
+                    <span>
+                      {src.source_name ?? '–'}
+                      {src.brand && <span className="mac-meta"> · {src.brand}</span>}
+                    </span>
                   </div>
                   <span className={`mac-badge ${src.approved ? 'ok' : 'warn'}`}>
-                    {src.approved ? 'Goedgekeurd' : 'Niet geverifieerd'}
+                    {src.approved ? 'Gevalideerd' : 'Niet gevalideerd'}
                   </span>
                 </div>
                 {src.kcal == null ? (
@@ -187,7 +464,7 @@ function Detail({
                         type="button"
                         className="btn-text btn-44"
                         disabled={busy}
-                        onClick={() => onAct({ action: 'confirm', source: src.source, source_ref: src.source_ref })}
+                        onClick={() => void onAct({ action: 'confirm', ...ref })}
                       >
                         Deze gebruiken
                       </button>
@@ -196,17 +473,35 @@ function Detail({
                   {src.kcal != null && (
                     <button
                       type="button"
-                      className="btn-text btn-44"
+                      className={`btn-44 ${src.approved ? 'btn-text' : 'btn-secondary'}`}
                       disabled={busy}
-                      onClick={() =>
-                        onAct({
-                          action: src.approved ? 'unapprove' : 'approve',
-                          source: src.source,
-                          source_ref: src.source_ref,
-                        })
-                      }
+                      onClick={() => void onAct({ action: src.approved ? 'unapprove' : 'approve', ...ref })}
                     >
-                      {src.approved ? 'Goedkeuring intrekken' : 'Goedkeuren'}
+                      {src.approved ? 'Validatie intrekken' : '✓ Valideren'}
+                    </button>
+                  )}
+                  {removing === k ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn-text btn-44 warn-text"
+                        disabled={busy}
+                        onClick={() => void onAct({ action: 'remove', ...ref }).then(() => setRemoving(null))}
+                      >
+                        Echt verwijderen
+                      </button>
+                      <button type="button" className="btn-text btn-44" onClick={() => setRemoving(null)}>
+                        Houden
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-text btn-44 mac-remove"
+                      disabled={busy}
+                      onClick={() => setRemoving(k)}
+                    >
+                      Verwijderen
                     </button>
                   )}
                 </div>
@@ -229,9 +524,9 @@ function Detail({
                 </div>
                 <button
                   type="button"
-                  className="btn-secondary btn-44"
+                  className="btn-secondary btn-44 btn-pad"
                   disabled={busy}
-                  onClick={() => onAct({ action: 'confirm', source: 'nevo', source_ref: c.source_ref })}
+                  onClick={() => void onAct({ action: 'confirm', source: 'nevo', source_ref: c.source_ref })}
                 >
                   Kies
                 </button>
@@ -245,7 +540,7 @@ function Detail({
         <section className="mac-block">
           <h3>Andere AH-producten</h3>
           <p className="mac-meta">
-            Voedingswaarden hiervan zijn nog niet opgehaald. Klopt geen enkele variant, vul dan het etiket in.
+            Voedingswaarden hiervan zijn nog niet opgehaald. Voeg er een toe met Zoek op ah.nl hieronder.
           </p>
           <ul className="mac-cands">
             {ahCands.map((c) => (
@@ -275,43 +570,16 @@ function Detail({
         </section>
       )}
 
-      <section className="mac-block">
-        <h3>Van het etiket</h3>
-        {manual ? (
-          <>
-            <div className="mac-form">
-              {field('kcal', 'kcal', true)}
-              {field('protein', 'Eiwit')}
-              {field('carb', 'Koolhydraten')}
-              {field('fat', 'Vet')}
-              {field('satfat', 'Verzadigd')}
-              {field('sugar', 'Suikers')}
-              {field('fiber', 'Vezels')}
-              {field('salt', 'Zout')}
-            </div>
-            <p className="mac-meta">Per 100 {food.base_unit}. Komma mag: 10,5 en &lt; 0,5 worden begrepen.</p>
-            <div className="mac-actions">
-              <button
-                type="button"
-                className="btn-primary btn-44"
-                disabled={busy || !form.kcal.trim()}
-                onClick={() =>
-                  onAct({ action: 'manual', label: 'etiket', macros: { ...form, basis_unit: food.base_unit } })
-                }
-              >
-                Opslaan als juist
-              </button>
-              <button type="button" className="btn-text btn-44" onClick={() => setManual(false)}>
-                Annuleren
-              </button>
-            </div>
-          </>
-        ) : (
-          <button type="button" className="btn-secondary btn-44" onClick={() => setManual(true)}>
-            Zelf invullen
-          </button>
-        )}
-      </section>
+      <AddEntry
+        key={food.id}
+        token={token}
+        baseUnit={food.base_unit}
+        initialTitle={food.brand ? `${food.brand} ${food.name}` : food.name}
+        busy={busy}
+        onAct={onAct}
+      />
+
+      <MergeWith key={`m${food.id}`} self={food.id} items={items} busy={busy} onAct={onAct} />
     </div>
   );
 }
@@ -325,13 +593,16 @@ function MergeView({
   busy: boolean;
   onMerge: (rootId: number, ids: number[]) => void;
 }) {
+  // Members ticked off per group; a suggestion can be partly right.
+  const [skip, setSkip] = useState<Record<number, number[]>>({});
   if (!data) return <p className="mac-meta mac-hint">Zoeken naar dubbele producten…</p>;
   if (!data.groups.length) return <p className="mac-meta mac-hint">Geen dubbele producten gevonden.</p>;
   return (
     <div className="mac-merge">
       <p className="mac-meta mac-merge-intro">
         Deze lijken hetzelfde product. Samenvoegen zet ze onder één ingrediënt met alle varianten eronder;
-        losmaken kan altijd.
+        losmaken kan altijd. Vink uit wat er niet bij hoort. Staat een duplicaat er niet tussen, open dan het
+        product en gebruik Samenvoegen met.
       </p>
       {data.groups.map((g) => (
         <section key={g.rootId} className="mac-merge-group">
@@ -342,9 +613,16 @@ function MergeView({
             </div>
             <button
               type="button"
-              className="btn-secondary btn-44"
-              disabled={busy}
-              onClick={() => onMerge(g.rootId, g.members.filter((m) => m.id !== g.rootId).map((m) => m.id))}
+              className="btn-secondary btn-44 btn-pad"
+              disabled={
+                busy || g.members.filter((m) => m.id !== g.rootId && !(skip[g.rootId] ?? []).includes(m.id)).length === 0
+              }
+              onClick={() =>
+                onMerge(
+                  g.rootId,
+                  g.members.filter((m) => m.id !== g.rootId && !(skip[g.rootId] ?? []).includes(m.id)).map((m) => m.id),
+                )
+              }
             >
               Samenvoegen
             </button>
@@ -354,17 +632,34 @@ function MergeView({
               Let op: de energiewaarden lopen uiteen. Controleer of dit echt hetzelfde product is.
             </p>
           )}
-          <ul className="mac-portions">
-            {g.members.map((m) => (
-              <li key={m.id}>
-                <span>
-                  {m.name}
-                  {m.brand ? ` · ${m.brand}` : ''}
-                </span>
-                <b>{m.kcal == null ? '–' : `${Math.round(m.kcal)} kcal`}</b>
-                <span className="mac-meta">{m.times_logged}×</span>
-              </li>
-            ))}
+          <ul className="mac-portions mac-merge-members">
+            {g.members.map((m) => {
+              const off = (skip[g.rootId] ?? []).includes(m.id);
+              return (
+                <li key={m.id} className={off ? 'dim' : ''}>
+                  <label className="mac-merge-pick">
+                    <input
+                      type="checkbox"
+                      checked={!off}
+                      disabled={m.id === g.rootId}
+                      onChange={() =>
+                        setSkip((x) => {
+                          const cur = x[g.rootId] ?? [];
+                          return { ...x, [g.rootId]: off ? cur.filter((i) => i !== m.id) : [...cur, m.id] };
+                        })
+                      }
+                    />
+                    <span>
+                      {m.name}
+                      {m.brand ? ` · ${m.brand}` : ''}
+                      {m.id === g.rootId && <span className="mac-meta"> · hoofdproduct</span>}
+                    </span>
+                  </label>
+                  <b>{m.kcal == null ? '–' : `${Math.round(m.kcal)} kcal`}</b>
+                  <span className="mac-meta">{m.times_logged}×</span>
+                </li>
+              );
+            })}
           </ul>
         </section>
       ))}
@@ -447,16 +742,18 @@ export function Macros() {
     };
   }, [openId, token]);
 
-  const act = async (body: FoodAction) => {
-    if (openId == null || !token) return;
+  const act = async (body: FoodAction): Promise<boolean> => {
+    if (openId == null || !token) return false;
     setBusy(true);
     try {
       setDetail(await actOnFood(token, openId, body));
       setMerges(null);
       await load();
       setError('');
+      return true;
     } catch (e) {
       setError(e instanceof MealieError ? `Opslaan mislukt (${e.status}).` : 'Opslaan mislukt.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -467,9 +764,9 @@ export function Macros() {
     setBusy(true);
     try {
       await actOnFood(token, rootId, { action: 'merge', ids });
+      // Clearing the suggestions makes the effect above fetch them again, once.
       setMerges(null);
       await load();
-      void getMergeSuggestions(token).then(setMerges);
       setError('');
     } catch (e) {
       setError(e instanceof MealieError ? `Samenvoegen mislukt (${e.status}).` : 'Samenvoegen mislukt.');
@@ -546,7 +843,7 @@ export function Macros() {
           <h1>Voedingswaarden</h1>
           {summary && (
             <p>
-              {unverified} nog te controleren · {pct}% van wat je logde is goedgekeurd
+              {unverified} nog te controleren · {pct}% van wat je logde is gevalideerd
               {q.trim() && filter !== 'merges' && ` · ${shown.length} gevonden`}
             </p>
           )}
@@ -557,7 +854,7 @@ export function Macros() {
       </header>
 
       {summary && showChrome && (
-        <div className="mac-progress" role="img" aria-label={`${pct} procent goedgekeurd`}>
+        <div className="mac-progress" role="img" aria-label={`${pct} procent gevalideerd`}>
           <span style={{ width: `${pct}%` }} />
         </div>
       )}
@@ -574,7 +871,7 @@ export function Macros() {
           {[
             ['unverified', `Te controleren${unverified ? ` (${unverified})` : ''}`],
             ['merges', `Voorgestelde samenvoegingen${merges ? ` (${merges.groups.length})` : ''}`],
-            ['approved', 'Goedgekeurd'],
+            ['approved', 'Gevalideerd'],
             ['all', 'Alles'],
           ].map(([k, label]) => (
             <button
@@ -600,7 +897,7 @@ export function Macros() {
           <div className="mac-col-list">{body}</div>
           <div className="mac-col-detail">
             {detail ? (
-              <Detail detail={detail} busy={busy} onAct={act} />
+              <Detail detail={detail} token={token} items={items} busy={busy} onAct={act} />
             ) : (
               <p className="mac-meta mac-hint">Kies een product om de varianten te zien.</p>
             )}
@@ -611,7 +908,7 @@ export function Macros() {
           <button type="button" className="btn-text btn-44 mac-back" onClick={() => setOpenId(null)}>
             ← Terug naar de lijst
           </button>
-          <Detail detail={detail} busy={busy} onAct={act} />
+          <Detail detail={detail} token={token} items={items} busy={busy} onAct={act} />
         </div>
       ) : (
         <div className="screen-scroll">{body}</div>

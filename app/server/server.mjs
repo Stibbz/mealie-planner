@@ -5,6 +5,7 @@ import https from 'node:https';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNutrition, NutritionError, openNutrition } from './nutrition.mjs';
+import { AhError, searchAh } from './ah.mjs';
 
 const required = (name) => {
   const v = process.env[name];
@@ -200,6 +201,17 @@ async function nutritionRoute(req, res, pathname, search) {
   if (rest === '/merges') {
     if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
     return sendJson(res, 200, nutrition.suggestions());
+  }
+
+  // Live AH lookup for a hand-made entry: the server asks, so the browser needs no AH token.
+  if (rest === '/ah') {
+    if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+    try {
+      return sendJson(res, 200, await searchAh(new URLSearchParams(search).get('q')));
+    } catch (e) {
+      if (e instanceof AhError) throw new HttpError(e.status, e.message);
+      throw new HttpError(502, 'ah lookup failed');
+    }
   }
 
   if (rest === '/queue') {

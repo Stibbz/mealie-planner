@@ -2868,3 +2868,62 @@ p {
   min-width: 0;
   flex: 1;
 }
+
+/* Voedingswaarden: favourites, hand-made entries, picking merge members */
+.mac-star {
+  flex-shrink: 0;
+  min-width: 36px;
+  min-height: 36px;
+  margin: -6px -4px -6px -8px;
+  border: 0;
+  background: none;
+  color: var(--faint);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.mac-star.on {
+  color: var(--accent);
+}
+.mac-remove {
+  margin-left: auto;
+  color: var(--muted);
+}
+.mac-title-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  margin-bottom: 8px;
+}
+.mac-title-row .mac-field {
+  flex: 1;
+  min-width: 0;
+}
+.mac-ah-hits {
+  margin-bottom: 10px;
+}
+.mac-unit {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+.mac-merge-pick {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+.mac-merge-pick input {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.mac-block > .mac-field {
+  margin: 8px 0;
+}
+.mac-title-row .btn-secondary {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
