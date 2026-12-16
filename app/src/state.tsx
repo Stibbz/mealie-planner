@@ -16,7 +16,7 @@ interface Undo {
 }
 
 export interface State extends Saved {
-  screen: 'connect' | 'staples' | 'app';
+  screen: 'connect' | 'staples' | 'app' | 'macros';
   tab: Tab;
   recipes: Recipe[];
   favs: string[];

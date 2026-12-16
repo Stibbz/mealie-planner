@@ -43,7 +43,7 @@ export function TabBar({ openCount }: { openCount: number }) {
 }
 
 export function SideNav({ openCount }: { openCount: number }) {
-  const { s, refresh } = useApp();
+  const { s, refresh, set } = useApp();
   const go = useGoTab();
   return (
     <div className="sidenav">
@@ -75,6 +75,10 @@ export function SideNav({ openCount }: { openCount: number }) {
         ))}
       </nav>
       <div className="sidenav-foot">
+        <button type="button" className="sidenav-state" onClick={() => set({ screen: 'macros' })}>
+          <Icon name="jar" size={16} stroke={2.2} />
+          Voedingswaarden
+        </button>
         {s.offline ? (
           <button type="button" className="sidenav-state offline" onClick={() => void refresh()}>
             <Icon name="cloudOff" size={16} />

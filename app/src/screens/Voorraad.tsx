@@ -60,7 +60,13 @@ export function Voorraad() {
 
   return (
     <div className="tab-scroll">
-      <Header title="Voorraad" sub={`${haveCount} op voorraad · ${stapleCount} meestal in huis`} />
+      <Header title="Voorraad" sub={`${haveCount} op voorraad · ${stapleCount} meestal in huis`}>
+        {!desktop && (
+          <button type="button" className="btn-text btn-44" onClick={() => set({ screen: 'macros' })}>
+            Voedingswaarden
+          </button>
+        )}
+      </Header>
       <section className="vinfo" aria-label="Uitleg">
         <div className="vinfo-row">
           <span aria-hidden="true" className="dot26 dot-altijd">

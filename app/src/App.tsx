@@ -1,6 +1,7 @@
 import { SideNav, TabBar, Toast } from './components/Chrome';
 import { useShop } from './lib/shop';
 import { Connect } from './screens/Connect';
+import { Macros } from './screens/Macros';
 import { Recepten } from './screens/Recepten';
 import { FilterSheet, PromptSheet } from './screens/Sheets';
 import { Staples } from './screens/Staples';
@@ -50,6 +51,7 @@ export function App() {
     <div className={desktop ? 'app app-desk' : 'app'}>
       {s.screen === 'connect' && <Connect />}
       {s.screen === 'staples' && <Staples />}
+      {s.screen === 'macros' && <Macros />}
       {s.screen === 'app' && <Shell />}
     </div>
   );

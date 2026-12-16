@@ -185,5 +185,142 @@ export const getState = (token: string) => call<Remote>({ base: '', token }, '/a
 export const patchState = (token: string, patch: Patch) =>
   call<Remote>({ base: '', token }, '/api/state', { method: 'PATCH', body: JSON.stringify(patch) });
 
+export interface Macros {
+  kcal: number | null;
+  protein: number | null;
+  carb: number | null;
+  fat: number | null;
+  satfat?: number | null;
+  sugar?: number | null;
+  fiber?: number | null;
+  salt?: number | null;
+}
+
+export type FoodSourceName = 'manual' | 'ah' | 'nevo' | 'yazio';
+
+export interface QueueItem extends Macros {
+  id: number;
+  name: string;
+  brand: string | null;
+  class: string;
+  times_logged: number;
+  review_state: 'pending' | 'confirmed' | 'rejected';
+  default_grams: number | null;
+  macro_source: FoodSourceName | null;
+  matched_as: string | null;
+  is_substitute: number | null;
+  approved?: number | null;
+  match_score: number | null;
+  macro_delta: number | null;
+  candidates: number;
+  merged_count?: number;
+  variants?: number;
+  reason?: string;
+}
+
+export interface FoodSourceRow extends Macros {
+  source: FoodSourceName;
+  source_ref: string | null;
+  source_name: string | null;
+  basis_unit: string | null;
+  sales_unit_size: string | null;
+  gtin: string | null;
+  match_status: string | null;
+  match_score: number | null;
+  macro_delta: number | null;
+  is_substitute: number;
+  approved: number;
+  member_id: number;
+  vs_yazio?: { kcal: number | null; protein: number | null; carb: number | null; fat: number | null };
+}
+
+export interface CandidateRow extends Macros {
+  source: FoodSourceName;
+  source_ref: string;
+  title: string;
+  category: string | null;
+  score: number | null;
+  basis_unit: string | null;
+}
+
+export interface PortionRow {
+  source: string;
+  name: string;
+  grams: number;
+  is_usda_shape: number;
+  is_suspect: number;
+}
+
+export interface MemberRow {
+  id: number;
+  name: string;
+  brand: string | null;
+  times_logged: number;
+}
+
+export interface FoodDetail {
+  food: QueueItem & { note: string | null; base_unit: string };
+  members: MemberRow[];
+  sources: FoodSourceRow[];
+  portions: PortionRow[];
+  candidates: CandidateRow[];
+}
+
+export interface MergeGroup {
+  rootId: number;
+  total: number;
+  warn: boolean;
+  members: { id: number; name: string; brand: string | null; times_logged: number; kcal: number | null; warn: boolean }[];
+}
+
+export interface MergeSuggestions {
+  groups: MergeGroup[];
+  refused: { a: { id: number; name: string; kcal: number | null }; b: { id: number; name: string; kcal: number | null }; score: number; ratio: number }[];
+}
+
+export interface NutritionSummary {
+  foods: number;
+  logs: number;
+  confirmedFoods: number;
+  confirmedLogs: number;
+  byReason: Record<string, { foods: number; logs: number }>;
+  mergedAway?: number;
+  nevoLoaded: boolean;
+}
+
+export type FoodAction =
+  | { action: 'confirm'; source: FoodSourceName; source_ref: string | null }
+  | { action: 'manual'; label?: string; macros: Record<string, string | number | null> }
+  | { action: 'approve'; source: FoodSourceName; source_ref: string | null }
+  | { action: 'unapprove'; source: FoodSourceName; source_ref: string | null }
+  | { action: 'merge'; ids: number[] }
+  | { action: 'unmerge'; member_id: number }
+  | { action: 'reject' }
+  | { action: 'reopen' }
+  | { action: 'grams'; grams: number | null }
+  | { action: 'note'; note: string | null };
+
+export const getNutritionSummary = (token: string) =>
+  call<NutritionSummary>({ base: '', token }, '/api/nutrition/summary', { cache: 'no-store' });
+
+export const getNutritionQueue = (token: string, state: string, limit: number, offset: number) =>
+  call<{ items: QueueItem[]; limit: number; offset: number }>(
+    { base: '', token },
+    `/api/nutrition/queue?state=${encodeURIComponent(state)}&limit=${limit}&offset=${offset}`,
+    { cache: 'no-store' },
+  );
+
+export const getMergeSuggestions = (token: string) =>
+  call<MergeSuggestions>({ base: '', token }, '/api/nutrition/merges', { cache: 'no-store' });
+
+export const getNutritionFood = (token: string, id: number) =>
+  call<FoodDetail>({ base: '', token }, `/api/nutrition/food/${id}`, { cache: 'no-store' });
+
+export const actOnFood = (token: string, id: number, body: FoodAction) =>
+  call<FoodDetail>({ base: '', token }, `/api/nutrition/food/${id}`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+
 export const imageUrl = (base: string, id: string, size: 'min-original' | 'original') =>
   `${base}/api/media/recipes/${id}/images/${size}.webp`;

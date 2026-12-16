@@ -2509,3 +2509,362 @@ p {
   margin: 0 32px 22px;
   max-width: 920px;
 }
+
+/* ---------- Voedingswaarden ---------- */
+
+.mac-screen {
+  min-height: 100%;
+}
+.mac-progress {
+  height: 6px;
+  margin: 0 16px 12px;
+  border-radius: 999px;
+  background: var(--surface-btn);
+  overflow: hidden;
+}
+.mac-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 240ms ease;
+}
+.mac-note {
+  margin: 0 16px 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 14px;
+}
+.mac-note.warn {
+  color: var(--red-soft);
+  border-color: var(--danger);
+}
+.mac-filters {
+  display: flex;
+  gap: 8px;
+  padding: 0 16px 12px;
+  overflow-x: auto;
+}
+.mac-filters::-webkit-scrollbar {
+  display: none;
+}
+.chip[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+.mac-empty {
+  padding: 24px 16px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.mac-badge {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--surface-btn);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+.mac-badge.ok {
+  color: var(--green);
+  border-color: var(--green);
+}
+.mac-badge.warn {
+  color: var(--accent-soft);
+  border-color: var(--accent);
+}
+.mac-badge.off {
+  color: var(--faint);
+}
+.mac-detail {
+  padding: 4px 16px 32px;
+}
+.mac-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+}
+.mac-detail-head h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 22px;
+}
+.mac-meta {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.mac-block {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.mac-block h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-3);
+}
+.mac-chip {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--surface-btn);
+  color: var(--muted);
+}
+.mac-chip.src-ah {
+  background: #2b3a2c;
+  color: var(--green);
+}
+.mac-chip.src-nevo {
+  background: #2d2a3f;
+  color: var(--violet-text);
+}
+.mac-chip.src-manual {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.mac-src-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  color: var(--text);
+}
+.mac-nums {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.mac-nums b {
+  color: var(--text);
+  font-size: 16px;
+}
+.mac-basis {
+  color: var(--faint);
+  font-size: 12px;
+}
+.mac-srclist,
+.mac-cands,
+.mac-portions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mac-srclist li,
+.mac-cands li {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.mac-cands li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mac-cand-text {
+  min-width: 0;
+}
+.mac-cand-title {
+  display: block;
+  font-size: 15px;
+  color: var(--text);
+}
+.mac-srclist li.dim,
+.mac-portions li.dim {
+  opacity: 0.55;
+}
+.mac-portions li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 2px;
+  font-size: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.mac-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.mac-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.mac-field input {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--surface-input);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 16px;
+}
+.mac-actions,
+.mac-foot {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.mac-foot {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.mac-foot .btn-primary {
+  flex: 1;
+  min-width: 160px;
+}
+.row-btn.is-open {
+  background: var(--surface-btn);
+}
+.mac-hint {
+  padding: 32px 16px;
+}
+.app-desk .mac-split {
+  display: grid;
+  grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+  gap: 20px;
+  flex: 1;
+  min-height: 0;
+  padding: 0 16px 16px;
+}
+.app-desk .mac-col-list,
+.app-desk .mac-col-detail {
+  min-height: 0;
+  overflow-y: auto;
+}
+.app-desk .mac-form {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.mac-back {
+  margin: 4px 8px 0;
+}
+
+/* Scrollbars: the app scrolls without chrome elsewhere, so these panes do too. */
+.mac-col-list,
+.mac-col-detail,
+.mac-filters,
+.mac-screen .screen-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.mac-col-list::-webkit-scrollbar,
+.mac-col-detail::-webkit-scrollbar,
+.mac-screen .screen-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.mac-src-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mac-src-actions {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.mac-src-actions .btn-text {
+  min-height: 36px;
+}
+.mac-chosen-tag {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-soft);
+}
+.mac-srclist li.is-chosen {
+  border-color: var(--accent);
+  background: var(--surface-btn);
+}
+.mac-srclist li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mac-merge-tag {
+  margin-left: 7px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--violet-action);
+  color: var(--text);
+}
+.mac-merge {
+  padding: 0 16px 32px;
+}
+.mac-merge-intro {
+  margin-bottom: 12px;
+}
+.mac-merge-group {
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.mac-merge-group h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-3);
+}
+.mac-merge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.warn-text {
+  color: var(--accent-soft);
+}
+.mac-portions li button {
+  justify-self: end;
+}
+.app-desk .mac-merge {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.app-desk .mac-merge-intro {
+  grid-column: 1 / -1;
+}
+.mac-merge-head {
+  flex-wrap: wrap;
+}
+.mac-merge-head > div {
+  min-width: 0;
+  flex: 1;
+}
