@@ -3,7 +3,7 @@ import { Icon } from '../components/Icon';
 import { Photo } from '../components/Photo';
 import { SwipeRow } from '../components/SwipeRow';
 import { sendToShoppingList } from '../lib/mealie';
-import { DAYS, DAYS_LONG } from '../lib/model';
+import { DAYS, DAYS_LONG, inHuis, toggleIng } from '../lib/model';
 import { useShop, type ShopItem } from '../lib/shop';
 import { useApp } from '../state';
 
@@ -93,10 +93,16 @@ function ShopRows({ items }: { items: ShopItem[] }) {
           key={i.k}
           id={'b:' + i.k}
           className="row-btn row-56 shop-row"
-          ariaLabel={`${lab(i.k)}${i.amount ? ', ' + i.amount : ''}. ${desktop ? 'Klik' : 'Tik'} om af te vinken.`}
+          ariaLabel={`${lab(i.k)}${i.amount ? ', ' + i.amount : ''}. ${desktop ? 'Klik' : 'Tik'} om af te vinken en op voorraad te zetten.`}
           action={{ label: 'Verwijder', icon: 'trash', bg: 'var(--danger)', onClick: () => dismiss(i.k) }}
           onFull={() => dismiss(i.k)}
-          onTap={() => set((st) => ({ bought: { ...st.bought, [i.k]: true } }))}
+          onTap={() =>
+            set((st) => {
+              const bought: Record<string, true> = { ...st.bought, [i.k]: true };
+              // Afvinken zet het meteen op voorraad, zodat de rest van de app klopt.
+              return inHuis(st, i.k) ? { bought } : { ...toggleIng(st, i.k), bought };
+            })
+          }
         >
           <span aria-hidden="true" className="ring24" />
           <span className="shop-label">{lab(i.k)}</span>
@@ -108,7 +114,7 @@ function ShopRows({ items }: { items: ShopItem[] }) {
 }
 
 function Shopping() {
-  const { s, set, say, lab, byId, plannedDay, desktop } = useShopCtx();
+  const { s, set, say, snap, lab, byId, plannedDay, desktop } = useShopCtx();
   const go = useGoTab();
   const { ids, open } = useShop();
   const bought = Object.keys(s.bought);
@@ -170,19 +176,12 @@ function Shopping() {
               type="button"
               className="link-btn link-40"
               onClick={() => {
-                set((st) => {
-                  const have = { ...st.have };
-                  const out = { ...st.out };
-                  Object.keys(st.bought).forEach((k) => {
-                    if (st.staples[k]) delete out[k];
-                    else have[k] = Date.now();
-                  });
-                  return { bought: {}, have, out };
-                });
-                say('Gekochte boodschappen staan nu in je voorraad');
+                const undo = snap();
+                set({ bought: {} });
+                say('Lijst leeggemaakt, alles blijft op voorraad', undo);
               }}
             >
-              Naar voorraad
+              Lijst leegmaken
             </button>
           </div>
           <ul className="list">
@@ -191,12 +190,12 @@ function Shopping() {
                 <button
                   type="button"
                   className="row-btn row-52"
-                  aria-label={`${lab(k)}: gekocht. Tik om terug te zetten.`}
+                  aria-label={`${lab(k)}: gekocht en op voorraad. ${desktop ? 'Klik' : 'Tik'} om terug te zetten.`}
                   onClick={() =>
                     set((st) => {
-                      const b = { ...st.bought };
-                      delete b[k];
-                      return { bought: b };
+                      const bought = { ...st.bought };
+                      delete bought[k];
+                      return inHuis(st, k) ? { ...toggleIng(st, k), bought } : { bought };
                     })
                   }
                 >
@@ -211,7 +210,11 @@ function Shopping() {
         </section>
       )}
       {open.length > 0 && (
-        <p className="help">{desktop ? 'Klik om af te vinken. Met het prullenbakje haal je iets van de lijst.' : 'Tik om af te vinken. Veeg naar links om te verwijderen.'}</p>
+        <p className="help">
+          {desktop
+            ? 'Klik om af te vinken; wat je afvinkt staat meteen op voorraad. Met het prullenbakje haal je iets van de lijst.'
+            : 'Tik om af te vinken; wat je afvinkt staat meteen op voorraad. Veeg naar links om te verwijderen.'}
+        </p>
       )}
     </>
   );
