@@ -6,6 +6,9 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNutrition, NutritionError, openNutrition } from './nutrition.mjs';
 import { AhError, searchAh } from './ah.mjs';
+import { CounterError, createCounter } from './counter.mjs';
+import { migrate } from './migrations.mjs';
+import { DatabaseSync } from 'node:sqlite';
 
 const required = (name) => {
   const v = process.env[name];
@@ -33,16 +36,31 @@ mkdirSync(DATA_DIR, { recursive: true });
 
 const NUTRITION_DB = resolve(process.env.NUTRITION_DB ?? join(DATA_DIR, 'foods.db'));
 let nutrition = null;
+let appDb = null;
 try {
   const db = openNutrition(NUTRITION_DB);
   if (db) {
     nutrition = createNutrition(db);
+    appDb = db;
     console.log(`nutrition database: ${NUTRITION_DB}`);
   } else {
     console.log(`no nutrition database at ${NUTRITION_DB}; the macro screen stays hidden`);
   }
 } catch (e) {
   console.error(`nutrition database at ${NUTRITION_DB} could not be opened:`, e.message);
+}
+
+// The Caloriënteller keeps its data in the same database. Without the nutrition
+// data the file is still created for it, and products are simply unavailable.
+let counter = null;
+try {
+  appDb ??= new DatabaseSync(NUTRITION_DB);
+  appDb.exec('PRAGMA foreign_keys = ON');
+  const applied = migrate(appDb);
+  if (applied.length) console.log(`migrations applied: ${applied.join(', ')}`);
+  counter = createCounter(appDb, nutrition);
+} catch (e) {
+  console.error('caloriënteller storage unavailable:', e.message);
 }
 
 class HttpError extends Error {
@@ -104,6 +122,7 @@ const HOUSEHOLD = {
   gone: { map: isNumber },
   bought: { map: isFlag },
   dismissed: { map: isFlag },
+  added: { map: isNumber },
   picked: { value: (v) => v === null || typeof v === 'string' },
   onboarded: { value: (v) => typeof v === 'boolean' },
 };
@@ -243,6 +262,69 @@ async function nutritionRoute(req, res, pathname, search) {
   throw new HttpError(404, 'not found');
 }
 
+// ---------- caloriënteller ----------
+
+async function jsonBody(req) {
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, STATE_LIMIT));
+  } catch (e) {
+    throw e instanceof HttpError ? e : new HttpError(400, 'invalid json');
+  }
+  if (!isObject(body)) throw new HttpError(400, 'invalid body');
+  return body;
+}
+
+async function counterRoute(req, res, pathname, search) {
+  if (!counter) throw new HttpError(503, 'no counter storage');
+  const { userId } = await whoAmI(req.headers.authorization);
+  const rest = pathname.slice('/api/counter'.length);
+  const p = new URLSearchParams(search);
+  const only = (m) => {
+    if (req.method !== m) throw new HttpError(405, 'method not allowed');
+  };
+
+  if (rest === '' || rest === '/') {
+    only('GET');
+    return sendJson(res, 200, counter.load(userId, p.get('from') ?? '', p.get('to') ?? ''));
+  }
+  if (rest === '/targets') {
+    only('PUT');
+    counter.putTargets(userId, await jsonBody(req));
+    return sendJson(res, 200, { ok: true });
+  }
+  if (rest === '/entry') {
+    only('PUT');
+    counter.putEntry(userId, await jsonBody(req));
+    return sendJson(res, 200, { ok: true });
+  }
+  const m = /^\/entry\/([\w-]{1,64})$/.exec(rest);
+  if (m) {
+    only('DELETE');
+    counter.dropEntry(userId, m[1]);
+    return sendJson(res, 200, { ok: true });
+  }
+  if (rest === '/day') {
+    only('PUT');
+    counter.putDay(userId, await jsonBody(req));
+    return sendJson(res, 200, { ok: true });
+  }
+  if (rest === '/variants') {
+    only('POST');
+    const b = await jsonBody(req);
+    return sendJson(res, 200, counter.variants(userId, b.items));
+  }
+  if (rest === '/search') {
+    only('GET');
+    return sendJson(res, 200, counter.search(p.get('q')));
+  }
+  if (rest === '/product') {
+    only('POST');
+    return sendJson(res, 200, counter.addProduct(userId, await jsonBody(req)));
+  }
+  throw new HttpError(404, 'not found');
+}
+
 // ---------- Mealie passthrough ----------
 
 // The browser supplies its own Bearer token; this server holds no credentials.
@@ -338,14 +420,18 @@ const server = http.createServer(async (req, res) => {
     else if (pathname.startsWith('/api/nutrition')) {
       await nutritionRoute(req, res, pathname, (req.url ?? '').split('?')[1] ?? '');
     }
-    else if (pathname === '/config.json') sendJson(res, 200, { mealieUrl: MEALIE_PUBLIC_URL });
+    else if (pathname.startsWith('/api/counter')) {
+      await counterRoute(req, res, pathname, (req.url ?? '').split('?')[1] ?? '');
+    }
+    else if (pathname === '/config.json') sendJson(res, 200, { mealieUrl: MEALIE_PUBLIC_URL, counter: !!counter, nutrition: !!nutrition });
     else serveStatic(req, res, pathname);
   } catch (e) {
-    const status = e instanceof HttpError || e instanceof NutritionError ? e.status : 500;
+    const known = e instanceof HttpError || e instanceof NutritionError || e instanceof CounterError;
+    const status = known ? e.status : 500;
     if (status === 500) console.error(e);
     if (res.headersSent) res.destroy();
     else sendJson(res, status, {
-      error: e instanceof HttpError || e instanceof NutritionError ? e.message : 'internal error',
+      error: known ? e.message : 'internal error',
     });
   }
 });

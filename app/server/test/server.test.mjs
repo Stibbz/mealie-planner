@@ -1,0 +1,143 @@
+// End-to-end: real server.mjs against a fake Mealie and a fixture database.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import http from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildFoods } from './fixture.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const dir = mkdtempSync(join(tmpdir(), 'kk-'));
+const users = { 'Bearer a': 'aaaaaaaa-0000-0000-0000-000000000001', 'Bearer b': 'bbbbbbbb-0000-0000-0000-000000000002' };
+let mealie, app;
+const PORT = 18000 + Math.floor(Math.random() * 1000);
+
+before(async () => {
+  buildFoods(join(dir, 'foods.db'));
+  mealie = http.createServer((req, res) => {
+    const id = users[req.headers.authorization];
+    if (!id) return res.writeHead(401).end();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ id, householdId: 'cccccccc-0000-0000-0000-000000000003' }));
+  });
+  await new Promise((r) => mealie.listen(0, r));
+  app = spawn(process.execPath, [join(here, '..', 'server.mjs')], {
+    env: { ...process.env, MEALIE_URL: `http://127.0.0.1:${mealie.address().port}`, MEALIE_PUBLIC_URL: 'http://x', DATA_DIR: dir, PORT: String(PORT), STATIC_DIR: dir },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  app.stderr.on('data', (d) => (log += d));
+  await new Promise((res, rej) => {
+    app.stdout.on('data', (d) => String(d).includes('listening') && res());
+    app.on('exit', () => rej(new Error(log)));
+  });
+});
+after(() => {
+  app?.kill();
+  mealie?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const call = async (method, path, body, who = 'Bearer a') => {
+  const r = await fetch(`http://127.0.0.1:${PORT}${path}`, {
+    method, headers: { Authorization: who, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: r.status, body: await r.json() };
+};
+
+test('empty counter for a new user', async () => {
+  const r = await call('GET', '/api/counter?from=2026-12-14&to=2026-12-20');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.entries, []);
+  assert.equal(r.body.targets, null);
+});
+
+test('targets round-trip', async () => {
+  assert.equal((await call('PUT', '/api/counter/targets', { kcal: 2200, c: 165, p: 220, f: 73 })).status, 200);
+  const r = await call('GET', '/api/counter?from=2026-12-14&to=2026-12-20');
+  assert.deepEqual(r.body.targets, { kcal: 2200, c: 165, p: 220, f: 73 });
+});
+
+test('an entry is saved and becomes the default', async () => {
+  const e = { id: 'e1', day: '2026-12-18', meal: 'ontbijt', rid: 'r-pannenkoek', made: 1, eaten: 1, amounts: { ei: 3, kwark: 140 }, variants: { kwark: '1:ah:7601' } };
+  assert.equal((await call('PUT', '/api/counter/entry', e)).status, 200);
+  await call('PUT', '/api/counter/entry', { id: 'e2', day: '2026-12-18', meal: 'snack', k: 'banaan', label: 'Banaan', grams: 130, variants: {} });
+  const r = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18');
+  assert.equal(r.body.entries.length, 2);
+  assert.deepEqual(r.body.lastUse['r-pannenkoek'].amounts, { ei: 3, kwark: 140 });
+  assert.equal(r.body.lastVariant.kwark, '1:ah:7601');
+  assert.equal(r.body.lastGrams.banaan, 130);
+});
+
+test('another user cannot see or overwrite it', async () => {
+  const r = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18', null, 'Bearer b');
+  assert.equal(r.body.entries.length, 0);
+  const w = await call('PUT', '/api/counter/entry', { id: 'e1', day: '2026-12-18', meal: 'lunch', k: 'x', grams: 1 }, 'Bearer b');
+  assert.equal(w.status, 403);
+});
+
+test('removing an entry and remembering the week dinner', async () => {
+  await call('DELETE', '/api/counter/entry/e2');
+  await call('PUT', '/api/counter/day', { day: '2026-12-18', weekRid: 'r-curry' });
+  const r = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18');
+  assert.equal(r.body.entries.length, 1);
+  assert.equal(r.body.weekRid['2026-12-18'], 'r-curry');
+});
+
+test('bad input is refused', async () => {
+  assert.equal((await call('PUT', '/api/counter/entry', { id: 'x', day: 'gisteren', meal: 'ontbijt', k: 'a', grams: 1 })).status, 400);
+  assert.equal((await call('PUT', '/api/counter/entry', { id: 'x', day: '2026-12-18', meal: 'brunch', k: 'a', grams: 1 })).status, 400);
+  assert.equal((await call('GET', '/api/counter?from=a&to=b')).status, 400);
+});
+
+test('variants: last pick, then name match, then NEVO', async () => {
+  const r = await call('POST', '/api/counter/variants', { items: [{ k: 'kwark', label: 'Kwark' }, { k: 'magere kwark', label: 'Magere kwark' }, { k: 'ei', label: 'Ei' }, { k: 'zout', label: 'Zout' }] });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.kwark.food.id, 1);
+  assert.equal(r.body['magere kwark'].variants[0].key, '1:ah:7601');
+  assert.equal(r.body['magere kwark'].piece, 150);
+  assert.equal(r.body.ei.variants[0].key, 'n:120');
+  assert.deepEqual(r.body.zout.variants, []);
+});
+
+test('search finds own products and NEVO', async () => {
+  const r = await call('GET', '/api/counter/search?q=kwark');
+  assert.ok(r.body.items.some((v) => v.key === '1:ah:7601'));
+  const n = await call('GET', '/api/counter/search?q=rijst');
+  assert.ok(n.body.items.some((v) => v.key === 'n:640'));
+});
+
+test('a self-made product needs kcal that fit the macros', async () => {
+  const badOne = await call('POST', '/api/counter/product', { k: 'granola', label: 'Granola', kind: 'manual', title: 'Granola', kcal: 200, c: 10, p: 5, f: 40 });
+  assert.equal(badOne.status, 400);
+  const ok = await call('POST', '/api/counter/product', { k: 'granola', label: 'Granola', kind: 'manual', title: 'Granola', kcal: 450, c: 60, p: 10, f: 18 });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.match(ok.body.key, /^\d+:manual:hand-/);
+  assert.equal(ok.body.food.name, 'Granola');
+  const r = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18');
+  assert.equal(r.body.lastVariant.granola, ok.body.key);
+  const v = await call('POST', '/api/counter/variants', { items: [{ k: 'granola', label: 'Granola' }] });
+  assert.equal(v.body.granola.variants[0].source, 'manual');
+});
+
+test('an AH product is added to the existing food', async () => {
+  const r = await call('POST', '/api/counter/product', { k: 'kwark', label: 'Kwark', kind: 'ah', food_id: 1, ah_id: 7602, title: 'Arla Protein kwark', brand: 'Arla', kcal: 64, c: 3.9, p: 11, f: 0.2 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.key, '1:ah:7602');
+  assert.ok(r.body.variants.length >= 3);
+});
+
+test('a NEVO entry is attached to a new food', async () => {
+  const r = await call('POST', '/api/counter/product', { k: 'ei', label: 'Ei', kind: 'nevo', nevo: '120' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.key, /^\d+:nevo:120$/);
+});
+
+test('household state accepts the shopping list additions', async () => {
+  const r = await call('PATCH', '/api/state', { added: { citroen: 123 } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.household.added.citroen, 123);
+});
