@@ -251,7 +251,6 @@ function EditForm({ k, v, grams, onDone }: { k: string; v: Variant; grams: numbe
   return (
     <ProductForm
       heading={<>{vLabel(v)} aanpassen</>}
-      note={v.source === 'manual' ? 'Geldt voor dit product in al je recepten.' : `Blijft ${SRC_TAG[v.source] ?? v.source}, met het label Aangepast. Geldt in al je recepten.`}
       initial={initial}
       grams={grams}
       submitLabel="Bewaren"
