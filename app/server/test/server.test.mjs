@@ -113,7 +113,11 @@ test('search finds own products and NEVO', async () => {
 test('a self-made product needs kcal that fit the macros', async () => {
   const badOne = await call('POST', '/api/counter/product', { k: 'granola', label: 'Granola', kind: 'manual', title: 'Granola', kcal: 200, c: 10, p: 5, f: 40 });
   assert.equal(badOne.status, 400);
-  const ok = await call('POST', '/api/counter/product', { k: 'granola', label: 'Granola', kind: 'manual', title: 'Granola', kcal: 450, c: 60, p: 10, f: 18 });
+  const sugary = await call('POST', '/api/counter/product', { k: 'granola', label: 'Granola', kind: 'manual', title: 'Granola', kcal: 450, c: 60, p: 10, f: 18, sugar: 70 });
+  assert.equal(sugary.status, 400);
+  const fatty = await call('POST', '/api/counter/product', { k: 'granola', label: 'Granola', kind: 'manual', title: 'Granola', kcal: 450, c: 60, p: 10, f: 18, satfat: 10, unsatfat: 9 });
+  assert.equal(fatty.status, 400);
+  const ok = await call('POST', '/api/counter/product', { k: 'granola', label: 'Granola', kind: 'manual', title: 'Granola', brand: 'Jordans', kcal: 450, c: 60, p: 10, f: 18, sugar: 20, fiber: 6, satfat: 3, unsatfat: 14 });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   assert.match(ok.body.key, /^\d+:manual:hand-/);
   assert.equal(ok.body.food.name, 'Granola');
@@ -121,6 +125,7 @@ test('a self-made product needs kcal that fit the macros', async () => {
   assert.equal(r.body.lastVariant.granola, ok.body.key);
   const v = await call('POST', '/api/counter/variants', { items: [{ k: 'granola', label: 'Granola' }] });
   assert.equal(v.body.granola.variants[0].source, 'manual');
+  assert.equal(v.body.granola.variants[0].brand, 'Jordans');
 });
 
 test('an AH product is added to the existing food', async () => {

@@ -69,6 +69,17 @@ export const MIGRATIONS = [
       );
     `,
   },
+  {
+    // Self-made products can record unsaturated fat. food_source belongs to the
+    // nutrition import, so this only applies where that table exists.
+    id: '002_unsatfat',
+    run(db) {
+      const has = db.prepare(`SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='food_source'`).get().n;
+      if (!has) return;
+      const cols = new Set(db.prepare('PRAGMA table_info(food_source)').all().map((c) => c.name));
+      if (!cols.has('unsatfat')) db.exec('ALTER TABLE food_source ADD COLUMN unsatfat REAL');
+    },
+  },
 ];
 
 export function migrate(db, list = MIGRATIONS) {
@@ -80,7 +91,8 @@ export function migrate(db, list = MIGRATIONS) {
     if (done.has(m.id)) continue;
     db.exec('BEGIN');
     try {
-      db.exec(m.sql);
+      if (m.sql) db.exec(m.sql);
+      if (m.run) m.run(db);
       db.prepare('INSERT INTO app_migration (id) VALUES (?)').run(m.id);
       db.exec('COMMIT');
       applied.push(m.id);

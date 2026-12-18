@@ -67,9 +67,11 @@ const json = (s, fallback) => {
  * Energy from the macros (carbs and protein 4 kcal/g, fat 9) must fit the kcal
  * on the label. Labels round, so a little slack is allowed.
  */
-export function macroEnergyError({ kcal, carb, protein, fat }) {
+export function macroEnergyError({ kcal, carb, protein, fat, sugar, satfat, unsatfat }) {
   const e = carb * 4 + protein * 4 + fat * 9;
   if (e > kcal * 1.1 + 10) return `macros give ${Math.round(e)} kcal, more than ${kcal}`;
+  if (sugar != null && sugar > carb) return 'sugar is more than carbs';
+  if ((satfat ?? 0) + (unsatfat ?? 0) > fat + 0.05) return 'fats add up to more than fat';
   return null;
 }
 
@@ -209,8 +211,12 @@ export function createCounter(db, nutrition) {
       WHERE r.root_id = ? AND p.grams > 0 AND p.is_suspect = 0`),
     hasNevo: db.prepare(`SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='nevo_food'`),
     slugTaken: db.prepare('SELECT 1 FROM food WHERE slug = ?'),
+    hasUnsat: db.prepare('PRAGMA table_info(food_source)').all().some((c) => c.name === 'unsatfat'),
+    setUnsat: null,
     newFood: db.prepare(`INSERT INTO food (slug, name, class, base_unit, review_state) VALUES (?, ?, 'generic', ?, 'confirmed')`),
   } : null;
+  if (p?.hasUnsat) p.setUnsat = db.prepare(`UPDATE food_source SET unsatfat = ?
+    WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?) AND source = ? AND source_ref IS ?`);
   const nevoRows = nutrition && p.hasNevo.get().n
     ? db.prepare('SELECT nevocode, name, basis_unit, kcal, protein, carb, fat FROM nevo_food WHERE kcal IS NOT NULL')
     : null;
@@ -395,10 +401,14 @@ export function createCounter(db, nutrition) {
           carb: num(b.c, 'c', { max: 1000 }),
           protein: num(b.p, 'p', { max: 1000 }),
           fat: num(b.f, 'f', { max: 1000 }),
+          sugar: num(b.sugar, 'sugar', { max: 1000, nullable: true }),
+          fiber: num(b.fiber, 'fiber', { max: 1000, nullable: true }),
+          satfat: num(b.satfat, 'satfat', { max: 1000, nullable: true }),
           basis_unit: b.unit === 'ml' ? 'ml' : 'g',
         };
+        const unsatfat = num(b.unsatfat, 'unsatfat', { max: 1000, nullable: true });
         if (kind === 'manual') {
-          const err = macroEnergyError(macros);
+          const err = macroEnergyError({ ...macros, unsatfat });
           if (err) bad(err);
         }
         root = ensureFood(b.food_id, label, macros.basis_unit);
@@ -408,7 +418,7 @@ export function createCounter(db, nutrition) {
         nutrition.act(root, {
           action: 'add',
           title,
-          brand: kind === 'ah' ? text(b.brand ?? 'AH', 'brand', 100) || 'AH' : 'Eigen',
+          brand: kind === 'ah' ? text(b.brand || 'AH', 'brand', 100) : text(b.brand || 'Eigen', 'brand', 100),
           ah_id: ahId,
           sales_unit_size: b.sales_unit_size ?? null,
           gtin: b.gtin ?? null,
@@ -417,6 +427,7 @@ export function createCounter(db, nutrition) {
         const added = p.sources.all(root).find((s) => !before.has(`${s.source}:${s.source_ref}`) && s.source === kind)
           ?? p.sources.all(root).find((s) => s.source === kind && (kind === 'ah' ? s.source_ref === String(ahId) : s.source_name === title));
         key = `${root}:${added.source}:${added.source_ref ?? ''}`;
+        if (unsatfat != null && p.hasUnsat) p.setUnsat.run(unsatfat, root, added.source, added.source_ref);
       }
       q.putVariant.run(userId, k, key);
       db.exec('COMMIT');
