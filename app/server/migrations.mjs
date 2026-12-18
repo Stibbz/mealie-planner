@@ -70,14 +70,16 @@ export const MIGRATIONS = [
     `,
   },
   {
-    // Self-made products can record unsaturated fat. food_source belongs to the
-    // nutrition import, so this only applies where that table exists.
-    id: '002_unsatfat',
+    // Products can record unsaturated fat, and remember that someone changed the
+    // values by hand (an AH product then shows "Aangepast"). food_source belongs
+    // to the nutrition import, so this only applies where that table exists.
+    id: '002_product_fields',
     run(db) {
       const has = db.prepare(`SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='food_source'`).get().n;
       if (!has) return;
       const cols = new Set(db.prepare('PRAGMA table_info(food_source)').all().map((c) => c.name));
       if (!cols.has('unsatfat')) db.exec('ALTER TABLE food_source ADD COLUMN unsatfat REAL');
+      if (!cols.has('edited')) db.exec('ALTER TABLE food_source ADD COLUMN edited INTEGER NOT NULL DEFAULT 0');
     },
   },
 ];

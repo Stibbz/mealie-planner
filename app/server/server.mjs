@@ -319,6 +319,7 @@ async function counterRoute(req, res, pathname, search) {
     return sendJson(res, 200, counter.search(p.get('q')));
   }
   if (rest === '/product') {
+    if (req.method === 'PATCH') return sendJson(res, 200, counter.editProduct(await jsonBody(req)));
     only('POST');
     return sendJson(res, 200, counter.addProduct(userId, await jsonBody(req)));
   }

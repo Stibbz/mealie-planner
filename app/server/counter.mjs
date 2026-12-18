@@ -196,6 +196,8 @@ export function createCounter(db, nutrition) {
   const need = () => {
     if (!nutrition) throw new CounterError(503, 'no nutrition database');
   };
+  const srcCols = nutrition ? new Set(db.prepare('PRAGMA table_info(food_source)').all().map((c) => c.name)) : new Set();
+  const extra = `${srcCols.has('unsatfat') ? 's.unsatfat' : 'NULL AS unsatfat'}, ${srcCols.has('edited') ? 's.edited' : '0 AS edited'},`;
   const p = nutrition ? {
     roots: db.prepare(`SELECT f.id, f.name, f.brand,
         (SELECT SUM(g.times_logged) FROM food g WHERE g.id = f.id OR g.merged_into = f.id) AS logs
@@ -203,7 +205,8 @@ export function createCounter(db, nutrition) {
     rootOf: db.prepare('SELECT COALESCE(merged_into, id) AS root FROM food WHERE id = ?'),
     food: db.prepare('SELECT id, name, default_grams FROM food WHERE id = ?'),
     sources: db.prepare(`SELECT s.source, s.source_ref, s.source_name, s.brand, s.basis_unit,
-        s.kcal, s.protein, s.carb, s.fat, s.approved, s.favorite, s.is_substitute
+        s.kcal, s.protein, s.carb, s.fat, s.sugar, s.fiber, s.satfat, ${extra}
+        s.approved, s.favorite, s.is_substitute
       FROM food_source s JOIN food_root r ON r.food_id = s.food_id
       WHERE r.root_id = ? AND s.kcal IS NOT NULL
       ORDER BY s.favorite DESC, CASE s.source WHEN 'manual' THEN 0 WHEN 'ah' THEN 1 WHEN 'nevo' THEN 2 ELSE 3 END, s.id`),
@@ -211,7 +214,10 @@ export function createCounter(db, nutrition) {
       WHERE r.root_id = ? AND p.grams > 0 AND p.is_suspect = 0`),
     hasNevo: db.prepare(`SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='nevo_food'`),
     slugTaken: db.prepare('SELECT 1 FROM food WHERE slug = ?'),
-    hasUnsat: db.prepare('PRAGMA table_info(food_source)').all().some((c) => c.name === 'unsatfat'),
+    hasUnsat: srcCols.has('unsatfat'),
+    editSource: srcCols.has('edited') ? db.prepare(`UPDATE food_source SET source_name = ?, brand = ?, kcal = ?, carb = ?,
+        protein = ?, fat = ?, sugar = ?, fiber = ?, satfat = ?, unsatfat = ?, basis_unit = ?, edited = 1, approved = 1
+      WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?) AND source = ? AND source_ref IS ?`) : null,
     setUnsat: null,
     newFood: db.prepare(`INSERT INTO food (slug, name, class, base_unit, review_state) VALUES (?, ?, 'generic', ?, 'confirmed')`),
   } : null;
@@ -244,6 +250,8 @@ export function createCounter(db, nutrition) {
     f: s.fat ?? 0,
     fav: !!s.favorite,
     approved: !!s.approved,
+    edited: !!s.edited,
+    more: { sugar: s.sugar ?? null, fiber: s.fiber ?? null, satfat: s.satfat ?? null, unsatfat: s.unsatfat ?? null },
   });
   const nevoVariant = (n) => ({
     key: `n:${n.nevocode}`, source: 'nevo', name: n.name, brand: null, unit: n.basis_unit ?? 'g',
@@ -440,5 +448,37 @@ export function createCounter(db, nutrition) {
     return { key, ...foodVariants(root) };
   }
 
-  return { load, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct };
+  /**
+   * Changes a product's values by hand. It keeps its source (an AH product stays
+   * AH) and is marked as edited, so the screens can show "Aangepast".
+   */
+  function editProduct(b) {
+    need();
+    if (!p.editSource) throw new CounterError(503, 'database not migrated');
+    const m = /^(\d+):(manual|ah|nevo|yazio):(.*)$/.exec(String(b.key ?? ''));
+    if (!m) bad('bad key');
+    const root = p.rootOf.get(Number(m[1]))?.root;
+    if (!root) throw new CounterError(404, 'no such food');
+    const ref = m[3] === '' ? null : m[3];
+    const macros = {
+      kcal: num(b.kcal, 'kcal', { max: 1000 }),
+      carb: num(b.c, 'c', { max: 1000 }),
+      protein: num(b.p, 'p', { max: 1000 }),
+      fat: num(b.f, 'f', { max: 1000 }),
+      sugar: num(b.sugar, 'sugar', { max: 1000, nullable: true }),
+      fiber: num(b.fiber, 'fiber', { max: 1000, nullable: true }),
+      satfat: num(b.satfat, 'satfat', { max: 1000, nullable: true }),
+      unsatfat: num(b.unsatfat, 'unsatfat', { max: 1000, nullable: true }),
+    };
+    const err = macroEnergyError(macros);
+    if (err) bad(err);
+    const r = p.editSource.run(text(b.title, 'title', 200), text(b.brand, 'brand', 100, true), macros.kcal, macros.carb,
+      macros.protein, macros.fat, macros.sugar, macros.fiber, macros.satfat, macros.unsatfat, b.unit === 'ml' ? 'ml' : 'g',
+      root, m[2], ref);
+    if (!r.changes) throw new CounterError(404, 'no such product');
+    invalidate();
+    return { key: `${root}:${m[2]}:${m[3]}`, ...foodVariants(root) };
+  }
+
+  return { load, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
 }

@@ -146,3 +146,15 @@ test('household state accepts the shopping list additions', async () => {
   assert.equal(r.status, 200);
   assert.equal(r.body.household.added.citroen, 123);
 });
+
+test('editing an AH product keeps its source and marks it edited', async () => {
+  const badOne = await call('PATCH', '/api/counter/product', { key: '1:ah:7601', title: 'AH Magere kwark', brand: 'AH', kcal: 20, c: 4, p: 9.2, f: 0.2 });
+  assert.equal(badOne.status, 400);
+  const r = await call('PATCH', '/api/counter/product', { key: '1:ah:7601', title: 'AH Magere kwark', brand: 'AH', kcal: 60, c: 4, p: 9.5, f: 0.2, sugar: 4 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const v = r.body.variants.find((x) => x.key === '1:ah:7601');
+  assert.equal(v.source, 'ah');
+  assert.equal(v.edited, true);
+  assert.equal(v.p, 9.5);
+  assert.equal(v.more.sugar, 4);
+});
