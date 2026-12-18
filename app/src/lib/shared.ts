@@ -12,6 +12,7 @@ export interface Shared {
   gone: Record<string, number>;
   bought: Record<string, true>;
   dismissed: Record<string, true>;
+  added: Record<string, number>;
   picked: string | null;
   onboarded: boolean;
   shownF: string[] | null;
@@ -27,7 +28,7 @@ export interface Remote extends Owner {
   user: Partial<Pick<Shared, 'shownF'>> | null;
 }
 
-const MAPS = ['staples', 'have', 'out', 'usage', 'life', 'extra', 'gone', 'bought', 'dismissed'] as const;
+const MAPS = ['staples', 'have', 'out', 'usage', 'life', 'extra', 'gone', 'bought', 'dismissed', 'added'] as const;
 const VALUES = ['picked', 'onboarded', 'shownF'] as const;
 type Field = (typeof MAPS)[number] | (typeof VALUES)[number];
 
@@ -48,6 +49,7 @@ export function pick(s: Partial<Shared>): Shared {
     gone,
     bought: s.bought ?? {},
     dismissed: s.dismissed ?? {},
+    added: s.added ?? {},
     picked: s.picked ?? null,
     onboarded: s.onboarded ?? false,
     shownF: s.shownF ?? null,
@@ -108,6 +110,7 @@ function adopt(remote: Shared, local: Shared): Shared {
     gone: { ...local.gone, ...remote.gone },
     bought: { ...local.bought, ...remote.bought },
     dismissed: { ...local.dismissed, ...remote.dismissed },
+    added: { ...local.added, ...remote.added },
     picked: remote.picked ?? local.picked,
     onboarded: remote.onboarded || local.onboarded,
     shownF: remote.shownF ?? local.shownF,

@@ -1,0 +1,238 @@
+import { useEffect, useRef, useState } from 'react';
+import { useShop } from '../lib/shop';
+import { DAYS, DAYS_LONG, weekRange } from '../lib/model';
+import { fuzzy } from '../lib/search';
+import { useApp, type Plan } from '../state';
+import { useUi } from '../ui/ctx';
+import { HoldButton, Nested, reduced, SearchExpand } from '../ui/fx';
+import { I } from '../ui/icons';
+import { Header, NestPage, Photo } from '../ui/parts';
+import { pctOf, useToday } from './Suggesties';
+
+interface Drag { rid: string; from: number | null; x: number; y: number; over: number | null }
+
+/** Drag a recipe bubble onto a day. The bubble swings with how fast you move it. */
+function useDragPlan(drop: (rid: string, from: number | null, to: number) => void, today: number) {
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const ghost = useRef<HTMLDivElement>(null);
+  const rot = useRef({ cur: 0, target: 0, lx: 0, lt: 0 });
+  const live = useRef<Drag | null>(null);
+  useEffect(() => {
+    if (!drag) return;
+    let id = 0;
+    const loop = () => {
+      const r = rot.current;
+      r.target *= 0.86;
+      r.cur += (r.target - r.cur) * 0.22;
+      if (ghost.current) ghost.current.style.setProperty('--rot', `${r.cur.toFixed(2)}deg`);
+      id = requestAnimationFrame(loop);
+    };
+    id = requestAnimationFrame(loop);
+    const stopScroll = (e: TouchEvent) => e.preventDefault();
+    document.addEventListener('touchmove', stopScroll, { passive: false });
+    return () => (cancelAnimationFrame(id), document.removeEventListener('touchmove', stopScroll));
+  }, [!!drag]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const begin = (e: React.PointerEvent, rid: string, from: number | null) => {
+    if (e.button !== 0) return;
+    const el = e.currentTarget as HTMLElement;
+    const sx = e.clientX, sy = e.clientY, pid = e.pointerId;
+    let started = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const startDrag = (x: number, y: number) => {
+      started = true;
+      try { el.setPointerCapture(pid); } catch { /* ignore */ }
+      rot.current = { cur: 0, target: 0, lx: x, lt: performance.now() };
+      live.current = { rid, from, x, y, over: null };
+      setDrag(live.current);
+      navigator.vibrate?.(8);
+    };
+    if (e.pointerType !== 'mouse') timer = setTimeout(() => startDrag(sx, sy), 260);
+    const move = (ev: PointerEvent) => {
+      if (!started) {
+        const dist = Math.hypot(ev.clientX - sx, ev.clientY - sy);
+        if (e.pointerType === 'mouse' && dist > 5) startDrag(ev.clientX, ev.clientY);
+        else if (dist > 8) cleanup();
+        return;
+      }
+      const now = performance.now();
+      const r = rot.current;
+      const vx = (ev.clientX - r.lx) / Math.max(1, now - r.lt);
+      r.lx = ev.clientX;
+      r.lt = now;
+      if (!reduced()) r.target = Math.max(-22, Math.min(22, r.target * 0.5 + vx * 14));
+      const over = (document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-day]') as HTMLElement | null)?.dataset.day;
+      live.current = { rid, from, x: ev.clientX, y: ev.clientY, over: over == null ? null : +over };
+      setDrag(live.current);
+    };
+    const up = () => {
+      const d = live.current;
+      cleanup();
+      if (started && d) {
+        if (d.over != null && d.over !== d.from && d.over >= today) drop(d.rid, d.from, d.over);
+        // swallow the click that follows a drag
+        const stop = (ce: MouseEvent) => (ce.stopPropagation(), ce.preventDefault());
+        window.addEventListener('click', stop, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener('click', stop, { capture: true }), 50);
+      }
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      live.current = null;
+      setDrag(null);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+  return { drag, ghost, begin };
+}
+
+/** Puts a recipe on a day; a recipe already there swaps to where this one came from. */
+function useDrop() {
+  const { s, byId, applyPlan } = useApp();
+  return (rid: string, from: number | null, to: number) => {
+    const plan: Plan = { ...s.plan };
+    const there = plan[to];
+    if (from != null) {
+      delete plan[from];
+      if (there) plan[from] = { recipeId: there.recipeId };
+    } else {
+      Object.keys(plan).forEach((d) => plan[+d].recipeId === rid && delete plan[+d]);
+    }
+    plan[to] = { recipeId: rid };
+    void applyPlan(plan, `${byId.get(rid)?.t ?? 'Recept'} staat op ${DAYS_LONG[to]}`);
+  };
+}
+
+export function Week() {
+  const { s, byId, evalR, week, applyPlan, meals } = useApp();
+  const { desktop, openRecipe, go, plan } = useUi();
+  const [pick, setPick] = useState<number | null>(null);
+  const t = useToday();
+  const drop = useDrop();
+  const { drag, ghost, begin } = useDragPlan(drop, t);
+  const planned = Object.values(s.plan).map((p) => p.recipeId);
+  const main = meals.find((m) => m.toLowerCase() === 'hoofdgerecht');
+  const ideas = s.recipes.filter((r) => !planned.includes(r.id) && (!main || r.tags.includes(main)))
+    .map((r) => ({ r, e: evalR(r) }))
+    .sort((a, b) => a.e.missing.length - b.e.missing.length || pctOf(b.e) - pctOf(a.e))
+    .slice(0, 6);
+  const shopN = useShop().open.length;
+  const free = week.filter((_, i) => i >= t && !s.plan[i]).length;
+  const dragged = drag ? byId.get(drag.rid) : undefined;
+
+  const page = pick != null ? <PickRecipe day={pick} onClose={() => setPick(null)} /> : null;
+  return (
+    <Nested pageKey={pick != null ? `pick-${pick}` : null} page={page} onBack={() => setPick(null)}>
+    <div className={`screen ${drag ? 'is-dragging' : ''}`}>
+      <Header title="Weekplanner" sub={`${weekRange(week)} · ${Object.keys(s.plan).length} gepland · ${free} vrij`}>
+        <button type="button" className="icon-btn with-l" onClick={() => go('lijst')}>
+          <I n="lijst" s={18} />
+          <span className="ib-l">Boodschappen · {shopN}</span>
+        </button>
+      </Header>
+      <section className="ideas" aria-label="Ideeën">
+        <div className="ideas-h">
+          <h2>Ideeën voor deze week</h2>
+          <span>{desktop ? 'Sleep naar een dag' : 'Houd vast en sleep naar een dag'}</span>
+        </div>
+        <ul className="ideas-rail">
+          {ideas.map(({ r, e }) => (
+            <li key={r.id}>
+              <button type="button" className={`bubble ${drag?.rid === r.id ? 'lifted' : ''}`} onPointerDown={(ev) => begin(ev, r.id, null)} onClick={() => plan(r.id)} aria-label={`${r.t}: inplannen`}>
+                <Photo r={r} h={36} />
+                <span className="bubble-t">{r.t}</span>
+                <span className={e.missing.length ? 'bubble-m miss' : 'bubble-m ok'}>{e.missing.length ? `mist ${e.missing.length}` : 'alles in huis'}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <ol className="wdays">
+        {week.map((dt, i) => {
+          const rid = s.plan[i]?.recipeId;
+          const r = rid ? byId.get(rid) ?? null : null;
+          const e = r ? evalR(r) : null;
+          const past = i < t;
+          const over = drag?.over === i && !past;
+          return (
+            <li key={i} data-day={past ? undefined : i} className={`wday ${i === t ? 'today' : ''} ${past ? 'past' : ''} ${over ? 'over' : ''} ${r ? 'has' : ''}`}>
+              <div className="wday-d">
+                <span className="wday-n">{i === t ? 'Vandaag' : DAYS_LONG[i]}</span>
+                <span className="wday-dt">{DAYS[i]} {dt.date}</span>
+              </div>
+              {r ? (
+                <div className="wday-r">
+                  <button type="button" className={`wrec ${drag?.rid === r.id ? 'lifted' : ''}`} onPointerDown={(ev) => !past && begin(ev, r.id, i)} onClick={() => (go('suggesties'), openRecipe(r.id))}>
+                    <Photo r={r} h={desktop ? 84 : 48} />
+                    <span className="wrec-t">
+                      <span className="wrec-l">{r.t}</span>
+                      <span className={e!.missing.length ? 'wrec-m miss' : 'wrec-m ok'}>
+                        {r.min != null ? `${r.min} min · ` : ''}{e!.missing.length ? `mist ${e!.missing.map((x) => x.label.toLowerCase()).join(', ')}` : 'alles in huis'}
+                      </span>
+                    </span>
+                  </button>
+                  {!past && (
+                    <HoldButton compact label="Weghalen" onConfirm={() => {
+                      const p = { ...s.plan };
+                      delete p[i];
+                      void applyPlan(p, `${r.t} is uit het plan`);
+                    }} />
+                  )}
+                </div>
+              ) : past ? (
+                <span className="wday-empty">Niets gepland</span>
+              ) : (
+                <button type="button" className="wday-add" onClick={() => setPick(i)}>
+                  <I n="plus" s={18} w={2.4} />
+                  <span>{over ? 'Loslaten om in te plannen' : 'Recept kiezen'}</span>
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="help">Sleep een idee of een gepland recept naar een andere dag; staat er al iets, dan wisselen ze. Weghalen doe je door de knop vast te houden.</p>
+      {drag && dragged && (
+        <div ref={ghost} className="ghost" style={{ left: drag.x, top: drag.y }} aria-hidden="true">
+          <Photo r={dragged} h={34} />
+          <span>{dragged.t}</span>
+        </div>
+      )}
+    </div>
+    </Nested>
+  );
+}
+
+function PickRecipe({ day, onClose }: { day: number; onClose: () => void }) {
+  const { s, evalR, week } = useApp();
+  const drop = useDrop();
+  const [q, setQ] = useState('');
+  const list = s.recipes.filter((r) => fuzzy(q, r.t, r.tags.join(' '), ...r.ings.map((i) => i.label)))
+    .map((r) => ({ r, e: evalR(r) }))
+    .sort((a, b) => a.e.missing.length - b.e.missing.length || pctOf(b.e) - pctOf(a.e));
+  return (
+    <NestPage back="Weekplanner" onBack={onClose} title={`Recept voor ${DAYS_LONG[day]}`} sub={`${week[day].date} · eerst wat je met je kast kunt maken`}
+      actions={<SearchExpand value={q} onChange={setQ} placeholder="Zoek recept of ingrediënt" />} className="pick-page">
+      <ul className="pick pick-grid">
+        {list.map(({ r, e }) => (
+          <li key={r.id}>
+            <button type="button" className="pick-r" onClick={() => (drop(r.id, null, day), onClose())}>
+              <Photo r={r} h={44} />
+              <span className="pick-t">
+                <span>{r.t}</span>
+                <span className={e.missing.length ? 'miss' : 'ok'}>{r.min != null ? `${r.min} min · ` : ''}{e.missing.length ? `mist ${e.missing.length}` : 'alles in huis'}</span>
+              </span>
+              <I n="chevronRight" s={16} w={2.4} />
+            </button>
+          </li>
+        ))}
+        {!list.length && <li className="meta">Geen recept gevonden voor “{q}”.</li>}
+      </ul>
+    </NestPage>
+  );
+}

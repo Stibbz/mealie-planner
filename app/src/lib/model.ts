@@ -10,6 +10,7 @@ export interface Ing {
   opt: boolean;
   foodId?: string;
   unitId?: string;
+  cat?: string;
 }
 
 export interface Step {
@@ -34,6 +35,7 @@ export interface Food {
   k: string;
   label: string;
   n: number;
+  cat?: string;
 }
 
 export const stampOf = (r: RecipeSummary) => r.dateUpdated ?? r.updatedAt ?? r.updateAt ?? '';
@@ -70,6 +72,7 @@ export function normalize(r: RecipeFull): Recipe {
       opt: OPT_RE.test(note),
       foodId: i.food.id,
       unitId: unit?.id,
+      cat: i.food.label?.name ?? undefined,
     });
   }
   const seen = new Set<string>();
@@ -100,7 +103,7 @@ export function foodsOf(recipes: Recipe[]): Food[] {
     for (const i of r.ings) {
       const f = m.get(i.k);
       if (f) f.n++;
-      else m.set(i.k, { k: i.k, label: i.label, n: 1 });
+      else m.set(i.k, { k: i.k, label: i.label, n: 1, cat: i.cat });
     }
   return [...m.values()].sort((a, b) => b.n - a.n || a.label.localeCompare(b.label, 'nl'));
 }
@@ -317,3 +320,9 @@ export const isMealType = (tag: string) => MEAL_TYPES.includes(tag.toLowerCase()
 
 export const sortMealTypes = (tags: string[]) =>
   tags.filter(isMealType).sort((a, b) => MEAL_TYPES.indexOf(a.toLowerCase()) - MEAL_TYPES.indexOf(b.toLowerCase()));
+
+// The design's meal pills and filter chips (used as far as Mealie has these tags).
+export const MEALS = ['Hoofdgerecht', 'Ontbijt', 'Lunch', 'Tussendoortje'];
+export const FILTERS = ['Kip', 'Gehakt', 'Vegetarisch', 'Snel', 'Eiwitrijk', 'Koolhydraatarm'];
+// Picking one of these turns the others off.
+export const PROT = ['kip', 'gehakt', 'vegetarisch'];

@@ -1,30 +1,25 @@
-import type { Tab } from '../state';
+export type Tab = 'teller' | 'kast' | 'suggesties' | 'week' | 'lijst';
 
 export interface Route {
   tab: Tab;
   id: string | null;
-  shop: boolean;
 }
 
 const SEGMENT: Record<Tab, string> = {
-  voorraad: '',
-  kiezen: 'suggesties',
-  recepten: 'recepten',
-  boodschappen: 'weekplanner',
+  teller: '',
+  kast: 'kast',
+  suggesties: 'suggesties',
+  week: 'weekplanner',
+  lijst: 'boodschappen',
 };
 
 export function parseRoute(path: string): Route {
   const [first = '', second = ''] = path.split('/').filter(Boolean).map(decodeURIComponent);
-  const tab = (Object.keys(SEGMENT) as Tab[]).find((t) => SEGMENT[t] === first) ?? 'voorraad';
-  return {
-    tab,
-    id: tab === 'kiezen' || tab === 'recepten' ? second || null : null,
-    shop: tab === 'boodschappen' && second === 'boodschappen',
-  };
+  const tab = (Object.keys(SEGMENT) as Tab[]).find((t) => SEGMENT[t] === first) ?? 'teller';
+  return { tab, id: tab === 'suggesties' ? second || null : null };
 }
 
-export function buildRoute({ tab, id, shop }: Route): string {
+export function buildRoute({ tab, id }: Route): string {
   const base = '/' + SEGMENT[tab];
-  if (tab === 'boodschappen') return shop ? `${base}/boodschappen` : base;
-  return id && (tab === 'kiezen' || tab === 'recepten') ? `${base}/${encodeURIComponent(id)}` : base;
+  return id && tab === 'suggesties' ? `${base}/${encodeURIComponent(id)}` : base;
 }

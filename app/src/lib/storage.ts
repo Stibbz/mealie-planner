@@ -2,7 +2,8 @@ import type { Recipe } from './model';
 import type { Owner, Shared } from './shared';
 
 const KEY = 'keukenkast:v1';
-const RECIPES_KEY = 'keukenkast:recipes:v1';
+// v2: ingredients carry their Mealie food label (category).
+const RECIPES_KEY = 'keukenkast:recipes:v2';
 
 export interface Saved extends Shared {
   server: string;

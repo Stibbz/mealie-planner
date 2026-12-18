@@ -1,56 +1,64 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as api from './lib/mealie';
 import { apiBase, MealieError, normalizeServer } from './lib/mealie';
-import { currentWeek, DEFAULT_MEAL, evalR, foodsOf, isMealType, sortMealTypes, type Food, type Pantry, type Recipe, type WeekDay } from './lib/model';
-import { buildRoute, parseRoute } from './lib/route';
+import { consumeIngs, currentWeek, DEFAULT_MEAL, evalR, FILTERS, foodsOf, isMealType, MEALS, type Food, type Pantry, type Recipe, type WeekDay } from './lib/model';
+import { bindCounter, isoOf, setAvailability, thisWeek } from './lib/counter';
+import { buildRoute, parseRoute, type Tab } from './lib/route';
 import { diff, incoming, isEmpty, outgoing, pick, rebase } from './lib/shared';
 import { loadRecipes, loadSaved, save, saveRecipes, type Saved } from './lib/storage';
 import { syncRecipes } from './lib/sync';
 
-export type Tab = 'voorraad' | 'kiezen' | 'recepten' | 'boodschappen';
+export type { Tab };
 export type Plan = Record<number, { recipeId: string; entryId?: number }>;
 
-interface Undo {
-  pantry?: Partial<Pantry> & { picked?: string | null; bought?: Record<string, true>; dismissed?: Record<string, true> };
+export interface Undo {
+  pantry?: Partial<Pantry> & { picked?: string | null; bought?: Record<string, true>; dismissed?: Record<string, true>; added?: Record<string, number> };
   plan?: Plan;
+  favs?: string[];
+  run?: () => void;
+}
+
+export interface Prefs {
+  macros: boolean;
+  onlyFull: boolean;
+}
+const PREFS_KEY = 'keukenkast:prefs:v1';
+function loadPrefs(): Prefs {
+  try {
+    return { macros: true, onlyFull: false, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') };
+  } catch {
+    return { macros: true, onlyFull: false };
+  }
 }
 
 export interface State extends Saved {
-  screen: 'connect' | 'staples' | 'app' | 'macros';
+  screen: 'connect' | 'staples' | 'app';
   tab: Tab;
   recipes: Recipe[];
   favs: string[];
   loading: boolean;
   offline: boolean;
   plan: Plan;
-  // Plan as Mealie has it while a move is half-done in the day sheet; applyPlan diffs against it.
-  planBase: Plan | null;
+  // Dinner per date from Mealie, for the Caloriënteller (its week can differ from the planner's).
+  dinner: Record<string, string>;
+  // Recipe opened in Suggesties. Lives in the URL, so every browser tab can show its own.
   open: string | null;
-  // Recipe shown in the Recepten tab. Lives in the URL, so every browser tab can show its own; `picked` is the synced choice.
-  view: string | null;
-  prompt: string | null;
-  sheetMode: 'choose' | 'day' | 'move';
-  conflict: { day: number; other: string } | null;
-  moving: string | null;
-  fset: boolean;
-  kact: Record<string, true>;
-  meal: string | null;
-  q: string;
-  rq: string;
-  sq: string;
-  vsort: string;
-  ssort: string;
-  rsort: string;
-  serv: number | null;
-  steps: Record<number, true>;
+  qs: Partial<Record<Tab, string>>;
+  meal: string;
+  tags: string[];
+  cookWith: string[];
+  prefs: Prefs;
+  waardes: boolean;
+  settings: boolean;
+  planFor: { id: string; day?: number; from?: string } | null;
   toast: string | null;
+  toastId: number;
   undo: Undo | null;
-  swipe: string | null;
-  wview: 'plan' | 'shop';
   auth: 'login' | 'token';
   connecting: boolean;
   connectError: string;
   onb: Record<string, true>;
+  self: { id: string; name: string } | null;
 }
 
 type Patch = Partial<State> | ((s: State) => Partial<State>);
@@ -91,32 +99,24 @@ function initial(): State {
     loading: !!token && !cache,
     offline: false,
     plan: {},
-    planBase: null,
-    open: route.tab === 'kiezen' ? route.id : null,
-    view: route.tab === 'recepten' ? route.id : null,
-    prompt: null,
-    sheetMode: 'choose',
-    conflict: null,
-    moving: null,
-    fset: false,
-    kact: {},
+    dinner: {},
+    open: route.id,
+    qs: {},
     meal: DEFAULT_MEAL,
-    q: '',
-    rq: '',
-    sq: '',
-    vsort: 'gebruik',
-    ssort: 'match',
-    rsort: 'standaard',
-    serv: null,
-    steps: {},
+    tags: [],
+    cookWith: [],
+    prefs: loadPrefs(),
+    waardes: false,
+    settings: false,
+    planFor: null,
     toast: null,
+    toastId: 0,
     undo: null,
-    swipe: null,
-    wview: route.shop ? 'shop' : 'plan',
     auth: 'login',
     connecting: false,
     connectError: '',
     onb: {},
+    self: null,
   };
 }
 
@@ -124,7 +124,7 @@ function useAppState() {
   const [s, setS] = useState<State>(initial);
   const ref = useRef(s);
   ref.current = s;
-  const [config, setConfig] = useState({ mealieUrl: '', loaded: false });
+  const [config, setConfig] = useState({ mealieUrl: '', loaded: false, counter: true, nutrition: true });
   const desktop = useMedia(DESKTOP);
   const toastTimer = useRef<number>();
   const week = useMemo<WeekDay[]>(() => currentWeek(), []);
@@ -140,40 +140,32 @@ function useAppState() {
   const navKey = useRef<string | null>(null);
   useEffect(() => {
     if (s.screen !== 'app') return;
-    const key = `${s.tab}|${s.view}|${s.wview}`;
+    const key = `${s.tab}|${s.open}`;
     const first = navKey.current === null;
     const same = navKey.current === key;
     navKey.current = key;
-    const path = buildRoute({
-      tab: s.tab,
-      id: s.tab === 'kiezen' ? s.open : s.tab === 'recepten' ? s.view : null,
-      shop: s.wview === 'shop',
-    });
+    const path = buildRoute({ tab: s.tab, id: s.tab === 'suggesties' ? s.open : null });
     if (path === window.location.pathname) return;
     if (first || same) window.history.replaceState(null, '', path);
     else window.history.pushState(null, '', path);
-  }, [s.screen, s.tab, s.view, s.wview, s.open]);
+  }, [s.screen, s.tab, s.open]);
 
   useEffect(() => {
     const onPop = () => {
       const r = parseRoute(window.location.pathname);
-      set({
-        tab: r.tab,
-        ...(r.tab === 'kiezen' ? { open: r.id } : {}),
-        ...(r.tab === 'recepten' ? { view: r.id } : {}),
-        ...(r.tab === 'boodschappen' ? { wview: r.shop ? ('shop' as const) : ('plan' as const) } : {}),
-        prompt: null,
-        fset: false,
-        swipe: null,
-      });
+      set({ tab: r.tab, ...(r.tab === 'suggesties' ? { open: r.id } : {}), settings: false, planFor: null, waardes: false });
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, [set]);
 
   useEffect(() => {
-    set({ serv: null, steps: {} });
-  }, [s.view, set]);
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(s.prefs));
+    } catch {
+      /* ignore */
+    }
+  }, [s.prefs]);
 
   useEffect(() => {
     save({
@@ -194,8 +186,9 @@ function useAppState() {
       shownF: s.shownF,
       bought: s.bought,
       dismissed: s.dismissed,
+      added: s.added,
     });
-  }, [s.server, s.token, s.groupSlug, s.syncBase, s.owner, s.onboarded, s.staples, s.have, s.out, s.usage, s.life, s.extra, s.gone, s.picked, s.shownF, s.bought, s.dismissed]);
+  }, [s.server, s.token, s.groupSlug, s.syncBase, s.owner, s.onboarded, s.staples, s.have, s.out, s.usage, s.life, s.extra, s.gone, s.picked, s.shownF, s.bought, s.dismissed, s.added]);
 
   const conn = useCallback((): api.Conn => {
     const st = ref.current;
@@ -204,7 +197,7 @@ function useAppState() {
 
   const say = useCallback(
     (text: string, undo?: Undo) => {
-      set({ toast: text, undo: undo ?? null });
+      set((p) => ({ toast: text, undo: undo ?? null, toastId: p.toastId + 1 }));
       window.clearTimeout(toastTimer.current);
       toastTimer.current = window.setTimeout(() => set({ toast: null, undo: null }), 4500);
     },
@@ -224,7 +217,13 @@ function useAppState() {
   );
 
   const loadPlan = useCallback(async () => {
-    const entries = await api.getMealplans(conn(), week[0].iso, week[6].iso);
+    const own = thisWeek()[0];
+    const start = isoOf(own) < week[0].iso ? isoOf(own) : week[0].iso;
+    const entries = await api.getMealplans(conn(), start, week[6].iso);
+    const dinner: Record<string, string> = {};
+    entries
+      .filter((e) => e.recipeId && e.entryType === 'dinner')
+      .forEach((e) => (dinner[e.date] ??= e.recipeId!));
     const plan: Plan = {};
     const rank = (t: string) => (t === 'dinner' ? 0 : 1);
     entries
@@ -234,7 +233,7 @@ function useAppState() {
         const d = week.findIndex((w) => w.iso === e.date);
         if (d >= 0 && !plan[d]) plan[d] = { recipeId: e.recipeId!, entryId: e.id };
       });
-    set({ plan });
+    set({ plan, dinner });
   }, [conn, week, set]);
 
   // Only the configured Mealie server can vouch for who a token belongs to.
@@ -279,14 +278,14 @@ function useAppState() {
 
   const dirty = useMemo(
     () => !s.syncBase || !isEmpty(diff(pick(s.syncBase), pick(s))),
-    [s.syncBase, s.staples, s.have, s.out, s.usage, s.life, s.extra, s.gone, s.bought, s.dismissed, s.picked, s.onboarded, s.shownF],
+    [s.syncBase, s.staples, s.have, s.out, s.usage, s.life, s.extra, s.gone, s.bought, s.dismissed, s.added, s.picked, s.onboarded, s.shownF],
   );
 
   useEffect(() => {
     if (!dirty || !s.token) return;
     const t = window.setTimeout(() => void sync(), SYNC_DELAY_MS);
     return () => window.clearTimeout(t);
-  }, [dirty, s.token, s.syncBase, s.staples, s.have, s.out, s.usage, s.life, s.extra, s.gone, s.bought, s.dismissed, s.picked, s.onboarded, s.shownF, sync]);
+  }, [dirty, s.token, s.syncBase, s.staples, s.have, s.out, s.usage, s.life, s.extra, s.gone, s.bought, s.dismissed, s.added, s.picked, s.onboarded, s.shownF, sync]);
 
   useEffect(() => {
     const visible = () => document.visibilityState === 'visible';
@@ -297,7 +296,7 @@ function useAppState() {
       if (!visible()) return;
       void sync();
       const st = ref.current;
-      if (st.token && !st.planBase) void loadPlan().catch(() => undefined);
+      if (st.token) void loadPlan().catch(() => undefined);
     };
     poll();
     const timer = window.setInterval(poll, SYNC_EVERY_MS);
@@ -333,9 +332,10 @@ function useAppState() {
     fetch('/config.json')
       .then((r) => (r.ok ? r.json() : { mealieUrl: '' }))
       .catch(() => ({ mealieUrl: '' }))
-      .then((c: { mealieUrl: string }) => {
+      .then((c: { mealieUrl: string; counter?: boolean; nutrition?: boolean }) => {
         if (!alive) return;
-        setConfig({ mealieUrl: normalizeServer(c.mealieUrl ?? ''), loaded: true });
+        setConfig({ mealieUrl: normalizeServer(c.mealieUrl ?? ''), loaded: true, counter: c.counter !== false, nutrition: c.nutrition !== false });
+        setAvailability(c.counter !== false, c.nutrition !== false);
         if (!ref.current.server && c.mealieUrl) set({ server: normalizeServer(c.mealieUrl) });
       });
     return () => {
@@ -400,8 +400,8 @@ function useAppState() {
 
   const applyPlan = useCallback(
     async (next: Plan, msg: string | null) => {
-      const prev = ref.current.planBase ?? ref.current.plan;
-      set({ plan: next, planBase: null });
+      const prev = ref.current.plan;
+      set({ plan: next });
       if (msg) say(msg, { plan: prev });
       try {
         const c = conn();
@@ -421,17 +421,47 @@ function useAppState() {
     [conn, set, say, week, loadPlan, onError],
   );
 
+  const ensureSelf = useCallback(async () => {
+    const st = ref.current;
+    if (st.self) return st.self;
+    const me = await api.getSelf(conn());
+    const self = { id: me.id, name: me.fullName || me.username || '' };
+    set({ self });
+    return self;
+  }, [conn, set]);
+
+  // Favourites live in Mealie; the list changes at once and goes back if Mealie refuses.
+  const setFavs = useCallback(
+    async (next: string[]) => {
+      const prev = ref.current.favs;
+      set({ favs: next });
+      try {
+        const me = await ensureSelf();
+        const byIdNow = new Map(ref.current.recipes.map((r) => [r.id, r]));
+        for (const id of next.filter((x) => !prev.includes(x))) await api.setFavorite(conn(), me.id, byIdNow.get(id)!.slug, true);
+        for (const id of prev.filter((x) => !next.includes(x))) await api.setFavorite(conn(), me.id, byIdNow.get(id)!.slug, false);
+        saveRecipes({ server: ref.current.server, recipes: ref.current.recipes, favs: next });
+      } catch (e) {
+        set({ favs: prev });
+        onError(e, 'Mealie kon je favoriet niet opslaan');
+      }
+    },
+    [ensureSelf, conn, set, onError],
+  );
+
   const undo = useCallback(() => {
     const u = ref.current.undo;
     if (!u) return;
     window.clearTimeout(toastTimer.current);
     set({ ...(u.pantry ?? {}), toast: null, undo: null });
     if (u.plan) void applyPlan(u.plan, null);
-  }, [set, applyPlan]);
+    if (u.favs) void setFavs(u.favs);
+    u.run?.();
+  }, [set, applyPlan, setFavs]);
 
   const snap = useCallback((): Undo => {
     const st = ref.current;
-    return { pantry: { have: st.have, out: st.out, life: st.life, extra: st.extra, gone: st.gone, staples: st.staples, picked: st.picked, bought: st.bought, dismissed: st.dismissed } };
+    return { pantry: { have: st.have, out: st.out, life: st.life, extra: st.extra, gone: st.gone, staples: st.staples, picked: st.picked, bought: st.bought, dismissed: st.dismissed, added: st.added } };
   }, []);
 
   const foods = useMemo<Food[]>(() => foodsOf(s.recipes), [s.recipes]);
@@ -439,14 +469,52 @@ function useAppState() {
   const lab = useCallback((k: string) => labels.get(k) ?? k.charAt(0).toUpperCase() + k.slice(1), [labels]);
   const byId = useMemo(() => new Map(s.recipes.map((r) => [r.id, r])), [s.recipes]);
 
+  const say2 = useCallback((what: string) => say(what), [say]);
+  bindCounter(s.token, byId, say2);
+
   const tags = useMemo(() => {
     const m = new Map<string, number>();
     s.recipes.forEach((r) => r.tags.forEach((t) => m.set(t, (m.get(t) ?? 0) + 1)));
     return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'nl'));
   }, [s.recipes]);
-  const meals = useMemo(() => sortMealTypes(tags.map(([t]) => t)), [tags]);
-  const filterTags = useMemo(() => tags.filter(([t]) => !isMealType(t)), [tags]);
-  const shownF = (s.shownF ?? [...filterTags.slice(0, 5).map(([t]) => t), '__fav']).filter((k) => !isMealType(k));
+  const tagName = useMemo(() => new Map(tags.map(([t]) => [t.toLowerCase(), t])), [tags]);
+  // The design's meal pills and filter chips, as far as Mealie has those tags.
+  const meals = useMemo(() => MEALS.map((m) => tagName.get(m.toLowerCase())).filter((t): t is string => !!t), [tagName]);
+  const filters = useMemo(() => {
+    const own = FILTERS.map((f) => tagName.get(f.toLowerCase())).filter((t): t is string => !!t);
+    if (own.length >= 3) return own;
+    const extra = tags.map(([t]) => t).filter((t) => !isMealType(t) && !own.includes(t));
+    return [...own, ...extra].slice(0, 6);
+  }, [tagName, tags]);
+
+  const cooked = useCallback(
+    (r: Recipe) => {
+      const u = snap();
+      set((st) => ({ ...consumeIngs(st, r.ings.map((i) => i.k)), picked: st.picked === r.id ? null : st.picked }));
+      say(`${r.t} gekookt · gebruikte ingrediënten opgeruimd`, u);
+      api.markLastMade(conn(), r.slug).catch((err) => onError(err, 'Mealie kon niet bijwerken wanneer je dit voor het laatst kookte'));
+    },
+    [snap, set, say, conn, onError],
+  );
+
+  const go = useCallback(
+    (tab: Tab, q?: string, waardes?: boolean) => {
+      set((st) => ({
+        tab,
+        waardes: !!waardes,
+        settings: false,
+        planFor: null,
+        qs: q !== undefined ? { ...st.qs, [tab]: q } : st.qs,
+        open: tab !== 'suggesties' && !desktop ? null : st.open,
+      }));
+      document.querySelector('.content')?.scrollTo({ top: 0 });
+    },
+    [set, desktop],
+  );
+
+  const logout = useCallback(() => {
+    set({ token: '', screen: 'connect', self: null, connectError: '', settings: false });
+  }, [set]);
 
   return {
     s,
@@ -465,10 +533,13 @@ function useAppState() {
     foods,
     lab,
     byId,
-    tags: filterTags,
     meals,
-    shownF,
+    filters,
     favs: s.favs,
+    setFavs,
+    cooked,
+    go,
+    logout,
     evalR: (r: Recipe) => evalR(s, r),
     recipeUrl: (r: Recipe) => `${normalizeServer(s.server)}/g/${s.groupSlug}/r/${r.slug}`,
     imageBase: apiBase(s.server, config.mealieUrl),

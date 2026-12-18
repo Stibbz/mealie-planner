@@ -75,6 +75,7 @@ export async function createApiToken(c: Conn): Promise<string> {
 export interface MealieUser {
   id: string;
   username?: string;
+  fullName?: string;
   groupSlug?: string;
 }
 
@@ -109,7 +110,7 @@ export interface RecipeFull extends RecipeSummary {
   recipeIngredient: {
     quantity?: number | null;
     unit?: Named | null;
-    food?: Named | null;
+    food?: (Named & { label?: { name: string } | null }) | null;
     note?: string | null;
   }[];
   recipeInstructions: { title?: string | null; text: string }[];
@@ -154,6 +155,16 @@ export const createMealplan = (c: Conn, date: string, recipeId: string) =>
 
 export const deleteMealplan = (c: Conn, id: number) =>
   call<void>(c, `/api/households/mealplans/${id}`, { method: 'DELETE' });
+
+// Mealie v2 keeps favourites as ratings; older versions have /favorites. Tried in that order.
+export async function setFavorite(c: Conn, userId: string, slug: string, on: boolean) {
+  try {
+    await call<void>(c, `/api/users/${userId}/ratings/${encodeURIComponent(slug)}`, { method: 'POST', body: JSON.stringify({ isFavorite: on }) });
+  } catch (e) {
+    if (!(e instanceof MealieError) || (e.status !== 404 && e.status !== 405)) throw e;
+    await call<void>(c, `/api/users/${userId}/favorites/${encodeURIComponent(slug)}`, { method: on ? 'POST' : 'DELETE' });
+  }
+}
 
 export const markLastMade = (c: Conn, slug: string) =>
   call<void>(c, `/api/recipes/${encodeURIComponent(slug)}/last-made`, {
