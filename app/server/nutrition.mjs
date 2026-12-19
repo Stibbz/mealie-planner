@@ -141,6 +141,7 @@ function ensureColumns(db) {
 
 export function createNutrition(db) {
   ensureColumns(db);
+  const cols = new Set(db.prepare("PRAGMA table_info(food_source)").all().map((c) => c.name));
   const q = {
     summary: db.prepare(`SELECT reason, COUNT(*) n, SUM(times_logged) logs
                          FROM review_queue GROUP BY reason`),
@@ -175,7 +176,8 @@ export function createNutrition(db) {
       SELECT s.food_id AS member_id, s.source, s.source_ref, s.source_name, s.brand, s.basis_unit,
              s.kcal, s.protein, s.carb, s.fat,
              s.satfat, s.sugar, s.fiber, s.salt, s.sales_unit_size, s.gtin,
-             s.match_status, s.match_score, s.macro_delta, s.is_substitute, s.approved, s.favorite
+             s.match_status, s.match_score, s.macro_delta, s.is_substitute, s.approved, s.favorite,
+             ${cols.has('unsatfat') ? 's.unsatfat' : 'NULL AS unsatfat'}, ${cols.has('edited') ? 's.edited' : '0 AS edited'}
       FROM food_source s JOIN food_root r ON r.food_id = s.food_id
       WHERE r.root_id = ? ORDER BY s.favorite DESC,
         CASE s.source WHEN 'manual' THEN 0 WHEN 'ah' THEN 1 WHEN 'nevo' THEN 2 ELSE 3 END`),

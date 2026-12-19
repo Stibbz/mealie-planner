@@ -105,6 +105,12 @@ export function createCounter(db, nutrition) {
     putGrams: db.prepare(`INSERT INTO counter_ingredient (user_id, ing_key, grams) VALUES (?,?,?)
       ON CONFLICT(user_id, ing_key) DO UPDATE SET grams = excluded.grams, updated_at = datetime('now')`),
     lastVariant: db.prepare('SELECT variant FROM counter_ingredient WHERE user_id = ? AND ing_key = ?'),
+    recipes: db.prepare('SELECT id, name, made, meal, ings FROM counter_recipe WHERE user_id = ? ORDER BY created_at, rowid'),
+    recipeOwner: db.prepare('SELECT user_id FROM counter_recipe WHERE id = ?'),
+    recipeByName: db.prepare('SELECT id FROM counter_recipe WHERE user_id = ? AND lower(name) = lower(?) AND id != ?'),
+    putRecipe: db.prepare(`INSERT INTO counter_recipe (id, user_id, name, made, meal, ings) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET name = excluded.name, made = excluded.made, meal = excluded.meal,
+        ings = excluded.ings, updated_at = datetime('now') WHERE counter_recipe.user_id = excluded.user_id`),
   };
 
   const entryOut = (r) => ({
@@ -139,7 +145,30 @@ export function createCounter(db, nutrition) {
       lastUse,
       lastVariant,
       lastGrams,
+      recipes: q.recipes.all(userId).map((r) => ({ id: r.id, name: r.name, made: r.made, meal: r.meal, ings: json(r.ings, []) })),
     };
+  }
+
+  // A recipe of your own: name, portions and ingredients with grams. Ingredient keys are the
+  // same keys the counter uses for loose products, so the product pick is shared.
+  function putRecipe(userId, b) {
+    const id = text(b.id, 'id', 64);
+    if (!/^own-[\w-]+$/.test(id)) bad('bad id');
+    const owner = q.recipeOwner.get(id);
+    if (owner && owner.user_id !== userId) throw new CounterError(403, 'not your recipe');
+    const name = text(typeof b.name === 'string' ? b.name.trim() : b.name, 'name', 120);
+    if (q.recipeByName.get(userId, name, id)) throw new CounterError(409, 'name in use');
+    if (b.meal != null && !MEALS.has(b.meal)) bad('bad meal');
+    if (!Array.isArray(b.ings) || b.ings.length < 1 || b.ings.length > 60) bad('bad ings');
+    const seen = new Set();
+    const ings = b.ings.map((i) => {
+      const k = text(i?.k, 'ing key', 200);
+      if (seen.has(k)) bad('duplicate ingredient');
+      seen.add(k);
+      return { k, label: text(i.label ?? k, 'ing label', 200), q: num(i.q, 'ing amount', { max: 10000 }) };
+    });
+    q.putRecipe.run(id, userId, name, num(b.made ?? 1, 'made', { min: 1, max: 100 }), b.meal ?? null, JSON.stringify(ings));
+    return { id, name, made: b.made ?? 1, meal: b.meal ?? null, ings };
   }
 
   function putTargets(userId, b) {
@@ -480,5 +509,5 @@ export function createCounter(db, nutrition) {
     return { key: `${root}:${m[2]}:${m[3]}`, ...foodVariants(root) };
   }
 
-  return { load, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
+  return { load, putRecipe, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
 }

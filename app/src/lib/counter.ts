@@ -73,7 +73,18 @@ interface CState {
   lastVariant: Record<string, string>;
   lastGrams: Record<string, number>;
   info: Record<string, IngInfo>;
+  own: OwnRecipe[];
 }
+
+/** A recipe you composed in the Caloriënteller: ingredients with grams, saved for reuse. */
+export interface OwnRecipe {
+  id: string;
+  name: string;
+  made: number;
+  meal: MealKey | null;
+  ings: { k: string; label: string; q: number }[];
+}
+export const OWN_TAG = 'Eigen recept';
 
 export const DEFAULT_TARGETS: Targets = { kcal: 2000, c: 225, p: 125, f: 67 };
 
@@ -89,6 +100,7 @@ let state: CState = {
   lastVariant: {},
   lastGrams: {},
   info: {},
+  own: [],
 };
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
@@ -112,7 +124,7 @@ let onFail: (what: string) => void = () => undefined;
 export function bindCounter(t: string, byId: Map<string, Recipe>, fail: (what: string) => void) {
   if (t !== token) {
     token = t;
-    state = { ...state, loaded: false, days: {}, weekRid: {}, info: {} };
+    state = { ...state, loaded: false, days: {}, weekRid: {}, info: {}, own: [] };
     loadedRange = '';
   }
   recipes = byId;
@@ -121,12 +133,32 @@ export function bindCounter(t: string, byId: Map<string, Recipe>, fail: (what: s
 export const currentToken = () => token;
 /** Products changed in Voedingswaardes: read them again when next needed. */
 export const forgetFood = () => set({ info: {} });
-export const recipeOf = (id: string | undefined) => (id ? recipes.get(id) : undefined);
+const ownCache = new Map<OwnRecipe, Recipe>();
+/** An own recipe in the shape of a Mealie recipe, so every screen can use it the same way. */
+export function ownAsRecipe(o: OwnRecipe): Recipe {
+  let r = ownCache.get(o);
+  if (!r) {
+    const ml = MEAL_LIST.find((x) => x.k === o.meal);
+    r = {
+      id: o.id, slug: '', t: o.name, image: false, min: null, srv: o.made, tags: [...(ml ? [ml.label] : []), OWN_TAG],
+      ings: o.ings.map((i) => ({ k: i.k, label: i.label, q: i.q, unit: 'g', unitPlural: 'g', note: '', opt: false })), steps: [], stamp: '',
+    };
+    ownCache.set(o, r);
+  }
+  return r;
+}
+export const ownRecipes = () => state.own.map(ownAsRecipe);
+export const recipeOf = (id: string | undefined) => {
+  if (!id) return undefined;
+  const o = state.own.find((x) => x.id === id);
+  return o ? ownAsRecipe(o) : recipes.get(id);
+};
+export const isOwn = (r: Recipe) => r.id.startsWith('own-');
 export function setAvailability(available: boolean, products: boolean) {
   if (state.available !== available || state.products !== products) set({ available, products });
 }
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
   }
@@ -174,6 +206,7 @@ export async function loadCounter(from: string, to: string, force = false) {
       lastUse: CState['lastUse'];
       lastVariant: Record<string, string>;
       lastGrams: Record<string, number>;
+      recipes?: OwnRecipe[];
     }>('GET', `/api/counter?from=${from}&to=${to}`);
     const days: Record<string, DayPlan> = {};
     for (const e of r.entries) {
@@ -190,6 +223,7 @@ export async function loadCounter(from: string, to: string, force = false) {
       lastUse: r.lastUse,
       lastVariant: r.lastVariant,
       lastGrams: r.lastGrams,
+      own: r.recipes ?? s.own,
     }));
   } catch (e) {
     loadedRange = '';
@@ -385,6 +419,30 @@ export function syncWeek(day: string, rid: string | undefined) {
     .finally(() => syncing.delete(day));
 }
 
+/** Saves a recipe of your own. Throws on a name that is already in use. */
+export async function saveOwnRecipe(o: OwnRecipe) {
+  await api('PUT', '/api/counter/recipe', o);
+  set((s) => ({ own: [...s.own.filter((x) => x.id !== o.id), o] }));
+}
+export const newOwnId = () => `own-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/**
+ * Where else a product counts: planned meals (in the loaded days) that use it, other than the one
+ * open now, and recipes with this ingredient that would pick it by default.
+ */
+export function usesOf(k: string, key: string, exceptId?: string, all: Recipe[] = [...recipes.values(), ...ownRecipes()]) {
+  let meals = 0;
+  for (const d of Object.values(state.days))
+    for (const m of MEAL_LIST)
+      for (const e of d[m.k]) {
+        if (e.id === exceptId) continue;
+        const has = e.k ? e.k === k : recipeOf(e.rid)?.ings.some((i) => i.k === k);
+        if (has && pickVariant(k, e.variants[k]).key === key) meals++;
+      }
+  const n = pickVariant(k).key === key ? all.filter((r) => r.ings.some((i) => i.k === k)).length : 0;
+  return { meals, recipes: n };
+}
+
 // ---------- adding products ----------
 
 export interface NewProduct {
@@ -408,8 +466,8 @@ export interface NewProduct {
   nevo?: string;
 }
 /** Adds a product to the database for this ingredient and makes it the pick. Returns its variant key. */
-export async function addProduct(p: NewProduct): Promise<string> {
-  const food_id = state.info[p.k]?.food?.id;
+export async function addProduct(p: NewProduct & { food_id?: number }): Promise<string> {
+  const food_id = p.food_id ?? state.info[p.k]?.food?.id;
   const r = await api<IngInfo & { key: string }>('POST', '/api/counter/product', { ...p, food_id });
   set((s) => ({
     info: { ...s.info, [p.k]: { food: r.food, piece: r.piece, variants: r.variants } },

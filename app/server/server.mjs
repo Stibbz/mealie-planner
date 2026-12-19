@@ -40,6 +40,9 @@ let appDb = null;
 try {
   const db = openNutrition(NUTRITION_DB);
   if (db) {
+    // App migrations first: they add columns that the nutrition queries read.
+    const applied = migrate(db);
+    if (applied.length) console.log(`migrations applied: ${applied.join(', ')}`);
     nutrition = createNutrition(db);
     appDb = db;
     console.log(`nutrition database: ${NUTRITION_DB}`);
@@ -303,6 +306,10 @@ async function counterRoute(req, res, pathname, search) {
     only('DELETE');
     counter.dropEntry(userId, m[1]);
     return sendJson(res, 200, { ok: true });
+  }
+  if (rest === '/recipe') {
+    only('PUT');
+    return sendJson(res, 200, counter.putRecipe(userId, await jsonBody(req)));
   }
   if (rest === '/day') {
     only('PUT');

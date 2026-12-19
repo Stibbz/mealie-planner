@@ -43,7 +43,7 @@ export function Dot({ st }: { st: St }) {
 
 export function Header({ title, sub, children, back }: { title: string; sub?: ReactNode; children?: ReactNode; back?: ReactNode }) {
   return (
-    <header className="hdr">
+    <header className={`hdr ${title.length >= 15 ? 'hdr-long' : ''}`}>
       {back}
       <div className="hdr-row">
         <h1 className="hdr-t">{title}</h1>
@@ -70,13 +70,13 @@ export function MacroBar({ p, c, f, kcal }: { p: number; c: number; f: number; k
   const e = [p * 4, c * 4, f * 9];
   const sum = e[0] + e[1] + e[2] || 1;
   const parts = [
-    ['Eiwit', p, e[0], 'm-p'],
+    ['Eiwitten', p, e[0], 'm-p'],
     ['Koolh.', c, e[1], 'm-c'],
-    ['Vet', f, e[2], 'm-f'],
+    ['Vetten', f, e[2], 'm-f'],
   ] as const;
   return (
     <div className="mbar">
-      <div className="mbar-track" role="img" aria-label={`Energie: ${Math.round((e[0] / sum) * 100)}% eiwit, ${Math.round((e[1] / sum) * 100)}% koolhydraten, ${Math.round((e[2] / sum) * 100)}% vet`}>
+      <div className="mbar-track" role="img" aria-label={`Energie: ${Math.round((e[0] / sum) * 100)}% eiwitten, ${Math.round((e[1] / sum) * 100)}% koolhydraten, ${Math.round((e[2] / sum) * 100)}% vetten`}>
         {parts.map(([l, , en, cls]) => <span key={l} className={cls} style={{ width: `${(en / sum) * 100}%` }} />)}
       </div>
       <div className="mbar-leg">

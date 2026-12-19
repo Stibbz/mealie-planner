@@ -17,7 +17,7 @@ export const reduced = () => typeof matchMedia === 'function' && matchMedia('(pr
 const finePointer = () => typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 /* ── Tab pill glide ─────────────────────────────────────────── */
-export interface PillItem { k: string; label: string; icon?: IconName; badge?: number }
+export interface PillItem { k: string; label: string; icon?: IconName; badge?: number; dot?: string }
 export function PillTabs({ items, value, onChange, vertical = false, label, className = '', role = 'tablist' }: {
   items: PillItem[]; value: string; onChange: (k: string) => void; vertical?: boolean; label: string; className?: string; role?: 'tablist' | 'radiogroup';
 }) {
@@ -87,6 +87,7 @@ export function PillTabs({ items, value, onChange, vertical = false, label, clas
           >
             {it.icon && <I n={it.icon} s={20} />}
             <span className="pill-l">{it.label}</span>
+            {it.dot && <span className="pill-dot" title={it.dot}><span className="sr">{it.dot}</span></span>}
             {!!it.badge && <span className="pill-badge" aria-label={`${it.badge} items`}>{it.badge}</span>}
           </button>
         );
@@ -111,7 +112,9 @@ export function Toggle({ on, onChange, label, hint, id }: { on: boolean; onChang
 }
 
 /* ── Hold to confirm ────────────────────────────────────────── */
-export function HoldButton({ label, onConfirm, ms = 900, icon = 'trash', compact = false }: { label: string; onConfirm: () => void; ms?: number; icon?: IconName; compact?: boolean }) {
+export function HoldButton({ label, onConfirm, ms = 900, icon = 'trash', compact = false, className = '', aria, holdText = 'Blijf vasthouden…', tabIndex, iconSize = 17 }: {
+  label: string; onConfirm: () => void; ms?: number; icon?: IconName; compact?: boolean; className?: string; aria?: string; holdText?: string; tabIndex?: number; iconSize?: number;
+}) {
   const [p, setP] = useState(0);
   const [holding, setHolding] = useState(false);
   const raf = useRef(0);
@@ -145,8 +148,10 @@ export function HoldButton({ label, onConfirm, ms = 900, icon = 'trash', compact
   return (
     <button
       type="button"
-      className={`hold ${compact ? 'hold-c' : ''} ${holding ? 'is-holding' : ''}`}
-      aria-label={`${label}: houd vast om te bevestigen`}
+      className={`hold ${compact ? 'hold-c' : ''} ${holding ? 'is-holding' : ''} ${className}`}
+      aria-label={`${aria ?? label}: houd vast om te bevestigen`}
+      title={compact ? `${label}: houd vast` : undefined}
+      tabIndex={tabIndex}
       onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), down())}
       onPointerUp={up}
       onPointerCancel={up}
@@ -155,8 +160,8 @@ export function HoldButton({ label, onConfirm, ms = 900, icon = 'trash', compact
       onContextMenu={(e) => e.preventDefault()}
     >
       <span className="hold-fill" style={{ transform: `scaleX(${p})`, transition: holding ? 'none' : 'transform .45s cubic-bezier(.3,.7,.3,1)' }} />
-      <I n={icon} s={17} />
-      <span className="hold-l">{holding ? 'Blijf vasthouden…' : label}</span>
+      <I n={icon} s={iconSize} />
+      <span className="hold-l">{holding ? holdText : label}</span>
     </button>
   );
 }
@@ -559,30 +564,60 @@ export function SplitView({ id, full, setFull, onClose, desktop, label, backLabe
  * solid and letting go slides the row out and collapses it; the toast offers undo.
  * Vertical scrolling stays native. Wide screens get the row as it is.
  */
-export function SwipeRow({ onRemove, enabled, children }: { onRemove: () => void; enabled: boolean; children: ReactNode }) {
+const SWIPE_OPEN = 'swiperow-open';
+/**
+ * A row you can remove. On a phone you swipe it left to reveal a Weghalen button and tap that
+ * (a swipe alone never removes, so a stray swipe can't delete). Tapping the row or swiping back
+ * closes it; only one row is open at a time. On desktop the row has a small Weghalen button.
+ * Removing folds the row away; the caller offers undo.
+ */
+export function SwipeRow({ onRemove, desktop, label, children }: { onRemove: () => void; desktop: boolean; label: string; children: ReactNode | ((del: ReactNode) => ReactNode) }) {
   const box = useRef<HTMLDivElement>(null);
-  const g = useRef<{ x: number; y: number; id: number; lock: boolean | null; moved: boolean } | null>(null);
+  const me = useRef(Math.random());
+  const g = useRef<{ x: number; y: number; id: number; lock: boolean | null; base: number } | null>(null);
   const swiped = useRef(0);
-  const [dx, setDx] = useState(0);
+  const [dx, setDxState] = useState(0);
+  // The latest offset, also between renders: pointer moves are batched, so state can lag behind on pointerup.
+  const dxRef = useRef(0);
+  const setDx = (v: number) => ((dxRef.current = v), setDxState(v));
   const [drag, setDrag] = useState(false);
   const [gone, setGone] = useState(false);
-  if (!enabled) return <>{children}</>;
-  const w = () => box.current?.offsetWidth ?? 320;
-  const past = -dx > Math.min(140, w() * 0.35);
+  const REVEAL = 108;
+  const isOpen = dx <= -REVEAL + 1 && !drag;
+  useEffect(() => {
+    const close = (e: Event) => { if ((e as CustomEvent).detail !== me.current) setDx(0); };
+    window.addEventListener(SWIPE_OPEN, close);
+    return () => window.removeEventListener(SWIPE_OPEN, close);
+  }, []);
+  const remove = () => {
+    setGone(true);
+    const el = box.current;
+    if (el) {
+      el.style.height = `${el.offsetHeight}px`;
+      requestAnimationFrame(() => (el.style.height = '0px'));
+    }
+    window.setTimeout(onRemove, reduced() ? 0 : 380);
+  };
+  if (desktop) {
+    return (
+      <div ref={box} className={`swipe desk-row ${gone ? 'gone' : ''}`}>
+        {(() => {
+          const del = <HoldButton compact className="row-del" label="Weghalen" aria={`${label} weghalen`} holdText="Houd vast…" iconSize={15} onConfirm={remove} />;
+          // A render child places the button itself (e.g. before the kcal); otherwise it goes at the end.
+          return typeof children === 'function' ? children(del) : <><div className="swipe-fg">{children}</div>{del}</>;
+        })()}
+      </div>
+    );
+  }
   const end = () => {
     const s = g.current;
     g.current = null;
     setDrag(false);
     if (!s?.lock) return;
     swiped.current = Date.now();
-    if (past) {
-      setGone(true);
-      const el = box.current;
-      if (el) {
-        el.style.height = `${el.offsetHeight}px`;
-        requestAnimationFrame(() => (el.style.height = '0px'));
-      }
-      window.setTimeout(onRemove, reduced() ? 0 : 380);
+    if (dxRef.current < -REVEAL / 2) {
+      setDx(-REVEAL);
+      window.dispatchEvent(new CustomEvent(SWIPE_OPEN, { detail: me.current }));
     } else setDx(0);
   };
   return (
@@ -591,7 +626,7 @@ export function SwipeRow({ onRemove, enabled, children }: { onRemove: () => void
       className={`swipe ${gone ? 'gone' : ''}`}
       onPointerDown={(e) => {
         if (e.pointerType === 'mouse' || gone) return;
-        g.current = { x: e.clientX, y: e.clientY, id: e.pointerId, lock: null, moved: false };
+        g.current = { x: e.clientX, y: e.clientY, id: e.pointerId, lock: null, base: dxRef.current };
       }}
       onPointerMove={(e) => {
         const s = g.current;
@@ -605,20 +640,23 @@ export function SwipeRow({ onRemove, enabled, children }: { onRemove: () => void
           } else if (Math.abs(my) > 8) return void (g.current = null);
           else return;
         }
-        setDx(mx < 0 ? mx : mx / 6);
+        const x = s.base + mx;
+        // Past the button it only gives a little, so it never feels like it will delete by itself.
+        setDx(x > 0 ? x / 6 : x < -REVEAL ? -REVEAL + (x + REVEAL) / 4 : x);
       }}
       onPointerUp={end}
       onPointerCancel={end}
       onClickCapture={(e) => {
-        if (Date.now() - swiped.current < 350) (e.preventDefault(), e.stopPropagation());
+        if (Date.now() - swiped.current < 350) return void (e.preventDefault(), e.stopPropagation());
+        // While open, a tap on the row closes it instead of opening the item.
+        if (dxRef.current !== 0 && !(e.target as HTMLElement).closest('.swipe-del')) (e.preventDefault(), e.stopPropagation(), setDx(0));
       }}
     >
-      <div className={`swipe-bg ${past ? 'armed' : ''}`} style={{ opacity: Math.min(1, -dx / 60) }} aria-hidden="true">
-        <I n="trash" s={18} w={2.2} />
-        <span>{past ? 'Loslaten' : 'Weghalen'}</span>
+      <div className="swipe-bg" style={{ opacity: Math.min(1, -dx / 40) }}>
+        <HoldButton className="swipe-del" label="Weghalen" aria={`${label} weghalen`} holdText="Houd vast…" tabIndex={isOpen ? 0 : -1} onConfirm={remove} />
       </div>
       <div className="swipe-fg" style={{ transform: gone ? 'translateX(-105%)' : `translateX(${dx}px)`, transition: drag ? 'none' : undefined }}>
-        {children}
+        {typeof children === 'function' ? children(null) : children}
       </div>
     </div>
   );

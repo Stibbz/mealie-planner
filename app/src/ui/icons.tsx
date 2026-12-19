@@ -2,6 +2,8 @@ const P: Record<string, JSX.Element> = {
   link: (<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>),
   wifiOff: (<><path d="M3 3l18 18" /><path d="M8.5 16.5a5 5 0 0 1 7 0" /><path d="M5 12.5a10 10 0 0 1 5-2.7M14.5 9.9A10 10 0 0 1 19 12.5" /><circle cx="12" cy="20" r="0.6" /></>),
   pencil: (<><path d="M4 20l4.2-1 10.6-10.6a2 2 0 0 0-3-3L5.2 16 4 20z" /><path d="M14 7l3 3" /></>),
+  info: (<><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5" /><path d="M12 7.6v.2" /></>),
+  copy: (<><rect x="8.5" y="8.5" width="11" height="11" rx="2.5" /><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" /></>),
   kast: (<><rect x="4" y="3" width="16" height="18" rx="2.5" /><path d="M4 12h16M10 7.5h4M10 16.5h4" /></>),
   koken: (<><circle cx="10" cy="13" r="6.5" /><path d="M16.5 13H22M7 5.5c0-1 1-1.5 1-2.5M11 5.5c0-1 1-1.5 1-2.5" /></>),
   week: (<><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>),

@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { useCounter } from './lib/counter';
 import type { Tab } from './lib/route';
 import { fuzzy } from './lib/search';
 import { useShop } from './lib/shop';
@@ -8,7 +7,7 @@ import { Kast } from './screens/Kast';
 import { Lijst, Settings } from './screens/Lijst';
 import { Staples } from './screens/Staples';
 import { PlanPage, Suggesties } from './screens/Suggesties';
-import { Targets, Teller } from './screens/Teller';
+import { Teller } from './screens/Teller';
 import { Week } from './screens/Week';
 import { useApp } from './state';
 import { Nested, PillTabs } from './ui/fx';
@@ -24,9 +23,8 @@ const TABS: { k: Tab; label: string; short?: string; icon: string }[] = [
 ];
 
 function Shell() {
-  const { s, set, go, desktop, foods, undo, config } = useApp();
+  const { s, set, go, desktop, foods, undo } = useApp();
   const { open: shop } = useShop();
-  const counter = useCounter();
   const tab = s.tab;
   const q = s.qs[tab] ?? '';
   const label = TABS.find((t) => t.k === tab)!.label;
@@ -75,7 +73,7 @@ function Shell() {
             <span className="brand"><span className="brand-mark"><I n="koken" s={15} w={2.2} /></span>Keukenkast</span>
             <span className="topbar-a">
               {offline}
-              <button type="button" className="icon-btn with-l" onClick={openSettings}><I n="gear" s={17} /><span className="ib-l">Instellingen</span></button>
+              {!s.settings && <button type="button" className="topbar-set" onClick={openSettings}><I n="gear" s={17} /><span>Instellingen</span></button>}
             </span>
           </div>
         )}
@@ -91,9 +89,6 @@ function Shell() {
           page={s.settings ? (
             <NestPage back={label} onBack={() => set({ settings: false })} title="Instellingen" className="settings-page">
               <div className="sp-body">
-                {config.counter && (
-                  <section><p className="set-h">Dagdoel Caloriënteller</p><Targets key={counter.loaded ? 'l' : 'd'} /></section>
-                )}
                 <section><Settings /></section>
               </div>
             </NestPage>

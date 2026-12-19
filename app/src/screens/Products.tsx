@@ -1,18 +1,21 @@
-// The product pick on the entry page: the current product, similar alternatives,
-// and a search that finds products at Albert Heijn and in your own database, or
-// makes a new one (Enter). Products can be edited with the same form.
+// Products: the product pick on the entry page (current product, similar alternatives, a search
+// at Albert Heijn and in your own database, or a new product with Enter), the same search for
+// loose products and recipe ingredients, and the one form for making or changing a product.
 import { useEffect, useRef, useState } from 'react';
 import {
-  addProduct, adoptVariant, editProduct, pickVariant, searchAh, searchOwn, useCounter, variants, vLabel, type AhHit, type Variant,
+  addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, pickVariant, searchAh, searchOwn, useCounter, usesOf, variants, vLabel,
+  type AhHit, type Variant,
 } from '../lib/counter';
+import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
 import { Btn } from '../ui/fx';
 import { I } from '../ui/icons';
+import { KcalBar, MacroLine } from '../ui/wheel';
 
 const kc = (n: number) => Math.round(n).toLocaleString('nl-NL');
 const fmtQ = (q: number) => (Math.round(q * 10) / 10).toString().replace('.', ',');
 
-const SRC_TAG: Record<string, string> = { ah: 'Albert Heijn', nevo: 'NEVO', manual: 'Zelfgemaakt', yazio: 'Yazio' };
+export const SRC_TAG: Record<string, string> = { ah: 'Albert Heijn', nevo: 'NEVO', manual: 'Zelfgemaakt', yazio: 'Yazio' };
 /** Where a product's values come from, as a small tag next to its name; a hand-edited AH product also says Aangepast. */
 export const SrcTag = ({ src, edited }: { src: string; edited?: boolean }) => (
   <>
@@ -21,11 +24,13 @@ export const SrcTag = ({ src, edited }: { src: string; edited?: boolean }) => (
   </>
 );
 /** Name without the source, which the tag already shows. */
-const dName = (x: Variant) => vLabel(x);
+export const dName = (x: Variant) => vLabel(x);
+const per = (x: { kcal: number; c: number; p: number; f: number }, g: number) => ({ kcal: (x.kcal * g) / 100, c: (x.c * g) / 100, p: (x.p * g) / 100, f: (x.f * g) / 100 });
 
-export function VariantPick({ k, label, value, grams, open, onOpen, onPick }: {
-  k: string; label: string; value: string | undefined; grams: number; open: boolean; onOpen: (o: boolean) => void; onPick: (key: string) => void;
+export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onPick }: {
+  k: string; label: string; entryId: string; value: string | undefined; grams: number; open: boolean; onOpen: (o: boolean) => void; onPick: (key: string) => void;
 }) {
+  const { say } = useApp();
   const c = useCounter();
   const [editing, setEditing] = useState<string | null>(null);
   useEffect(() => {
@@ -44,24 +49,42 @@ export function VariantPick({ k, label, value, grams, open, onOpen, onPick }: {
     <>
       <span className="mrow-t">
         <span className="mrow-l">{x.source === 'none' ? 'Nog geen product' : dName(x)}{x.source !== 'none' && <SrcTag src={x.source} edited={x.edited} />}{x.fav && <I n="heart" s={13} w={2.4} />}</span>
-        <span className="mrow-s">{x.source === 'none' ? 'Telt als 0. Zoek of maak hieronder een product.' : <>{Math.round(x.kcal)} kcal per 100 {x.unit || 'g'} · {why(x)}</>}</span>
+        <span className="mrow-s">{x.source === 'none' ? 'Telt als 0. Zoek of maak hieronder een product.' : x.kcal > 0 ? <>{Math.round(x.kcal)} kcal per 100 {x.unit || 'g'} · {why(x)}</> : 'Nog geen voedingswaarden, telt als 0'}</span>
       </span>
-      <span className="mrow-k">{x.kcal > 0 ? <><b>{kc((x.kcal * grams) / 100)}</b> kcal</> : <b>–</b>}</span>
+      <span className="mrow-k">{x.kcal > 0 ? <MacroLine right suffix={`voor ${fmtQ(Math.round(grams))} g`} m={per(x, grams)} /> : <b>–</b>}</span>
     </>
   );
   const id = `vp-${k.replace(/[^\w-]/g, '_')}`;
   const canOpen = c.products;
-  const canEdit = (x: Variant) => x.source !== 'none' && /^\d+:/.test(x.key);
+  // Products in the database and NEVO entries (which get their own copy first) can be changed.
+  const canEdit = (x: Variant) => x.source !== 'none' && (/^\d+:/.test(x.key) || x.key.startsWith('n:'));
+  // Changing values changes the product itself, so say where else it counts. Amounts stay per meal.
+  const usedNote = (x: Variant) => {
+    const u = usesOf(k, x.key, entryId);
+    const parts = [u.meals && `${u.meals} ${u.meals === 1 ? 'andere maaltijd' : 'andere maaltijden'}`, u.recipes && `${u.recipes} ${u.recipes === 1 ? 'recept' : 'recepten'} met ${label.toLowerCase()}`].filter(Boolean);
+    return parts.length ? <>Ook in gebruik in {parts.join(' en ')}. Nieuwe waarden gelden daar ook; de hoeveelheden blijven per maaltijd.</> : undefined;
+  };
+  const editForm = (x: Variant) => (
+    <ProductForm key={x.key} heading={<>{dName(x)} aanpassen</>} note={usedNote(x)} initial={draftOf(x)} grams={grams} submitLabel="Bewaren" autoFocus="name"
+      onCancel={() => setEditing(null)}
+      onSubmit={async (d) => {
+        const key = x.key.startsWith('n:') ? await adoptVariant(k, label, x) : x.key;
+        await editProduct(k, key, { title: d.name.trim(), brand: d.brand.trim() || (x.source === 'ah' ? 'AH' : null), unit: x.unit, ...numsOf(d) });
+        const u = usesOf(k, key, entryId);
+        say(u.meals || u.recipes ? `${d.name.trim()} aangepast, ook in de andere maaltijden en recepten` : `${d.name.trim()} aangepast`);
+        if (key !== x.key) onPick(key);
+        setEditing(null);
+      }} />
+  );
   const editBtn = (x: Variant) =>
     canEdit(x) && (
       <button type="button" className="link vedit" tabIndex={open ? 0 : -1} aria-label={`${dName(x)} aanpassen`} onClick={() => setEditing(x.key)}>
         <I n="pencil" s={13} w={2.4} /> Aanpassen
       </button>
     );
-  const editForm = (x: Variant) => <EditForm key={x.key} k={k} v={x} grams={grams} onDone={() => setEditing(null)} />;
   return (
     <div className={`vpick ${open ? 'open' : ''}`}>
-      <div className="valt vcur-wrap">
+      <div className="vcur-wrap">
         <button type="button" className="mrow vcur" disabled={!canOpen} aria-expanded={open} aria-controls={id}
           aria-label={`Gekozen voor ${label.toLowerCase()}: ${vLabel(v)}. ${open ? 'Inklappen' : 'Alternatief kiezen'}`} onClick={() => onOpen(!open)}>
           {row(v)}
@@ -77,6 +100,7 @@ export function VariantPick({ k, label, value, grams, open, onOpen, onPick }: {
         <div className="vdrop" id={id} aria-hidden={!open}>
           <div><div className="vdrop-in">
             {editing === v.key && editForm(v)}
+            {open && <AddVariant k={k} label={label} have={vs.map((x) => x.key)} grams={grams} onAdded={(key) => (onPick(key), onOpen(false))} />}
             {others.length > 0 && (
               <>
                 <p className="vdrop-h">Soortgelijke alternatieven</p>
@@ -94,7 +118,6 @@ export function VariantPick({ k, label, value, grams, open, onOpen, onPick }: {
                 </ul>
               </>
             )}
-            {open && <AddVariant k={k} label={label} have={vs.map((x) => x.key)} grams={grams} onAdded={(key) => (onPick(key), onOpen(false))} />}
           </div></div>
         </div>
       )}
@@ -109,7 +132,7 @@ export type Draft = { name: string; brand: string } & Record<NumF, string>;
 const FIELD_L: Record<NumF, string> = { kcal: 'kcal', c: 'Koolhydraten', p: 'Eiwitten', f: 'Vetten', sugar: 'waarvan suikers', fiber: 'Vezels', sat: 'waarvan verzadigd', unsat: 'waarvan onverzadigd' };
 /** Columns of the form: each macro with the values that belong to it right underneath. */
 const COLS: NumF[][] = [['kcal', 'fiber'], ['c', 'sugar'], ['p'], ['f', 'sat', 'unsat']];
-const dnum = (v: string) => (v.trim() === '' ? NaN : Number(v.replace(',', '.')));
+export const dnum = (v: string) => (v.trim() === '' ? NaN : Number(v.replace(',', '.')));
 const s1 = (n: number | null | undefined) => (n == null ? '' : fmtQ(n));
 export const emptyDraft = (name: string): Draft => ({ name, brand: '', kcal: '', c: '', p: '', f: '', sugar: '', fiber: '', sat: '', unsat: '' });
 
@@ -119,8 +142,8 @@ export const emptyDraft = (name: string): Draft => ({ name, brand: '', kcal: '',
  * never overwrite what you typed. kcal must fit the macros: carbs and protein give
  * 4 kcal per gram, fat 9.
  */
-function ProductForm({ heading, note, initial, grams, submitLabel, onSubmit, onCancel, autoFocus = 'kcal' }: {
-  heading: React.ReactNode; note?: string; initial: Draft; grams: number; submitLabel: string; onSubmit: (d: Draft) => Promise<void>; onCancel: () => void; autoFocus?: 'kcal' | 'name';
+export function ProductForm({ heading, note, initial, grams, submitLabel, onSubmit, onCancel, autoFocus = 'kcal' }: {
+  heading: React.ReactNode; note?: React.ReactNode; initial: Draft; grams: number; submitLabel: string; onSubmit: (d: Draft) => Promise<void>; onCancel: () => void; autoFocus?: 'kcal' | 'name';
 }) {
   const [draft, setDraft] = useState<Draft>(initial);
   const [tried, setTried] = useState(false);
@@ -185,6 +208,7 @@ function ProductForm({ heading, note, initial, grams, submitLabel, onSubmit, onC
   return (
     <form className="vnew" onSubmit={(ev) => (ev.preventDefault(), void submit())} onKeyDown={(ev) => ev.key === 'Escape' && (ev.preventDefault(), ev.stopPropagation(), onCancel())} noValidate>
       <div className="vnew-h">{heading} <span className="meta">waarden per 100 g, van het etiket</span></div>
+      {note && <p className="field-msg warn vnew-note" role="note"><I n="info" s={14} w={2.4} /> {note}</p>}
       <div className="vnew-nb">
         <label className="vnew-name">
           <span>Naam</span>
@@ -222,11 +246,10 @@ function ProductForm({ heading, note, initial, grams, submitLabel, onSubmit, onC
       </button>
       {kcalLow && (
         <p className="field-msg err vnew-x" role="alert">
-          Dit klopt niet: {fmtQ(dnum(draft.c))} g koolhydraten, {fmtQ(dnum(draft.p))} g eiwit en {fmtQ(dnum(draft.f))} g vet zijn samen al {Math.round(fromMacros)} kcal, meer dan de {fmtQ(dnum(draft.kcal))} kcal die je invulde.
+          Dit klopt niet: {fmtQ(dnum(draft.c))} g koolhydraten, {fmtQ(dnum(draft.p))} g eiwitten en {fmtQ(dnum(draft.f))} g vetten zijn samen al {Math.round(fromMacros)} kcal, meer dan de {fmtQ(dnum(draft.kcal))} kcal die je invulde.
         </p>
       )}
       {fail && <p className="field-msg err" role="alert">{fail}</p>}
-      {note && <p className="meta">{note}</p>}
       <div className="vnew-f">
         <span className="meta">{!bad ? <>Telt hier als <b>{kc((dnum(draft.kcal) * grams) / 100)}</b> kcal</> : `Enter of ${submitLabel} slaat het op`}</span>
         <Btn variant="ghost" onClick={onCancel}>Annuleren</Btn>
@@ -241,43 +264,23 @@ const numsOf = (d: Draft) => {
   const opt = (v: string) => (v.trim() === '' ? null : dnum(v));
   return { kcal: dnum(d.kcal), c: dnum(d.c), p: dnum(d.p), f: dnum(d.f), sugar: opt(d.sugar), fiber: opt(d.fiber), satfat: opt(d.sat), unsatfat: opt(d.unsat) };
 };
+/** Draft filled with a product's current values, for changing it. */
+export const draftOf = (v: Variant): Draft => ({
+  name: v.name, brand: v.brand && v.brand !== 'Eigen' ? v.brand : '', kcal: s1(v.kcal), c: s1(v.c), p: s1(v.p), f: s1(v.f),
+  sugar: s1(v.more?.sugar), fiber: s1(v.more?.fiber), sat: s1(v.more?.satfat), unsat: s1(v.more?.unsatfat),
+});
+/** Draft of a database row as Voedingswaardes shows it. */
+export const draftOfValues = (x: { name: string; brand: string | null; kcal: number | null; c: number | null; p: number | null; f: number | null; sugar?: number | null; fiber?: number | null; sat?: number | null; unsat?: number | null }): Draft => ({
+  name: x.name, brand: x.brand && x.brand !== 'Eigen' ? x.brand : '', kcal: s1(x.kcal), c: s1(x.c), p: s1(x.p), f: s1(x.f),
+  sugar: s1(x.sugar), fiber: s1(x.fiber), sat: s1(x.sat), unsat: s1(x.unsat),
+});
+export { numsOf };
 
-function EditForm({ k, v, grams, onDone }: { k: string; v: Variant; grams: number; onDone: () => void }) {
-  const { say } = useApp();
-  const initial: Draft = {
-    name: v.name, brand: v.brand && v.brand !== 'Eigen' ? v.brand : '', kcal: s1(v.kcal), c: s1(v.c), p: s1(v.p), f: s1(v.f),
-    sugar: s1(v.more?.sugar), fiber: s1(v.more?.fiber), sat: s1(v.more?.satfat), unsat: s1(v.more?.unsatfat),
-  };
-  return (
-    <ProductForm
-      heading={<>{vLabel(v)} aanpassen</>}
-      initial={initial}
-      grams={grams}
-      submitLabel="Bewaren"
-      autoFocus="name"
-      onCancel={onDone}
-      onSubmit={async (d) => {
-        await editProduct(k, v.key, { title: d.name.trim(), brand: d.brand.trim() || (v.source === 'ah' ? 'AH' : null), unit: v.unit, ...numsOf(d) });
-        say(`${d.name.trim()} aangepast; dit geldt in al je recepten`);
-        onDone();
-      }}
-    />
-  );
-}
-
-/**
- * Search Albert Heijn and your own database for another product, or press Enter to
- * make one of your own. Your own product needs its values per 100 g before it can
- * count, so Enter unfolds the form with the name filled in; Enter there saves it and picks it.
- */
-function AddVariant({ k, label, have, grams, onAdded }: { k: string; label: string; have: string[]; grams: number; onAdded: (key: string) => void }) {
-  const { say } = useApp();
-  const [q, setQ] = useState('');
+/** AH and your own database, debounced, for queries of 3+ letters. The own database answers also when AH does not. */
+export function useProductSearch(q: string) {
   const [ah, setAh] = useState<AhHit[] | null>(null);
   const [ahDown, setAhDown] = useState(false);
   const [own, setOwn] = useState<Variant[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
   useEffect(() => {
     const term = q.trim();
     setAh(null);
@@ -286,115 +289,270 @@ function AddVariant({ k, label, have, grams, onAdded }: { k: string; label: stri
     if (term.length < 3) return;
     let live = true;
     const t = setTimeout(() => {
-      // ah.nl first; the own database always answers, also when AH does not.
       searchAh(term).then((r) => live && setAh(r.items)).catch(() => live && (setAh([]), setAhDown(true)));
       searchOwn(term).then((r) => live && setOwn(r.items)).catch(() => live && setOwn([]));
     }, 300);
     return () => ((live = false), clearTimeout(t));
   }, [q]);
-  const pickAh = async (p: AhHit) => {
-    setBusy(`ah${p.id}`);
+  return { ah, ahDown, own, searching: q.trim().length >= 3 && (ah == null || own == null) };
+}
+
+/** The search field used for products everywhere: results below, Enter makes your own. */
+export const ProductSearchField = ({ id, q, setQ, onEnter, placeholder, hint }: { id: string; q: string; setQ: (v: string) => void; onEnter: () => void; placeholder: string; hint: boolean }) => (
+  <div className="vadd-in">
+    <I n="search" s={16} />
+    <input id={id} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="go" aria-describedby={`${id}-h`} placeholder={placeholder}
+      onKeyDown={(ev) => { if (ev.key === 'Enter' && q.trim()) { ev.preventDefault(); onEnter(); } }} />
+    {q.trim() && hint && <span id={`${id}-h`} className="vadd-hint">Enter: nieuw product maken</span>}
+  </div>
+);
+
+/** One AH search result; the + adds it. */
+export const AhRow = ({ p, grams, busy, disabled, onAdd }: { p: AhHit; grams: number; busy: boolean; disabled?: boolean; onAdd: () => void }) => (
+  <button type="button" className="mrow" disabled={!p.has_nutrition || busy || disabled} onClick={onAdd}>
+    <span className="mrow-t">
+      <span className="mrow-l">{p.title}<SrcTag src="ah" /></span>
+      <span className="mrow-s">{p.has_nutrition ? `${Math.round(p.kcal ?? 0)} kcal per 100 ${p.basis_unit ?? 'g'}${p.sales_unit_size ? ` · ${p.sales_unit_size}` : ''}` : 'Geen voedingswaarden op ah.nl'}</span>
+    </span>
+    {p.has_nutrition && <span className="mrow-k">{busy ? 'Toevoegen…' : <MacroLine right suffix={`voor ${fmtQ(Math.round(grams))} g`} m={per({ kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0 }, grams)} />}</span>}
+    {p.has_nutrition && !busy && <I n="plus" s={16} w={2.4} />}
+  </button>
+);
+/** One product from your own database (another food's product, or NEVO). */
+const OwnRow = ({ v, grams, busy, disabled, onAdd }: { v: Variant; grams: number; busy: boolean; disabled?: boolean; onAdd: () => void }) => (
+  <button type="button" className="mrow" disabled={busy || disabled} onClick={onAdd}>
+    <span className="mrow-t">
+      <span className="mrow-l">{vLabel(v)}<SrcTag src={v.source} edited={v.edited} /></span>
+      <span className="mrow-s">{Math.round(v.kcal)} kcal per 100 {v.unit || 'g'}{v.food && v.food !== v.name ? ` · bij ${v.food}` : ''}</span>
+    </span>
+    <span className="mrow-k">{busy ? 'Kiezen…' : <MacroLine right suffix={`voor ${fmtQ(Math.round(grams))} g`} m={per(v, grams)} />}</span>
+    {!busy && <I n="plus" s={16} w={2.4} />}
+  </button>
+);
+
+const ahInput = (p: AhHit) => ({
+  kind: 'ah' as const, title: p.title, brand: p.brand ?? 'AH', ah_id: p.id, sales_unit_size: p.sales_unit_size, gtin: p.gtin ?? null,
+  kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0, unit: p.basis_unit === 'ml' ? 'ml' : 'g',
+});
+
+/** Results of a product search: AH, then your own database; a hit is added and handed back. */
+function Results({ q, grams, have, onAh, onOwn }: { q: string; grams: number; have: string[]; onAh: (p: AhHit) => Promise<void>; onOwn: (v: Variant) => Promise<void> }) {
+  const { ah, ahDown, own, searching } = useProductSearch(q);
+  const [busy, setBusy] = useState<string | null>(null);
+  const run = (id: string, f: () => Promise<void>) => async () => {
+    setBusy(id);
     try {
-      const key = await addProduct({
-        k, label, kind: 'ah', title: p.title, brand: p.brand ?? 'AH', ah_id: p.id, sales_unit_size: p.sales_unit_size, gtin: p.gtin ?? null,
-        kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0, unit: p.basis_unit === 'ml' ? 'ml' : 'g',
-      });
-      say(`${p.title} staat nu bij ${label.toLowerCase()} in je database`);
-      onAdded(key);
-    } catch {
-      say(`${p.title} kon niet worden toegevoegd`);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const pickOwn = async (v: Variant) => {
-    setBusy(v.key);
-    try {
-      const key = await adoptVariant(k, label, v);
-      say(`${vLabel(v)} staat nu bij ${label.toLowerCase()}`);
-      onAdded(key);
-    } catch {
-      say(`${vLabel(v)} kon niet worden gekozen`);
+      await f();
     } finally {
       setBusy(null);
     }
   };
   const ahList = (ah ?? []).filter((p) => !have.some((h) => h.endsWith(`:ah:${p.id}`)));
   const ownList = (own ?? []).filter((v) => !have.includes(v.key) && !ahList.some((p) => v.key.endsWith(`:ah:${p.id}`)));
-  const searching = q.trim().length >= 3 && (ah == null || own == null);
-  const onKey = (ev: React.KeyboardEvent) => {
-    if (ev.key !== 'Enter' || !q.trim()) return;
-    ev.preventDefault();
-    setDraft(emptyDraft(q.trim()));
-  };
-  const hid = `vah-${k.replace(/[^\w-]/g, '_')}`;
+  return (
+    <>
+      {q.trim().length > 0 && q.trim().length < 3 && <span className="field-msg">Typ minstens 3 letters om bij AH te zoeken.</span>}
+      {searching && <span className="field-msg">Zoeken bij AH en in je database…</span>}
+      {ahDown && <span className="field-msg warn">Albert Heijn is nu niet bereikbaar; je ziet alleen wat al in je database staat.</span>}
+      {!searching && q.trim().length >= 3 && ahList.length === 0 && ownList.length === 0 && (
+        <span className="field-msg warn">Niets nieuws gevonden voor “{q}”. Druk op Enter om het zelf te maken.</span>
+      )}
+      {ahList.length > 0 && (
+        <>
+          <p className="vdrop-h">Bij Albert Heijn</p>
+          <ul className="vadd-l">
+            {ahList.map((p) => (
+              <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={busy != null} onAdd={run(`ah${p.id}`, () => onAh(p))} /></li>
+            ))}
+          </ul>
+        </>
+      )}
+      {ownList.length > 0 && (
+        <>
+          <p className="vdrop-h">In je database</p>
+          <ul className="vadd-l">
+            {ownList.map((v) => (
+              <li key={v.key}><OwnRow v={v} grams={grams} busy={busy === v.key} disabled={busy != null} onAdd={run(v.key, () => onOwn(v))} /></li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * Search for another product, or press Enter to make one of your own. Your own product needs its
+ * values per 100 g before it can count, so Enter unfolds the form with the name filled in; Enter
+ * there saves it and picks it.
+ */
+function AddVariant({ k, label, have, grams, onAdded }: { k: string; label: string; have: string[]; grams: number; onAdded: (key: string) => void }) {
+  const { say } = useApp();
+  const [q, setQ] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const where = label.toLowerCase();
+  const hid = `va-${k.replace(/[^\w-]/g, '_')}`;
   return (
     <div className="vadd">
-      <label className="vdrop-h" htmlFor={`va-${hid}`}>Staat je product er niet bij?</label>
-      <div className="vadd-in">
-        <I n="search" s={16} />
-        <input id={`va-${hid}`} value={q} onChange={(e) => (setQ(e.target.value), setDraft(null))} onKeyDown={onKey} enterKeyHint="go" aria-describedby={hid}
-          placeholder={`Zoek bij AH, bijvoorbeeld "${label.toLowerCase()}"`} />
-        {q.trim() && !draft && <span id={hid} className="vadd-hint">Enter: nieuw product maken</span>}
-      </div>
+      <label className="vdrop-h" htmlFor={hid}>Zoek een ander product</label>
+      <ProductSearchField id={hid} q={q} setQ={(v) => (setQ(v), setDraft(null))} onEnter={() => setDraft(emptyDraft(q.trim()))} placeholder="Zoek een product" hint={!draft} />
       {draft ? (
-        <ProductForm
-          heading={<>Nieuw product bij {label.toLowerCase()}</>}
-          initial={draft}
-          grams={grams}
-          submitLabel="Toevoegen"
-          onCancel={() => setDraft(null)}
+        <ProductForm heading={<>Nieuw product bij {where}</>} initial={draft} grams={grams} submitLabel="Toevoegen" onCancel={() => setDraft(null)}
           onSubmit={async (d) => {
             const key = await addProduct({ k, label, kind: 'manual', title: d.name.trim(), brand: d.brand.trim() || null, unit: 'g', ...numsOf(d) });
-            say(`${d.name.trim()} staat nu bij ${label.toLowerCase()} in je database`);
+            say(`${d.name.trim()} staat nu bij ${where} in je database`);
             onAdded(key);
+          }} />
+      ) : (
+        <Results q={q} grams={grams} have={have}
+          onAh={async (p) => {
+            try {
+              const key = await addProduct({ k, label, ...ahInput(p) });
+              say(`${p.title} staat nu bij ${where} in je database`);
+              onAdded(key);
+            } catch {
+              say(`${p.title} kon niet worden toegevoegd`);
+            }
           }}
-        />
+          onOwn={async (v) => {
+            try {
+              const key = await adoptVariant(k, label, v);
+              say(`${vLabel(v)} staat nu bij ${where}`);
+              onAdded(key);
+            } catch {
+              say(`${vLabel(v)} kon niet worden gekozen`);
+            }
+          }} />
+      )}
+    </div>
+  );
+}
+
+/** Add a product to a food from Voedingswaardes: the same search and the same form. */
+export function AddToFood({ foodId, name, have, onDone }: { foodId: number; name: string; have: string[]; onDone: () => void }) {
+  const { say } = useApp();
+  const [q, setQ] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const where = name.toLowerCase();
+  const k = where;
+  return (
+    <div className="vadd">
+      <div className="dsec-h"><h3><label htmlFor="vd-add">Zoek een product</label></h3><button type="button" className="link" onClick={onDone}>Annuleren</button></div>
+      <ProductSearchField id="vd-add" q={q} setQ={(v) => (setQ(v), setDraft(null))} onEnter={() => setDraft(emptyDraft(q.trim()))} placeholder="Zoek een product" hint={!draft} />
+      {draft ? (
+        <ProductForm heading={<>Nieuw product bij {where}</>} initial={draft} grams={100} submitLabel="Toevoegen" onCancel={() => setDraft(null)}
+          onSubmit={async (d) => {
+            await addProduct({ k, label: name, food_id: foodId, kind: 'manual', title: d.name.trim(), brand: d.brand.trim() || null, unit: 'g', ...numsOf(d) });
+            say(`${d.name.trim()} staat nu bij ${where} in je database`);
+            onDone();
+          }} />
+      ) : (
+        <Results q={q} grams={100} have={have}
+          onAh={async (p) => {
+            await addProduct({ k, label: name, food_id: foodId, ...ahInput(p) });
+            say(`${p.title} staat nu bij ${where} in je database`);
+            onDone();
+          }}
+          onOwn={async (v) => {
+            await addProduct({ k, label: name, food_id: foodId, kind: v.key.startsWith('n:') ? 'nevo' : v.source === 'ah' ? 'ah' : 'manual', nevo: v.key.startsWith('n:') ? v.key.slice(2) : undefined,
+              title: v.name, brand: v.brand, kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit, ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined });
+            say(`${vLabel(v)} staat nu bij ${where}`);
+            onDone();
+          }} />
+      )}
+    </div>
+  );
+}
+
+const slug = (x: string) => x.trim().toLowerCase();
+/**
+ * Product search used wherever you pick a product: your ingredients (by name or by one of their
+ * products), then Albert Heijn and your own database; Enter makes a product of your own. Picking
+ * hands back the ingredient and, when the hit was a specific product, its variant.
+ */
+export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = true }: {
+  id: string; label: string; onPick: (k: string, label: string, key: string | null) => void; exclude?: string[]; suggest?: boolean;
+}) {
+  const { foods, say } = useApp();
+  const c = useCounter();
+  const [qp, setQp] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const recent = Object.keys(c.lastGrams);
+  const pool = [...recent.filter((k) => !foods.some((f) => f.k === k)).map((k) => ({ k, label: k.charAt(0).toUpperCase() + k.slice(1) })), ...foods];
+  const hits = (qp
+    ? pool.map((i) => ({ i, v: fuzzy(qp, i.label) ? null : variants(i.k).find((v) => fuzzy(qp, vLabel(v))) ?? undefined })).filter((x) => x.v !== undefined)
+    : suggest ? pool.filter((i) => recent.includes(i.k)).concat(pool.filter((i) => !recent.includes(i.k))).slice(0, 5).map((i) => ({ i, v: null as Variant | null })) : []
+  ).filter((x) => !exclude.includes(x.i.k)).slice(0, 8);
+  useEffect(() => void ensureInfo(hits.map((x) => ({ k: x.i.k, label: x.i.label }))), [qp, foods.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The ingredient a product name belongs to: the longest of your ingredients that occurs in it, else a new one. */
+  const ingFor = (title: string) => {
+    const t = ` ${title.toLowerCase()} `;
+    const m = pool.filter((i) => t.includes(` ${i.label.toLowerCase()} `) || t.includes(i.label.toLowerCase())).sort((a, b) => b.label.length - a.label.length)[0];
+    const name = title.replace(/^AH\s+/i, '').trim();
+    return m ?? { k: slug(name), label: name };
+  };
+  const pick = (k: string, label: string, key: string | null) => {
+    setQp('');
+    setDraft(null);
+    onPick(k, label, key);
+  };
+  const ready = async (i: { k: string; label: string }) => {
+    await ensureInfo([i]);
+  };
+  return (
+    <>
+      <h3 className="as-h"><label htmlFor={id}>{lbl}</label></h3>
+      <ProductSearchField id={id} q={qp} setQ={(v) => (setQp(v), setDraft(null))} onEnter={() => setDraft(emptyDraft(qp.trim()))} placeholder="Zoek een product" hint={!draft} />
+      {draft ? (
+        <ProductForm key={draft.name} heading="Nieuw product" initial={draft} grams={100} submitLabel="Toevoegen" onCancel={() => setDraft(null)}
+          onSubmit={async (d) => {
+            const i = ingFor(d.name);
+            await ready(i);
+            const key = await addProduct({ k: i.k, label: i.label, kind: 'manual', title: d.name.trim(), brand: d.brand.trim() || null, unit: 'g', ...numsOf(d) });
+            say(`${d.name.trim()} staat nu bij ${i.label.toLowerCase()} in je database`);
+            pick(i.k, i.label, key);
+          }} />
       ) : (
         <>
-          {q.trim().length > 0 && q.trim().length < 3 && <span className="field-msg">Typ minstens 3 letters om te zoeken.</span>}
-          {searching && <span className="field-msg">Zoeken bij AH en in je database…</span>}
-          {ahDown && <span className="field-msg warn">Albert Heijn is nu niet bereikbaar; je ziet alleen wat al in je database staat.</span>}
-          {!searching && q.trim().length >= 3 && ahList.length === 0 && ownList.length === 0 && (
-            <span className="field-msg warn">Niets nieuws gevonden voor “{q}”. Druk op Enter om het zelf te maken.</span>
-          )}
-          {ahList.length > 0 && (
-            <ul>
-              {ahList.map((p) => (
-                <li key={`ah${p.id}`}>
-                  <button type="button" className="mrow" disabled={!p.has_nutrition || busy != null} onClick={() => void pickAh(p)}>
-                    <span className="mrow-t">
-                      <span className="mrow-l">{p.title}<SrcTag src="ah" /></span>
-                      <span className="mrow-s">{p.has_nutrition ? `${Math.round(p.kcal ?? 0)} kcal per 100 ${p.basis_unit ?? 'g'}${p.sales_unit_size ? ` · ${p.sales_unit_size}` : ''}` : 'Geen voedingswaarden op ah.nl'}</span>
+          <ul className="pick">
+            {hits.map(({ i, v }) => {
+              const e = foodEntry(i.k, i.label);
+              if (v) e.variants = { [i.k]: v.key };
+              const shown = v ?? pickVariant(i.k);
+              return (
+                <li key={i.k}>
+                  <button type="button" className="pick-r" onClick={() => pick(i.k, i.label, v?.key ?? null)}>
+                    <span className="pick-t">
+                      <span>{i.label}</span>
+                      <span className="meta">{fmtQ(e.grams!)} g · {shown.source === 'none' ? 'nog geen product' : <>{dName(shown)} <SrcTag src={shown.source} edited={shown.edited} /></>}</span>
+                      <KcalBar m={entryMacros(e)} />
                     </span>
-                    {p.has_nutrition && <span className="mrow-k">{busy === `ah${p.id}` ? 'Toevoegen…' : <><b>{kc(((p.kcal ?? 0) * grams) / 100)}</b> kcal</>}</span>}
-                    {p.has_nutrition && busy !== `ah${p.id}` && <I n="plus" s={16} w={2.4} />}
+                    <I n="chevronRight" s={16} w={2.4} />
                   </button>
                 </li>
-              ))}
-            </ul>
-          )}
-          {ownList.length > 0 && (
-            <>
-              <p className="vdrop-h">In je database</p>
-              <ul>
-                {ownList.map((v) => (
-                  <li key={v.key}>
-                    <button type="button" className="mrow" disabled={busy != null} onClick={() => void pickOwn(v)}>
-                      <span className="mrow-t">
-                        <span className="mrow-l">{vLabel(v)}<SrcTag src={v.source} edited={v.edited} /></span>
-                        <span className="mrow-s">{Math.round(v.kcal)} kcal per 100 {v.unit || 'g'}{v.food && v.food !== v.name ? ` · bij ${v.food}` : ''}</span>
-                      </span>
-                      <span className="mrow-k">{busy === v.key ? 'Kiezen…' : <><b>{kc((v.kcal * grams) / 100)}</b> kcal</>}</span>
-                      {busy !== v.key && <I n="plus" s={16} w={2.4} />}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
+              );
+            })}
+          </ul>
+          {qp && !hits.length && <p className="meta">Nog niet in je database.</p>}
+          {qp.trim().length >= 3 && (
+            <div className="ap-ah">
+              <Results q={qp} grams={100} have={hits.flatMap((x) => variants(x.i.k).map((v) => v.key))}
+                onAh={async (p) => {
+                  const i = ingFor(p.title);
+                  await ready(i);
+                  const key = await addProduct({ k: i.k, label: i.label, ...ahInput(p) });
+                  say(`${p.title} staat nu bij ${i.label.toLowerCase()} in je database`);
+                  pick(i.k, i.label, key);
+                }}
+                onOwn={async (v) => {
+                  const i = ingFor(v.food ?? v.name);
+                  await ready(i);
+                  pick(i.k, i.label, await adoptVariant(i.k, i.label, v));
+                }} />
+            </div>
           )}
         </>
       )}
-    </div>
+    </>
   );
 }

@@ -82,6 +82,23 @@ export const MIGRATIONS = [
       if (!cols.has('edited')) db.exec('ALTER TABLE food_source ADD COLUMN edited INTEGER NOT NULL DEFAULT 0');
     },
   },
+  {
+    // Recipes you compose yourself in the Caloriënteller: a few ingredients with amounts (in grams), per user.
+    id: '003_counter_recipe',
+    sql: `
+      CREATE TABLE counter_recipe (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        made REAL NOT NULL DEFAULT 1,
+        meal TEXT,
+        ings TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX counter_recipe_user ON counter_recipe (user_id);
+    `,
+  },
 ];
 
 export function migrate(db, list = MIGRATIONS) {

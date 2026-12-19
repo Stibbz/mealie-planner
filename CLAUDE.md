@@ -1,6 +1,6 @@
 # mealie-planner (Keukenkast)
 
-Phone-first React/Vite SPA at `mealieplanner.$DOMAINNAME_CLOUD_SERVER`: plan meals against a calorie/macro target, tick what is in the house, get Mealie recipes ranked by what you can make, plan the week and build a shopping list. Design source: the redesign prototype artifact (https://claude.ai/artifact/AZEM3PpD335iigT1cgUDjS, sources in `/mnt/project-files/artifacts/keukenkast-redesign-src/`). Tabs, in order: Caloriënteller (default), Kast, Suggesties, Weekplanner, Boodschappenlijst ("Boodschappen" in the phone tab bar). Voedingswaardes opens from the Caloriënteller header; Instellingen (incl. the day target) is a nested page.
+Phone-first React/Vite SPA at `mealieplanner.$DOMAINNAME_CLOUD_SERVER`: plan meals against a calorie/macro target, tick what is in the house, get Mealie recipes ranked by what you can make, plan the week and build a shopping list. Design source: the redesign prototype artifact (https://claude.ai/artifact/AZEM3PpD335iigT1cgUDjS, sources in `/mnt/project-files/artifacts/keukenkast-redesign-src/`). Tabs, in order: Caloriënteller (default), Kast, Suggesties, Weekplanner, Boodschappenlijst ("Boodschappen" in the phone tab bar). Voedingswaardes opens from the Caloriënteller header; the day target is the Dagdoel page under the Caloriënteller summary; Instellingen is a nested page.
 
 ## Commands
 - `cd app && npm run dev` — dev server; proxies `/mealie/*` to `VITE_MEALIE_URL` (default `http://localhost:9091`, Mealie's published port) and `/api/state` to `localhost:8080`
@@ -29,7 +29,8 @@ Phone-first React/Vite SPA at `mealieplanner.$DOMAINNAME_CLOUD_SERVER`: plan mea
 ## Caloriënteller data
 - Stored per Mealie user in the nutrition SQLite DB (`NUTRITION_DB`, default `DATA_DIR/foods.db`), not in the household JSON. Schema changes go in `server/migrations.mjs` (append a new entry; applied once, recorded in `app_migration`). API: `server/counter.mjs`, routes under `/api/counter`.
 - A recipe added to a meal reuses the amounts of the last time; each ingredient gets the product picked last for it in any recipe (`counter_ingredient`), then the hearted variant (`food_source.favorite`), then the best checked source. Ingredients map to foods by last pick, then name match, then NEVO; unmatched counts 0.
-- Product search: AH (`/api/nutrition/ah`), own DB (`/api/counter/search`), or Enter → own product form (kcal checked against 4/4/9 per gram). Edited AH/NEVO/Yazio products keep their tag plus "Aangepast" (`food_source.edited`).
+- Own recipes ("Eigen recept"): composed on the add page from ingredients in grams plus portions, stored per user in `counter_recipe` (migration 003, `PUT /api/counter/recipe`, ids `own-…`), shown only in the Caloriënteller, never written to Mealie.
+- Product search (one `ProductPicker`/`ProductSearchField` in `screens/Products.tsx`, used everywhere): own DB (`/api/counter/search`), then AH (`/api/nutrition/ah`), or Enter → own product form (kcal checked against 4/4/9 per gram). Edited AH/NEVO/Yazio products keep their tag plus "Aangepast" (`food_source.edited`).
 - Weekplanner dinner flows into the counter one way (`counter_day.week_recipe`, so a removal sticks).
 
 ## UI

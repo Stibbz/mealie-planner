@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  actOnFood, getMergeSuggestions, getNutritionFood, getNutritionQueue, getNutritionSummary, searchAhProducts,
-  type AhProduct, type FoodAction, type FoodDetail, type FoodSourceName, type FoodSourceRow, type MergeSuggestions, type NutritionSummary, type QueueItem,
+  actOnFood, getMergeSuggestions, getNutritionFood, getNutritionQueue, getNutritionSummary,
+  type FoodAction, type FoodDetail, type FoodSourceName, type FoodSourceRow, type MergeSuggestions, type NutritionSummary, type QueueItem,
 } from '../lib/mealie';
-import { currentToken, forgetFood, ingOfFood, pickReason, pickVariant } from '../lib/counter';
+import { currentToken, editProduct, forgetFood, ingOfFood, pickReason, pickVariant, usesOf } from '../lib/counter';
+import { MacroKey, MacroLine } from '../ui/wheel';
+import { AddToFood, ProductForm, SrcTag, draftOfValues, numsOf } from './Products';
 import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
@@ -11,13 +13,22 @@ import { Btn, Heart, HoldButton, PillTabs, Reveal, SearchExpand, SkelRows, Split
 import { I } from '../ui/icons';
 import { Empty, Header, MacroBar } from '../ui/parts';
 
-const SRC: Record<FoodSourceName, string> = { manual: 'Etiket', ah: 'Albert Heijn', nevo: 'NEVO', yazio: 'Yazio' };
+/** kcal per 100 g of the product the Caloriënteller uses for this food, with its macros. */
+const FoodMacros = ({ id, it }: { id: number; it: { kcal: number | null; carb?: number | null; protein?: number | null; fat?: number | null } }) => {
+  const ing = ingOfFood(id);
+  const v = ing ? pickVariant(ing) : null;
+  const m = v && v.source !== 'none' ? v : { kcal: it.kcal ?? 0, c: it.carb ?? 0, p: it.protein ?? 0, f: it.fat ?? 0 };
+  return <MacroLine right m={{ kcal: m.kcal, c: m.c, p: m.p, f: m.f }} />;
+};
+
+const SRC: Record<FoodSourceName, string> = { manual: 'Zelfgemaakt', ah: 'Albert Heijn', nevo: 'NEVO', yazio: 'Yazio' };
 const CLASS: Record<string, string> = { ah_own: 'AH huismerk', national_brand: 'A-merk', generic: 'Generiek' };
 const n1 = (v: number | null | undefined, d = 0) => (v == null ? '–' : v.toFixed(d).replace('.', ','));
 const pct = (v: number | null | undefined) => (v == null ? '' : `${v > 0 ? '+' : ''}${v.toFixed(0)}%`);
 
-function Badge({ it }: { it: Pick<QueueItem, 'macro_source' | 'approved'> }) {
+function Badge({ it, short = false }: { it: Pick<QueueItem, 'macro_source' | 'approved'>; short?: boolean }) {
   if (!it.macro_source) return <span className="badge warn">Geen waarden</span>;
+  if (short) return it.approved ? <span className="badge ok">Gecheckt</span> : <span className="badge warn">Niet gecheckt</span>;
   return it.approved ? <span className="badge ok"><I n="check" s={12} w={3} />Label gecheckt</span> : <span className="badge warn">Label niet gecheckt</span>;
 }
 
@@ -70,24 +81,30 @@ export function Voeding({ onBack }: { onBack?: () => void }) {
       {shown.length === 0 ? (
         <Empty icon="voeding" title={q ? `Niets gevonden voor “${q}”` : 'Alles is gecontroleerd'} text={q ? 'Zoek op productnaam of merk.' : 'Nieuwe producten uit je log verschijnen hier vanzelf.'} />
       ) : (
-        <ul className="flist">
+        <><MacroKey className="mkey-list" note="per 100 g" /><ul className="flist">
           {shown.map((it) => (
             <li key={it.id}>
               <button type="button" className={`frow ${openId === it.id ? 'sel' : ''}`} aria-current={openId === it.id || undefined} {...pick(it.id)}>
                 <span className="frow-t">
-                  <span className="frow-l">{it.name}{!!it.merged_count && <span className="mtag">+{it.merged_count}</span>}</span>
-                  <span className="frow-s">{it.brand ? `${it.brand} · ` : ''}{it.times_logged}× gelogd{it.kcal != null ? ` · ${n1(it.kcal)} kcal` : ''}</span>
+                  <span className="frow-l">{it.name}{!!it.merged_count && <span className="mtag">+{it.merged_count}</span>}<Badge it={it} short /></span>
+                  <span className="frow-s">{it.brand ? `${it.brand} · ` : ''}{it.times_logged}× gelogd</span>
                 </span>
-                <Badge it={it} />
+                <span className="mrow-k">{it.kcal != null ? <FoodMacros id={it.id} it={it} /> : <b>–</b>}</span>
               </button>
             </li>
           ))}
-        </ul>
+        </ul></>
       )}
     </Reveal>
   );
 
-  const detailEl = detail && <Detail key={detail.food.id} d={detail} items={items ?? []} act={act} onBack={() => setOpenId(null)} />;
+  const reload = async (id: number) => {
+    const d = await getNutritionFood(currentToken(), id);
+    if (id === openId) setDetail(d);
+    forgetFood();
+    await load();
+  };
+  const detailEl = detail && <Detail key={detail.food.id} d={detail} items={items ?? []} act={act} reload={() => reload(detail.food.id)} onBack={() => setOpenId(null)} />;
 
   const main = (
       <div className="screen">
@@ -99,17 +116,16 @@ export function Voeding({ onBack }: { onBack?: () => void }) {
         </Header>
         <div className="vprog" role="img" aria-label={`${share} procent label gecheckt`}><span style={{ width: `${share}%` }} /></div>
         <div className="sticky-sub">
-          <PillTabs
-            label="Weergave"
-            value={view}
-            onChange={(v) => (setView(v), setOpenId(null))}
-            items={[
+          {(() => {
+            const views = [
               { k: 'todo', label: 'Te controleren', badge: todo + noVals },
               { k: 'merge', label: 'Dubbel', badge: merges?.groups.length },
               { k: 'ok', label: 'Label gecheckt' },
               { k: 'all', label: 'Alles' },
-            ]}
-          />
+            ];
+            const onView = (v: string) => (setView(v), setOpenId(null));
+            return desktop ? <PillTabs label="Weergave" value={view} onChange={onView} items={views} /> : <ViewSelect views={views} value={view} onChange={onView} />;
+          })()}
         </div>
         {view === 'merge' ? <MergeView data={merges} act={act} /> : list}
       </div>
@@ -121,8 +137,38 @@ export function Voeding({ onBack }: { onBack?: () => void }) {
   );
 }
 
-function Detail({ d, items, act, onBack }: { d: FoodDetail; items: QueueItem[]; act: (b: FoodAction, id?: number) => Promise<void>; onBack: () => void }) {
+/** On phones the views don't fit side by side: one row shows the current view and unfolds the others below it. */
+function ViewSelect({ views, value, onChange }: { views: { k: string; label: string; badge?: number }[]; value: string; onChange: (k: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const cur = views.find((v) => v.k === value)!;
+  const rest = views.filter((v) => v.k !== value);
+  const n = (v: { badge?: number }) => (v.badge ? ` · ${v.badge}` : '');
+  return (
+    <div className={`vsel ${open ? 'open' : ''}`}>
+      <button type="button" className="vsel-b" aria-expanded={open} aria-controls="vsel-l" aria-label={`Weergave: ${cur.label}`} onClick={() => setOpen(!open)}>
+        <b>{cur.label}{n(cur)}</b>
+        <span className="vsel-r">{rest.map((v) => v.label.replace('Label gecheckt', 'Gecheckt') + n(v)).join(' · ')}</span>
+        <I n="chevronDown" s={16} w={2.4} />
+      </button>
+      <div className="vsel-d" id="vsel-l" aria-hidden={!open}><div>
+        <ul role="listbox" aria-label="Weergave">
+          {views.map((v) => (
+            <li key={v.k}>
+              <button type="button" role="option" aria-selected={v.k === value} tabIndex={open ? 0 : -1} onClick={() => (onChange(v.k), setOpen(false))}>
+                <span className="vsel-tick">{v.k === value && <I n="check" s={15} w={2.6} />}</span>
+                {v.label}{!!v.badge && <span className="pill-badge">{v.badge}</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div></div>
+    </div>
+  );
+}
+
+function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: QueueItem[]; act: (b: FoodAction, id?: number) => Promise<void>; reload: () => Promise<void>; onBack: () => void }) {
   const { say } = useApp();
+  const [editing, setEditing] = useState<string | null>(null);
   const { desktop } = useUi();
   const { food, members, sources, portions, candidates } = d;
   const [adding, setAdding] = useState(false);
@@ -159,7 +205,7 @@ function Detail({ d, items, act, onBack }: { d: FoodDetail; items: QueueItem[]; 
         )}
         <section className="dsec">
           <h3>Varianten</h3>
-          <p className="meta">Albert Heijn, NEVO en etiketten zijn vertrouwd en tellen als label gecheckt. Yazio komt uit je eigen log. Tik op het vinkje als het label klopt. Heb je een vaste voorkeur voor een merk, geef het een hartje: de Caloriënteller kiest het dan als je dit product nog niet eerder gebruikte.</p>
+          <p className="meta">Albert Heijn, NEVO en je zelfgemaakte producten zijn vertrouwd en tellen als label gecheckt. Yazio komt uit je eigen log. Tik op het vinkje als het label klopt. Heb je een vaste voorkeur voor een merk, geef het een hartje: de Caloriënteller kiest het dan als je dit product nog niet eerder gebruikte.</p>
           <ul className="vlist">
             {sources.map((src: FoodSourceRow) => {
               const key = k(src.source, src.source_ref);
@@ -168,7 +214,7 @@ function Detail({ d, items, act, onBack }: { d: FoodDetail; items: QueueItem[]; 
               return (
                 <li key={`${src.member_id}-${key}`} className={`vcard ${inUse ? 'inuse' : ''}`}>
                   <div className="vcard-h">
-                    <span className={`src src-${src.source}`}>{SRC[src.source]}</span>
+                    <SrcTag src={src.source} edited={!!src.edited} />
                     <span className="vcard-n">{src.source_name ?? '–'}{src.brand && <span className="meta"> · {src.brand}</span>}</span>
                     {inUse && <span className="tag tag-plan">{why === 'laatst' ? 'Laatst gebruikt' : 'Standaard'}</span>}
                     {src.kcal != null && (
@@ -178,12 +224,29 @@ function Detail({ d, items, act, onBack }: { d: FoodDetail; items: QueueItem[]; 
                       </button>
                     )}
                   </div>
-                  {src.kcal == null ? <p className="meta">Geen voedingswaarden</p> : (
-                    <p className="vnums"><b>{n1(src.kcal)}</b> kcal <span>E {n1(src.protein, 1)}</span><span>K {n1(src.carb, 1)}</span><span>V {n1(src.fat, 1)}</span><em>per 100 {src.basis_unit ?? 'g'}</em></p>
+                  {editing === key ? (() => {
+                    const vkey = `${food.id}:${src.source}:${src.source_ref ?? ''}`;
+                    const u = ing ? usesOf(ing, vkey) : { meals: 0, recipes: 0 };
+                    const parts = [u.meals && `${u.meals} ${u.meals === 1 ? 'maaltijd' : 'maaltijden'}`, u.recipes && `${u.recipes} ${u.recipes === 1 ? 'recept' : 'recepten'}`].filter(Boolean);
+                    return (
+                      <ProductForm heading={<>{src.source_name} aanpassen</>} grams={100} submitLabel="Bewaren" autoFocus="name"
+                        initial={draftOfValues({ name: src.source_name ?? food.name, brand: src.brand ?? null, kcal: src.kcal, c: src.carb, p: src.protein, f: src.fat, sugar: src.sugar, fiber: src.fiber, sat: src.satfat, unsat: src.unsatfat })}
+                        note={parts.length ? <>In gebruik in {parts.join(' en ')}. Nieuwe waarden gelden daar ook; de hoeveelheden blijven per maaltijd.</> : undefined}
+                        onCancel={() => setEditing(null)}
+                        onSubmit={async (dr) => {
+                          await editProduct(ing ?? food.name.toLowerCase(), vkey, { title: dr.name.trim(), brand: dr.brand.trim() || (src.source === 'ah' ? 'AH' : null), unit: src.basis_unit ?? 'g', ...numsOf(dr) });
+                          say(`${dr.name.trim()} aangepast`);
+                          setEditing(null);
+                          await reload();
+                        }} />
+                    );
+                  })() : src.kcal == null ? <p className="meta">Geen voedingswaarden</p> : (
+                    <p className="vnums"><MacroLine m={{ kcal: src.kcal, c: src.carb ?? 0, p: src.protein ?? 0, f: src.fat ?? 0 }} suffix={`per 100 ${src.basis_unit ?? 'g'}`} /></p>
                   )}
-                  {src.vs_yazio?.kcal != null && <p className="meta">Tegenover Yazio: {pct(src.vs_yazio.kcal)} kcal, {pct(src.vs_yazio.protein)} eiwit</p>}
+                  {src.vs_yazio?.kcal != null && <p className="meta">Tegenover Yazio: {pct(src.vs_yazio.kcal)} kcal, {pct(src.vs_yazio.protein)} eiwitten</p>}
                   {src.sales_unit_size && <p className="meta">Verpakking: {src.sales_unit_size}</p>}
                   <div className="vcard-a">
+                    {src.kcal != null && editing !== key && <button type="button" className="link vedit-v" onClick={() => setEditing(key)}><I n="pencil" s={13} w={2.4} /> Aanpassen</button>}
                     <Heart on={!!src.favorite} label={['Voorkeur', 'Voorkeur maken']} onToggle={() => void act({ action: src.favorite ? 'unfavorite' : 'favorite', ...ref })} />
                     <HoldButton compact label="Verwijderen" onConfirm={() => void act({ action: 'remove', ...ref }).then(() => say(`${src.source_name ?? 'Variant'} verwijderd`))} />
                   </div>
@@ -199,7 +262,7 @@ function Detail({ d, items, act, onBack }: { d: FoodDetail; items: QueueItem[]; 
             <ul className="clist">
               {nevo.map((c) => (
                 <li key={c.source_ref}>
-                  <span className="clist-t"><span>{c.title}</span><span className="meta">{n1(c.kcal)} kcal · E {n1(c.protein, 1)} · K {n1(c.carb, 1)} · V {n1(c.fat, 1)}</span></span>
+                  <span className="clist-t"><span>{c.title}</span><MacroLine m={{ kcal: c.kcal ?? 0, c: c.carb ?? 0, p: c.protein ?? 0, f: c.fat ?? 0 }} /></span>
                   <Btn variant="ghost" icon="plus" done="Toegevoegd" run={() => act({ action: 'confirm', source: 'nevo', source_ref: c.source_ref })}>Toevoegen</Btn>
                 </li>
               ))}
@@ -233,11 +296,11 @@ function Detail({ d, items, act, onBack }: { d: FoodDetail; items: QueueItem[]; 
           </section>
         )}
         {adding ? (
-          <AddEntry food={food} onDone={() => setAdding(false)} act={act} />
+          <section className="dsec addv"><AddToFood foodId={food.id} name={food.name} have={sources.map((x) => `${food.id}:${x.source}:${x.source_ref ?? ''}`)} onDone={() => (setAdding(false), void reload())} /></section>
         ) : (
           <section className="dsec">
             <h3>Klopt geen enkele variant?</h3>
-            <p className="meta">Voeg er een toe van het etiket, of haal hem op van ah.nl.</p>
+            <p className="meta">Zoek hem bij Albert Heijn, of maak hem zelf van het etiket.</p>
             <Btn variant="ghost" icon="plus" onClick={() => setAdding(true)}>Variant toevoegen</Btn>
           </section>
         )}
@@ -247,111 +310,8 @@ function Detail({ d, items, act, onBack }: { d: FoodDetail; items: QueueItem[]; 
   );
 }
 
-const FIELDS = [
-  ['brand', 'Merk', true, false], ['kcal', 'Energie (kcal)', true, true], ['protein', 'Eiwit', true, true], ['carb', 'Koolhydraten', true, true],
-  ['fat', 'Vet', true, true], ['satfat', 'Waarvan verzadigd', false, true], ['sugar', 'Waarvan suikers', false, true], ['fiber', 'Vezels', false, true], ['salt', 'Zout', false, true],
-] as const;
-type FKey = (typeof FIELDS)[number][0] | 'title';
-const num = (v: string) => {
-  const t = v.trim().replace(/^</, '').trim().replace(',', '.');
-  return t === '' ? null : Number(t);
-};
-
-function AddEntry({ food, act, onDone }: { food: FoodDetail['food']; act: (b: FoodAction) => Promise<void>; onDone: () => void }) {
-  const { say } = useApp();
-  // Smart defaults: the title and brand come from the product, the unit from how it is logged.
-  const [f, setF] = useState<Record<FKey, string>>(() => ({ title: food.brand ? `${food.brand} ${food.name}` : food.name, brand: food.brand ?? '', kcal: '', protein: '', carb: '', fat: '', satfat: '', sugar: '', fiber: '', salt: '' }));
-  const [touched, setTouched] = useState<Record<string, true>>({});
-  const [unit, setUnit] = useState(food.base_unit === 'ml' ? 'ml' : 'g');
-  const [hits, setHits] = useState<AhProduct[] | null>(null);
-  const [ah, setAh] = useState<AhProduct | null>(null);
-  const err = (key: FKey, req: boolean, isNum: boolean) => {
-    const v = f[key].trim();
-    if (!v) return req && touched[key] ? 'Verplicht' : '';
-    if (isNum) {
-      const n = num(v);
-      if (n == null || Number.isNaN(n)) return 'Gebruik een getal, zoals 10,5';
-      if (n < 0) return 'Kan niet negatief zijn';
-    }
-    return '';
-  };
-  const ok = (v: string) => { const n = num(v); return n == null || Number.isNaN(n) ? null : n; };
-  const vals = { p: ok(f.protein) ?? 0, c: ok(f.carb) ?? 0, fat: ok(f.fat) ?? 0, k: ok(f.kcal) };
-  const calc = Math.round(vals.p * 4 + vals.c * 4 + vals.fat * 9 + (ok(f.fiber) ?? 0) * 2);
-  // Energy must cover the macros (4/4/9 kcal per gram), with a little slack for label rounding.
-  const low = vals.k != null && vals.p * 4 + vals.c * 4 + vals.fat * 9 > vals.k + Math.max(5, vals.k * 0.05);
-  const off = vals.k != null && calc > 0 && Math.abs(vals.k - calc) > Math.max(20, vals.k * 0.15);
-  const missing = (['title', 'brand', 'kcal', 'protein', 'carb', 'fat'] as FKey[]).filter((x) => !f[x].trim());
-  const invalid = FIELDS.some(([key, , req, isNum]) => err(key, req, isNum) && f[key].trim());
-  const pick = (p: AhProduct) => {
-    setAh(p);
-    setHits(null);
-    if (p.basis_unit) setUnit(p.basis_unit);
-    const s = (v: number | null | undefined) => (v == null ? '' : String(v).replace('.', ','));
-    setF((x) => ({ ...x, title: p.title, brand: p.brand ?? x.brand, kcal: s(p.kcal), protein: s(p.protein), carb: s(p.carb), fat: s(p.fat), satfat: s(p.satfat), sugar: s(p.sugar), fiber: s(p.fiber), salt: s(p.salt) }));
-  };
-  return (
-    <section className="dsec addv">
-      <div className="dsec-h"><h3>Variant toevoegen</h3><button type="button" className="link" onClick={onDone}>Annuleren</button></div>
-      <div className="field">
-        <label htmlFor="v-title">Titel *</label>
-        <div className="field-row">
-          <input id="v-title" value={f.title} onChange={(e) => setF((x) => ({ ...x, title: e.target.value }))} onBlur={() => setTouched((t) => ({ ...t, title: true }))} />
-          <Btn variant="ghost" icon="search" done="Gevonden" disabled={f.title.trim().length < 2} run={async () => {
-            const r = await searchAhProducts(currentToken(), f.title);
-            setHits(r.items);
-            if (!r.items.length) say(`Niets gevonden op ah.nl voor “${f.title}”`);
-          }}>Zoek op ah.nl</Btn>
-        </div>
-      </div>
-      {hits && hits.length > 0 && (
-        <ul className="clist ahhits">
-          {hits.map((p) => (
-            <li key={p.id}>
-              <span className="clist-t"><span>{p.title}</span><span className="meta">{p.has_nutrition ? `${n1(p.kcal)} kcal · E ${n1(p.protein, 1)} · K ${n1(p.carb, 1)} · V ${n1(p.fat, 1)}` : 'Geen voedingswaarden op ah.nl'}{p.sales_unit_size ? ` · ${p.sales_unit_size}` : ''}</span></span>
-              <Btn variant="ghost" disabled={!p.has_nutrition} onClick={() => pick(p)}>Gebruik</Btn>
-            </li>
-          ))}
-        </ul>
-      )}
-      {ah && <p className="banner ok"><I n="check" s={16} w={2.8} /><span className="banner-t">Ingevuld van ah.nl. Pas aan wat niet klopt.</span><button type="button" className="link" onClick={() => setAh(null)}>Niet als AH opslaan</button></p>}
-      <div className="fgrid">
-        {FIELDS.map(([key, lab, req, isNum]) => {
-          const e = err(key, req, isNum);
-          return (
-            <div key={key} className={`field ${e ? 'bad' : ''} ${key === 'brand' ? 'wide' : ''}`}>
-              <label htmlFor={`v-${key}`}>{lab}{req && ' *'}</label>
-              <input id={`v-${key}`} inputMode={isNum ? 'decimal' : 'text'} value={f[key]} placeholder={isNum ? '0' : ''} aria-invalid={!!e} aria-describedby={`m-${key}`}
-                onChange={(ev) => setF((x) => ({ ...x, [key]: ev.target.value }))} onBlur={() => setTouched((t) => ({ ...t, [key]: true }))} />
-              <span id={`m-${key}`} className="field-msg err">{e}</span>
-            </div>
-          );
-        })}
-      </div>
-      <div className="unit-row">
-        <span className="meta">Waarden per 100</span>
-        <PillTabs label="Eenheid" role="radiogroup" className="pills-sm" value={unit} onChange={setUnit} items={[{ k: 'g', label: 'gram' }, { k: 'ml', label: 'milliliter' }]} />
-      </div>
-      <div className="preview" aria-live="polite">
-        <p className="kp-h">Voorbeeld</p>
-        <MacroBar p={vals.p} c={vals.c} f={vals.fat} kcal={vals.k ?? calc} />
-        {low ? <p className="field-msg err" role="alert">Dit klopt niet: {vals.c} g koolhydraten, {vals.p} g eiwit en {vals.fat} g vet zijn samen al {Math.round(vals.p * 4 + vals.c * 4 + vals.fat * 9)} kcal, meer dan de {vals.k} kcal die je invulde.</p>
-          : off ? <p className="field-msg warn">Uit eiwit, koolhydraten en vet volgt ongeveer {calc} kcal, niet {vals.k}. Klopt het etiket?</p>
-          : vals.k != null && calc > 0 ? <p className="field-msg okm">Energie klopt met de macro's (±{Math.abs((vals.k ?? 0) - calc)} kcal).</p> : null}
-      </div>
-      <div className="action-bar sticky">
-        <span className="ab-note">{missing.length ? `Nog nodig: ${missing.map((m) => (m === 'title' ? 'titel' : FIELDS.find((x) => x[0] === m)![1].toLowerCase())).join(', ')}` : 'Telt als label gecheckt en wordt in gebruik genomen'}</span>
-        <Btn variant="primary" icon="check" done="Opgeslagen" disabled={missing.length > 0 || invalid || low} run={async () => {
-          await act({ action: 'add', title: f.title.trim(), brand: f.brand.trim(), macros: { kcal: f.kcal, protein: f.protein, carb: f.carb, fat: f.fat, satfat: f.satfat, sugar: f.sugar, fiber: f.fiber, salt: f.salt, basis_unit: unit }, ah_id: ah?.id ?? null, sales_unit_size: ah?.sales_unit_size ?? null, gtin: ah?.gtin ?? null });
-          setTimeout(onDone, 900);
-        }}>Opslaan</Btn>
-      </div>
-    </section>
-  );
-}
-
 function MergeWith({ self, items, act }: { self: number; items: QueueItem[]; act: (b: FoodAction) => Promise<void> }) {
-  const [q, setQ] = useState(currentToken());
+  const [q, setQ] = useState('');
   const hits = q.trim() ? items.filter((it) => it.id !== self && fuzzy(q, it.name, it.brand ?? '')).slice(0, 6) : [];
   return (
     <section className="dsec">
@@ -362,8 +322,8 @@ function MergeWith({ self, items, act }: { self: number; items: QueueItem[]; act
         <ul className="clist">
           {hits.map((it) => (
             <li key={it.id}>
-              <span className="clist-t"><span>{it.name}</span><span className="meta">{it.brand ? `${it.brand} · ` : ''}{it.times_logged}×{it.kcal != null ? ` · ${n1(it.kcal)} kcal` : ''}</span></span>
-              <Btn variant="ghost" icon="merge" done="Samengevoegd" run={() => act({ action: 'merge', ids: [it.id] }).then(() => setQ(currentToken()))}>Samenvoegen</Btn>
+              <span className="clist-t"><span>{it.name}</span><span className="meta">{it.brand ? `${it.brand} · ` : ''}{it.times_logged}×</span>{it.kcal != null && <FoodMacros id={it.id} it={it} />}</span>
+              <Btn variant="ghost" icon="merge" done="Samengevoegd" run={() => act({ action: 'merge', ids: [it.id] }).then(() => setQ(''))}>Samenvoegen</Btn>
             </li>
           ))}
         </ul>

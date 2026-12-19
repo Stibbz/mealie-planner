@@ -158,3 +158,17 @@ test('editing an AH product keeps its source and marks it edited', async () => {
   assert.equal(v.p, 9.5);
   assert.equal(v.more.sugar, 4);
 });
+
+test('a recipe of your own is kept per user', async () => {
+  const rec = { id: 'own-1', name: 'Kwark met banaan', made: 2, meal: 'ontbijt', ings: [{ k: 'kwark', label: 'Kwark', q: 250 }, { k: 'banaan', label: 'Banaan', q: 120 }] };
+  assert.equal((await call('PUT', '/api/counter/recipe', rec)).status, 200);
+  assert.equal((await call('PUT', '/api/counter/recipe', { ...rec, id: 'own-2', name: 'kwark MET banaan' })).status, 409);
+  assert.equal((await call('PUT', '/api/counter/recipe', { ...rec, id: 'own-3', name: 'Leeg', ings: [] })).status, 400);
+  assert.equal((await call('PUT', '/api/counter/recipe', { ...rec, name: 'Overgenomen' }, 'Bearer b')).status, 403);
+  const r = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18');
+  assert.equal(r.body.recipes.length, 1);
+  assert.equal(r.body.recipes[0].made, 2);
+  assert.equal(r.body.recipes[0].ings[0].q, 250);
+  const other = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18', null, 'Bearer b');
+  assert.equal(other.body.recipes.length, 0);
+});

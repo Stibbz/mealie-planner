@@ -1,8 +1,8 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type SyntheticEvent } from 'react';
 import type { M } from '../lib/counter';
 
 export const COL = { c: '#8fb8f0', p: '#f2a93b', f: '#e58fb4' } as const;
-export const NAME = { c: 'Koolhydraten', p: 'Eiwit', f: 'Vet' } as const;
+export const NAME = { c: 'Koolhydraten', p: 'Eiwitten', f: 'Vetten' } as const;
 export type K = keyof typeof COL;
 const ORDER: K[] = ['c', 'p', 'f'];
 const fmt = (n: number) => Math.round(n).toLocaleString('nl-NL');
@@ -113,7 +113,7 @@ export function HalfWheel({ m, t, kcalTarget, compact }: { m: M; t: { c: number;
   const tg = hover ? t[hover] : 0;
   return (
     <div className={`wheel ${compact ? 'compact' : ''}`}>
-      <svg viewBox={`0 0 ${W} 186`} role="img" aria-label={`${fmt(m.kcal)} van ${fmt(kcalTarget)} kcal. Koolhydraten ${fmt(m.c)} van ${t.c} g, eiwit ${fmt(m.p)} van ${t.p} g, vet ${fmt(m.f)} van ${t.f} g.`}>
+      <svg viewBox={`0 0 ${W} 186`} role="img" aria-label={`${fmt(m.kcal)} van ${fmt(kcalTarget)} kcal. Koolhydraten ${fmt(m.c)} van ${t.c} g, eiwitten ${fmt(m.p)} van ${t.p} g, vetten ${fmt(m.f)} van ${t.f} g.`}>
         <Patterns id={id} />
         {/* kcal: a bar along the outline */}
         <path d={arc(r2)} pathLength={1} className="w-track" />
@@ -211,7 +211,7 @@ export function MealRing({ m, t, size = 40, hover, onHover }: { m: M; t: { c: nu
   const { reg } = layout(live ? m : { kcal: 0, p: 0, c: 0, f: 0 }, t);
   const seg = (a: number, len: number) => ({ strokeDasharray: `${Math.max(0, len - 0.012)} 3`, strokeDashoffset: -(a + 0.006) });
   return (
-    <svg className={`mring ${onHover ? 'live' : ''}`} width={size} height={size} viewBox="0 0 40 40" role="img" aria-label={`Koolhydraten ${fmt(m.c)} g, eiwit ${fmt(m.p)} g, vet ${fmt(m.f)} g`}>
+    <svg className={`mring ${onHover ? 'live' : ''}`} width={size} height={size} viewBox="0 0 40 40" role="img" aria-label={`Koolhydraten ${fmt(m.c)} g, eiwitten ${fmt(m.p)} g, vetten ${fmt(m.f)} g`}>
       <Patterns id={id} />
       <g transform="rotate(-90 20 20)">
         {reg.map((x) => (
@@ -239,3 +239,62 @@ export function MealRing({ m, t, size = 40, hover, onHover }: { m: M; t: { c: nu
     </svg>
   );
 }
+
+const g0 = (n: number) => (n > 0 && n < 1 ? '<1' : Math.round(n).toLocaleString('nl-NL'));
+/** Carbs, protein and fat in grams, each in its own colour; hovering writes it out. */
+export const MacroChips = ({ c, p, f }: { c: number; p: number; f: number }) => (
+  <span className="mline-sub" aria-label={`${g0(c)} gram koolhydraten, ${g0(p)} gram eiwitten, ${g0(f)} gram vetten`}>
+    <i style={{ color: COL.c }} data-tip={`${g0(c)} g koolhydraten`}>{g0(c)}g</i>
+    <i style={{ color: COL.p }} data-tip={`${g0(p)} g eiwitten`}>{g0(p)}g</i>
+    <i style={{ color: COL.f }} data-tip={`${g0(f)} g vetten`}>{g0(f)}g</i>
+  </span>
+);
+/**
+ * kcal with its macros nested beside it (in running text), or, where kcal sits on the right
+ * of a row, the kcal as it was with the macros nested underneath.
+ */
+export const MacroLine = ({ m, right = false, suffix }: { m: { kcal: number; c: number; p: number; f: number }; right?: boolean; suffix?: string }) =>
+  right ? (
+    <span className="mline-r"><span><b>{Math.round(m.kcal).toLocaleString('nl-NL')}</b> kcal</span><MacroChips c={m.c} p={m.p} f={m.f} />{suffix && <em>{suffix}</em>}</span>
+  ) : (
+    <span className="mline"><b>{Math.round(m.kcal).toLocaleString('nl-NL')} kcal</b><MacroChips c={m.c} p={m.p} f={m.f} />{suffix && <em>{suffix}</em>}</span>
+  );
+
+/** What the three colours mean, for screens without the day summary (tooltips don't work on touch). */
+export const MacroKey = ({ className = '', note = 'in gram' }: { className?: string; note?: string }) => (
+  <p className={`mkey ${className}`} aria-hidden="true">
+    {(['c', 'p', 'f'] as const).map((k) => <span key={k}><i style={{ background: COL[k] }} />{NAME[k]}</span>)}
+    <span className="mkey-n">{note}</span>
+  </p>
+);
+
+/**
+ * kcal with a thin bar of where the energy comes from (carbs and protein 4 kcal per gram, fat 9).
+ * Tapping the bar swaps it for the grams in colour; tapping again brings the bar back.
+ */
+export function KcalBar({ m }: { m: { kcal: number; c: number; p: number; f: number } }) {
+  const [grams, setGrams] = useState(false);
+  const e = { c: m.c * 4, p: m.p * 4, f: m.f * 9 };
+  const toggle = (ev: SyntheticEvent) => { ev.stopPropagation(); ev.preventDefault(); setGrams((g) => !g); };
+  return (
+    <span className="kbar">
+      <b>{Math.round(m.kcal).toLocaleString('nl-NL')} kcal</b>
+      <span role="button" tabIndex={0} className={`kbar-t ${grams ? 'on' : ''}`} aria-pressed={grams} aria-label={grams ? 'Verdeling als balkje' : 'Toon de grammen'}
+        title={grams ? undefined : `${g0(m.c)} g koolhydraten, ${g0(m.p)} g eiwitten, ${g0(m.f)} g vetten`}
+        onClick={toggle} onPointerDown={(ev) => ev.stopPropagation()} onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && toggle(ev)}>
+        {grams ? <MacroChips c={m.c} p={m.p} f={m.f} /> : (
+          <span className="kbar-bar" aria-hidden="true">
+            {(['c', 'p', 'f'] as const).map((k) => <span key={k} style={{ flexGrow: e[k], background: COL[k] }} />)}
+          </span>
+        )}
+      </span>
+    </span>
+  );
+}
+/** A meal's ring with its share of the day's kcal in the middle. */
+export const RingPct = ({ m, t, kcalTarget, size = 46 }: { m: M; t: { c: number; p: number; f: number }; kcalTarget: number; size?: number }) => (
+  <span className="ring-pct" style={{ width: size, height: size }}>
+    <MealRing m={m} t={t} size={size} />
+    {m.kcal > 0 && <b aria-hidden="true">{Math.round((m.kcal / (kcalTarget || 1)) * 100)}%</b>}
+  </span>
+);
