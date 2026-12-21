@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { useCounter } from './lib/counter';
 import type { Tab } from './lib/route';
 import { fuzzy } from './lib/search';
 import { useShop } from './lib/shop';
@@ -11,20 +12,25 @@ import { Teller } from './screens/Teller';
 import { Week } from './screens/Week';
 import { useApp } from './state';
 import { Nested, PillTabs } from './ui/fx';
+import { Drawer, DrawerItem } from './ui/drawer';
 import { I } from './ui/icons';
 import { NestPage } from './ui/parts';
 
-const TABS: { k: Tab; label: string; short?: string; icon: string }[] = [
-  { k: 'teller', label: 'Caloriënteller', icon: 'voeding' },
-  { k: 'kast', label: 'Kast', icon: 'kast' },
-  { k: 'suggesties', label: 'Suggesties', icon: 'koken' },
-  { k: 'week', label: 'Weekplanner', icon: 'week' },
-  { k: 'lijst', label: 'Boodschappenlijst', short: 'Boodschappen', icon: 'lijst' },
+const TABS: { k: Tab; label: string; short?: string; icon: string; hint: string }[] = [
+  { k: 'teller', label: 'Caloriënteller', icon: 'voeding', hint: 'Calorieën en macro\'s' },
+  { k: 'kast', label: 'Keukenkast', icon: 'kast', hint: 'Wat je in huis hebt' },
+  { k: 'suggesties', label: 'Suggesties', icon: 'koken', hint: 'Recepten op wat je hebt' },
+  { k: 'week', label: 'Weekplanner', icon: 'week', hint: 'Je weekplan' },
+  { k: 'lijst', label: 'Boodschappenlijst', short: 'Boodschappen', icon: 'lijst', hint: 'Wat je nog moet halen' },
 ];
+/** The phone's tab bar keeps what you use every day; its menu has every page. */
+const BAR = TABS.filter((t) => t.k !== 'kast');
 
 function Shell() {
   const { s, set, go, desktop, foods, undo } = useApp();
   const { open: shop } = useShop();
+  const { products } = useCounter();
+  const [menu, setMenu] = useState(false);
   const tab = s.tab;
   const q = s.qs[tab] ?? '';
   const label = TABS.find((t) => t.k === tab)!.label;
@@ -50,7 +56,7 @@ function Shell() {
       className={desktop ? 'nav-side' : 'nav-bar'}
       value={tab}
       onChange={(k) => go(k as Tab)}
-      items={TABS.map((t) => ({ k: t.k, label: desktop ? t.label : t.short ?? t.label, icon: t.icon, badge: t.k === 'lijst' ? shop.length : undefined }))}
+      items={(desktop ? TABS : BAR).map((t) => ({ k: t.k, label: desktop ? t.label : t.short ?? t.label, icon: t.icon, badge: t.k === 'lijst' ? shop.length : undefined }))}
     />
   );
   const offline = s.offline && <span className="app-offline" role="status"><I n="wifiOff" s={14} />Offline</span>;
@@ -59,7 +65,7 @@ function Shell() {
     <div className={desktop ? 'shell desk' : 'shell'}>
       {desktop && (
         <aside className="side">
-          <div className="brand"><span className="brand-mark"><I n="koken" s={18} w={2.2} /></span>Keukenkast</div>
+          <div className="brand"><span className="brand-mark"><I n="koken" s={18} w={2.2} /></span>Foodplanner</div>
           {nav}
           <div className="side-foot">
             <button type="button" className="icon-btn with-l" onClick={openSettings}><I n="gear" s={18} /><span className="ib-l">Instellingen</span></button>
@@ -70,11 +76,9 @@ function Shell() {
       <main className="content">
         {!desktop && (
           <div className="topbar">
-            <span className="brand"><span className="brand-mark"><I n="koken" s={15} w={2.2} /></span>Keukenkast</span>
-            <span className="topbar-a">
-              {offline}
-              {!s.settings && <button type="button" className="topbar-set" onClick={openSettings}><I n="gear" s={17} /><span>Instellingen</span></button>}
-            </span>
+            <button type="button" className="menu-btn" aria-label="Menu" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(true)}><I n="menu" s={22} w={2.2} /></button>
+            <span className="brand"><span className="brand-mark"><I n="koken" s={15} w={2.2} /></span>Foodplanner</span>
+            {offline && <span className="topbar-a">{offline}</span>}
           </div>
         )}
         {elsewhere.length > 0 && (
@@ -100,6 +104,16 @@ function Shell() {
           {tab === 'lijst' && <Lijst />}
         </Nested>
       </main>
+      {!desktop && (
+        <Drawer open={menu} onClose={() => setMenu(false)}>
+          {TABS.map((t) => (
+            <DrawerItem key={t.k} icon={t.icon} label={t.label} hint={t.hint} badge={t.k === 'lijst' ? shop.length : 0} on={tab === t.k && !s.settings && !(t.k === 'teller' && s.waardes)} onClick={() => (setMenu(false), go(t.k))} />
+          ))}
+          <li className="dr-sep" aria-hidden="true" />
+          {products && <DrawerItem icon="barcode" label="Voedingswaardes" hint="Je producten en hun waarden" on={tab === 'teller' && s.waardes && !s.settings} onClick={() => (setMenu(false), go('teller', '', true))} />}
+          <DrawerItem icon="gear" label="Instellingen" hint="Weergave, Mealie, afmelden" on={s.settings} onClick={() => (setMenu(false), openSettings())} />
+        </Drawer>
+      )}
       {!desktop && <nav className="tabbar" aria-label="Hoofdmenu">{nav}</nav>}
       {s.toast && (
         <div className="toast" role="status" key={s.toastId}>

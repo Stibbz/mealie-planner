@@ -279,7 +279,6 @@ export function Detail({ r }: { r: Recipe }) {
             <Menu
               label="Meer acties"
               items={[
-                { label: 'Openen in Mealie', icon: 'external', onSelect: () => window.open(recipeUrl(r), '_blank', 'noopener') },
                 {
                   label: 'Ingrediënten kopiëren',
                   icon: 'lijst',
@@ -363,7 +362,8 @@ export function Detail({ r }: { r: Recipe }) {
           </section>
         </div>
       </div>
-      <div className="action-bar">
+      <div className="action-bar rec-bar">
+        <Btn variant="ghost" icon="external" onClick={() => window.open(recipeUrl(r), '_blank', 'noopener')}>Mealie</Btn>
         {tonight ? (
           <>
             <Btn variant="ghost" icon="swap" onClick={() => plan(r.id)}>Verplaatsen</Btn>

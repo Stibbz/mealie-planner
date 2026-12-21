@@ -4,7 +4,7 @@ import { DAYS, DAYS_LONG, weekRange } from '../lib/model';
 import { fuzzy } from '../lib/search';
 import { useApp, type Plan } from '../state';
 import { useUi } from '../ui/ctx';
-import { HoldButton, Nested, reduced, SearchExpand } from '../ui/fx';
+import { HoldButton, Nested, reduced, SearchExpand, SwipeRow } from '../ui/fx';
 import { I } from '../ui/icons';
 import { Header, NestPage, Photo } from '../ui/parts';
 import { pctOf, useToday } from './Suggesties';
@@ -12,7 +12,7 @@ import { pctOf, useToday } from './Suggesties';
 interface Drag { rid: string; from: number | null; x: number; y: number; over: number | null }
 
 /** Drag a recipe bubble onto a day. The bubble swings with how fast you move it. */
-function useDragPlan(drop: (rid: string, from: number | null, to: number) => void, today: number) {
+function useDragPlan(drop: (rid: string, from: number | null, to: number) => void, today: number, desktop: boolean) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const ghost = useRef<HTMLDivElement>(null);
   const rot = useRef({ cur: 0, target: 0, lx: 0, lt: 0 });
@@ -28,16 +28,23 @@ function useDragPlan(drop: (rid: string, from: number | null, to: number) => voi
       id = requestAnimationFrame(loop);
     };
     id = requestAnimationFrame(loop);
-    const stopScroll = (e: TouchEvent) => e.preventDefault();
-    document.addEventListener('touchmove', stopScroll, { passive: false });
-    return () => (cancelAnimationFrame(id), document.removeEventListener('touchmove', stopScroll));
+    return () => cancelAnimationFrame(id);
   }, [!!drag]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Always there, not only once a drag has begun: a touch ignores listeners added after it started, and would scroll instead.
+  useEffect(() => {
+    const stopScroll = (e: TouchEvent) => { if (live.current && e.cancelable) e.preventDefault(); };
+    document.addEventListener('touchmove', stopScroll, { passive: false });
+    return () => document.removeEventListener('touchmove', stopScroll);
+  }, []);
 
   const begin = (e: React.PointerEvent, rid: string, from: number | null) => {
     if (e.button !== 0) return;
     const el = e.currentTarget as HTMLElement;
     const sx = e.clientX, sy = e.clientY, pid = e.pointerId;
     let started = false;
+    // On phones you hold to drag, also with a mouse: a quick sideways move is the swipe that shows Weghalen.
+    const atOnce = desktop && e.pointerType === 'mouse';
     let timer: ReturnType<typeof setTimeout> | undefined;
     const startDrag = (x: number, y: number) => {
       started = true;
@@ -47,12 +54,11 @@ function useDragPlan(drop: (rid: string, from: number | null, to: number) => voi
       setDrag(live.current);
       navigator.vibrate?.(8);
     };
-    if (e.pointerType !== 'mouse') timer = setTimeout(() => startDrag(sx, sy), 260);
+    if (!atOnce) timer = setTimeout(() => startDrag(sx, sy), 260);
     const move = (ev: PointerEvent) => {
       if (!started) {
         const dist = Math.hypot(ev.clientX - sx, ev.clientY - sy);
-        if (e.pointerType === 'mouse' && dist > 5) startDrag(ev.clientX, ev.clientY);
-        else if (dist > 8) cleanup();
+        if (atOnce ? dist > 5 : dist > 8) (atOnce ? startDrag(ev.clientX, ev.clientY) : cleanup());
         return;
       }
       const now = performance.now();
@@ -114,7 +120,7 @@ export function Week() {
   const [pick, setPick] = useState<number | null>(null);
   const t = useToday();
   const drop = useDrop();
-  const { drag, ghost, begin } = useDragPlan(drop, t);
+  const { drag, ghost, begin } = useDragPlan(drop, t, desktop);
   const planned = Object.values(s.plan).map((p) => p.recipeId);
   const main = meals.find((m) => m.toLowerCase() === 'hoofdgerecht');
   const ideas = s.recipes.filter((r) => !planned.includes(r.id) && (!main || r.tags.includes(main)))
@@ -130,15 +136,17 @@ export function Week() {
     <Nested pageKey={pick != null ? `pick-${pick}` : null} page={page} onBack={() => setPick(null)}>
     <div className={`screen ${drag ? 'is-dragging' : ''}`}>
       <Header title="Weekplanner" sub={`${weekRange(week)} · ${Object.keys(s.plan).length} gepland · ${free} vrij`}>
-        <button type="button" className="icon-btn with-l" onClick={() => go('lijst')}>
-          <I n="lijst" s={18} />
-          <span className="ib-l">Boodschappen · {shopN}</span>
-        </button>
+        {desktop && (
+          <button type="button" className="icon-btn with-l" onClick={() => go('lijst')}>
+            <I n="lijst" s={18} />
+            <span className="ib-l">Boodschappen · {shopN}</span>
+          </button>
+        )}
       </Header>
-      <section className="ideas" aria-label="Ideeën">
+      {desktop && <section className="ideas" aria-label="Ideeën">
         <div className="ideas-h">
           <h2>Ideeën voor deze week</h2>
-          <span>{desktop ? 'Sleep naar een dag' : 'Houd vast en sleep naar een dag'}</span>
+          <span>Sleep naar een dag</span>
         </div>
         <ul className="ideas-rail">
           {ideas.map(({ r, e }) => (
@@ -151,7 +159,7 @@ export function Week() {
             </li>
           ))}
         </ul>
-      </section>
+      </section>}
       <ol className="wdays">
         {week.map((dt, i) => {
           const rid = s.plan[i]?.recipeId;
@@ -159,6 +167,22 @@ export function Week() {
           const e = r ? evalR(r) : null;
           const past = i < t;
           const over = drag?.over === i && !past;
+          const rec = r && (
+            <button type="button" className={`wrec ${drag?.rid === r.id ? 'lifted' : ''}`} onPointerDown={(ev) => !past && begin(ev, r.id, i)} onClick={() => (go('suggesties'), openRecipe(r.id))}>
+              <Photo r={r} h={desktop ? 84 : 48} />
+              <span className="wrec-t">
+                <span className="wrec-l">{r.t}</span>
+                <span className={e!.missing.length ? 'wrec-m miss' : 'wrec-m ok'}>
+                  {r.min != null ? `${r.min} min · ` : ''}{e!.missing.length ? `mist ${e!.missing.map((x) => x.label.toLowerCase()).join(', ')}` : 'alles in huis'}
+                </span>
+              </span>
+            </button>
+          );
+          const remove = () => {
+            const p = { ...s.plan };
+            delete p[i];
+            void applyPlan(p, `${r!.t} is uit het plan`);
+          };
           return (
             <li key={i} data-day={past ? undefined : i} className={`wday ${i === t ? 'today' : ''} ${past ? 'past' : ''} ${over ? 'over' : ''} ${r ? 'has' : ''}`}>
               <div className="wday-d">
@@ -167,21 +191,8 @@ export function Week() {
               </div>
               {r ? (
                 <div className="wday-r">
-                  <button type="button" className={`wrec ${drag?.rid === r.id ? 'lifted' : ''}`} onPointerDown={(ev) => !past && begin(ev, r.id, i)} onClick={() => (go('suggesties'), openRecipe(r.id))}>
-                    <Photo r={r} h={desktop ? 84 : 48} />
-                    <span className="wrec-t">
-                      <span className="wrec-l">{r.t}</span>
-                      <span className={e!.missing.length ? 'wrec-m miss' : 'wrec-m ok'}>
-                        {r.min != null ? `${r.min} min · ` : ''}{e!.missing.length ? `mist ${e!.missing.map((x) => x.label.toLowerCase()).join(', ')}` : 'alles in huis'}
-                      </span>
-                    </span>
-                  </button>
-                  {!past && (
-                    <HoldButton compact label="Weghalen" onConfirm={() => {
-                      const p = { ...s.plan };
-                      delete p[i];
-                      void applyPlan(p, `${r.t} is uit het plan`);
-                    }} />
+                  {past ? rec : desktop ? <>{rec}<HoldButton compact label="Weghalen" onConfirm={remove} /></> : (
+                    <SwipeRow key={r.id} desktop={false} still={!!drag} label={r.t} onRemove={remove}>{rec}</SwipeRow>
                   )}
                 </div>
               ) : past ? (
@@ -196,7 +207,9 @@ export function Week() {
           );
         })}
       </ol>
-      <p className="help">Sleep een idee of een gepland recept naar een andere dag; staat er al iets, dan wisselen ze. Weghalen doe je door de knop vast te houden.</p>
+      <p className="help">{desktop
+        ? 'Sleep een idee of een gepland recept naar een andere dag; staat er al iets, dan wisselen ze. Weghalen doe je door de knop vast te houden.'
+        : 'Houd een recept vast en sleep het naar een andere dag; staat er al iets, dan wisselen ze. Schuif het naar links om Weghalen te tonen.'}</p>
       {drag && dragged && (
         <div ref={ghost} className="ghost" style={{ left: drag.x, top: drag.y }} aria-hidden="true">
           <Photo r={dragged} h={34} />
@@ -216,7 +229,7 @@ function PickRecipe({ day, onClose }: { day: number; onClose: () => void }) {
     .map((r) => ({ r, e: evalR(r) }))
     .sort((a, b) => a.e.missing.length - b.e.missing.length || pctOf(b.e) - pctOf(a.e));
   return (
-    <NestPage back="Weekplanner" onBack={onClose} title={`Recept voor ${DAYS_LONG[day]}`} sub={`${week[day].date} · eerst wat je met je kast kunt maken`}
+    <NestPage back="Weekplanner" onBack={onClose} title={`Recept voor ${DAYS_LONG[day]}`} sub={`${week[day].date} · eerst wat je met je keukenkast kunt maken`}
       actions={<SearchExpand value={q} onChange={setQ} placeholder="Zoek recept of ingrediënt" />} className="pick-page">
       <ul className="pick pick-grid">
         {list.map(({ r, e }) => (

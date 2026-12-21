@@ -1,17 +1,18 @@
 import { useState } from 'react';
+import { useCounter } from '../lib/counter';
 import { sendToShoppingList } from '../lib/mealie';
 import { DAYS_LONG, daysLeftN, inHuis, status, toggleIng } from '../lib/model';
 import { fuzzy } from '../lib/search';
 import { useShop } from '../lib/shop';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
-import { Btn, HoldButton, Toggle } from '../ui/fx';
+import { Btn, HoldButton, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
 import { Empty, Header } from '../ui/parts';
 
 export function Lijst() {
   const { s, set, say, snap, byId, foods, lab, conn, onError } = useApp();
-  const { go } = useUi();
+  const { go, desktop } = useUi();
   const { open: items } = useShop();
   const [add, setAdd] = useState('');
   const bought = Object.keys(s.bought);
@@ -74,6 +75,16 @@ export function Lijst() {
       return { bought: b, have };
     });
 
+  const drop = (i: (typeof items)[number]) => {
+    const u = snap();
+    set((x) => {
+      const added = { ...x.added };
+      delete added[i.k];
+      return { dismissed: { ...x.dismissed, [i.k]: true }, added };
+    });
+    say(`${i.label} van de lijst gehaald`, u);
+  };
+
   return (
     <div className="screen fill">
       <Header title="Boodschappenlijst" sub={`${items.length} te halen${bought.length ? ` · ${bought.length} gekocht` : ''}`} />
@@ -95,7 +106,7 @@ export function Lijst() {
       {items.length === 0 && bought.length === 0 ? (
         <Empty icon="bag" title="Niets te halen" text="Plan een recept in; wat ontbreekt, en wat uit Meestal in huis op is, komt hier vanzelf." action={<Btn variant="ghost" onClick={() => go('week')}>Naar Weekplanner</Btn>} />
       ) : (
-        <div className="lgroups">
+        <div className={desktop ? 'lgroups' : 'lgroups lone'}>
           {groups.map(([k, t, sub, g]) => (
             <section key={k} className="lgroup">
               <h2 className="ghead">
@@ -103,34 +114,30 @@ export function Lijst() {
                 {sub && <span>{sub}</span>}
               </h2>
               <ul className="llist">
-                {g.map((i) => (
-                  <li key={i.k} className="lrow">
+                {g.map((i) => {
+                  const row = (
                     <button type="button" className="lrow-b" onClick={() => {
                       const u = snap();
                       buy(i.k);
-                      say(`${i.label} gekocht${foods.some((f) => f.k === i.k) ? ' en in je kast gezet' : ''}`, u);
+                      say(`${i.label} gekocht${foods.some((f) => f.k === i.k) ? ' en in je keukenkast gezet' : ''}`, u);
                     }}>
                       <span className="ring" aria-hidden="true" />
                       <span className="lrow-l">{i.label}</span>
                       {i.amount && <span className="lrow-a">{i.amount}</span>}
                     </button>
-                    <HoldButton compact icon="x" label="Weg" ms={650} onConfirm={() => {
-                      const u = snap();
-                      set((x) => {
-                        const added = { ...x.added };
-                        delete added[i.k];
-                        return { dismissed: { ...x.dismissed, [i.k]: true }, added };
-                      });
-                      say(`${i.label} van de lijst gehaald`, u);
-                    }} />
-                  </li>
-                ))}
+                  );
+                  return desktop ? (
+                    <li key={i.k} className="lrow">{row}<HoldButton compact icon="x" label="Weg" ms={650} onConfirm={() => drop(i)} /></li>
+                  ) : (
+                    <li key={i.k}><SwipeRow desktop={false} label={i.label} onRemove={() => drop(i)}>{row}</SwipeRow></li>
+                  );
+                })}
               </ul>
             </section>
           ))}
           {bought.length > 0 && (
             <section className="lgroup">
-              <h2 className="ghead"><span className="gh-t"><I n="check" s={15} w={2.6} />Gekocht · staat in je kast</span></h2>
+              <h2 className="ghead"><span className="gh-t"><I n="check" s={15} w={2.6} />Gekocht · staat in je keukenkast</span></h2>
               <ul className="llist">
                 {bought.map((k) => (
                   <li key={k} className="lrow done">
@@ -149,14 +156,15 @@ export function Lijst() {
                     Object.keys(x.bought).forEach((k) => delete added[k]);
                     return { bought: {}, added };
                   });
-                  say('Gekocht leeggemaakt, alles blijft in je kast', u);
+                  say('Gekocht leeggemaakt, alles blijft in je keukenkast', u);
                 }} />
               </div>
             </section>
           )}
         </div>
       )}
-      <div className="action-bar sticky">
+      {!desktop && items.length > 0 && <p className="help">Tik aan wat je hebt gekocht. Schuif een regel naar links om Weghalen te tonen.</p>}
+      {desktop && <div className="action-bar sticky">
         <span className="ab-note">{items.length} items naar je Mealie-boodschappenlijst</span>
         <Btn
           variant="primary"
@@ -178,13 +186,14 @@ export function Lijst() {
         >
           Naar Mealie
         </Btn>
-      </div>
+      </div>}
     </div>
   );
 }
 
 export function Settings() {
-  const { s, set, logout, refresh } = useApp();
+  const { s, set, logout, refresh, go } = useApp();
+  const { products } = useCounter();
   const pref = (k: keyof typeof s.prefs) => (v: boolean) => set((x) => ({ prefs: { ...x.prefs, [k]: v } }));
   const host = (() => {
     try {
@@ -198,10 +207,16 @@ export function Settings() {
       <p className="set-h">Mealie</p>
       <div className="set-conn"><span className={s.offline ? 'conn-dot off' : 'conn-dot'} />{s.offline ? 'Niet bereikbaar: ' : 'Verbonden met '}<b>{host}</b>{s.self?.name ? <> als {s.self.name}</> : null}</div>
       <Btn variant="ghost" icon="undo" done="Bijgewerkt" run={refresh}>Recepten opnieuw ophalen</Btn>
+      {products && (
+        <>
+          <p className="set-h">Caloriënteller</p>
+          <button type="button" className="set-go" onClick={() => go('teller', '', true)}><I n="voeding" s={20} /><span><b>Voedingswaardes</b><small>Je producten met hun waarden en merken</small></span><I n="chevronRight" s={16} w={2.4} /></button>
+        </>
+      )}
       <p className="set-h">Weergave</p>
       <Toggle id="t1" on={s.prefs.macros} onChange={pref('macros')} label="Voedingswaarden bij recepten" hint="Per portie, uit Voedingswaardes." />
       <Toggle id="t2" on={s.prefs.onlyFull} onChange={pref('onlyFull')} label="Alleen wat je nu kunt maken" hint="Verbergt recepten waarvoor iets ontbreekt." />
-      <p className="meta">Kast, lijst en weekplan worden gedeeld met je huishouden in Mealie. Je Caloriënteller is van jou en staat op al je apparaten.</p>
+      <p className="meta">Keukenkast, lijst en weekplan worden gedeeld met je huishouden in Mealie. Je Caloriënteller is van jou en staat op al je apparaten.</p>
       <div className="set-danger">
         <HoldButton icon="user" label="Afmelden op dit apparaat" onConfirm={logout} />
       </div>
