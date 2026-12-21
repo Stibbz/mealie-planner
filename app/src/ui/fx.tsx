@@ -112,6 +112,18 @@ export function Toggle({ on, onChange, label, hint, id }: { on: boolean; onChang
 }
 
 /* ── Hold to confirm ────────────────────────────────────────── */
+/** The finger is still down when a hold confirms; letting go must not tap what has taken the button's place. */
+function swallowRelease() {
+  const stop = (e: Event) => (e.stopPropagation(), e.preventDefault());
+  const up = () => {
+    removeEventListener('pointerup', up, true);
+    removeEventListener('pointercancel', up, true);
+    setTimeout(() => removeEventListener('click', stop, true), 350);
+  };
+  addEventListener('click', stop, true);
+  addEventListener('pointerup', up, true);
+  addEventListener('pointercancel', up, true);
+}
 export function HoldButton({ label, onConfirm, ms = 900, icon = 'trash', compact = false, className = '', aria, holdText = 'Blijf vasthouden…', tabIndex, iconSize = 17 }: {
   label: string; onConfirm: () => void; ms?: number; icon?: IconName; compact?: boolean; className?: string; aria?: string; holdText?: string; tabIndex?: number; iconSize?: number;
 }) {
@@ -120,12 +132,14 @@ export function HoldButton({ label, onConfirm, ms = 900, icon = 'trash', compact
   const raf = useRef(0);
   const start = useRef(0);
   const done = useRef(false);
+  const touch = useRef(false);
   const tick = useCallback(() => {
     const v = Math.min(1, (performance.now() - start.current) / ms);
     setP(v);
     if (v >= 1) {
       done.current = true;
       setHolding(false);
+      if (touch.current) swallowRelease();
       onConfirm();
       setTimeout(() => setP(0), 250);
       return;
@@ -152,10 +166,10 @@ export function HoldButton({ label, onConfirm, ms = 900, icon = 'trash', compact
       aria-label={`${aria ?? label}: houd vast om te bevestigen`}
       title={compact ? `${label}: houd vast` : undefined}
       tabIndex={tabIndex}
-      onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), down())}
+      onPointerDown={(e) => ((touch.current = true), e.currentTarget.setPointerCapture(e.pointerId), down())}
       onPointerUp={up}
       onPointerCancel={up}
-      onKeyDown={(e) => (e.key === ' ' || e.key === 'Enter') && (e.preventDefault(), !e.repeat && down())}
+      onKeyDown={(e) => (e.key === ' ' || e.key === 'Enter') && (e.preventDefault(), (touch.current = false), !e.repeat && down())}
       onKeyUp={(e) => (e.key === ' ' || e.key === 'Enter') && up()}
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -569,9 +583,10 @@ const SWIPE_OPEN = 'swiperow-open';
  * A row you can remove. On a phone you swipe it left to reveal a Weghalen button and tap that
  * (a swipe alone never removes, so a stray swipe can't delete). Tapping the row or swiping back
  * closes it; only one row is open at a time. On desktop the row has a small Weghalen button.
- * Removing folds the row away; the caller offers undo.
+ * Removing folds the row away; the caller offers undo. `still`: the row is being dragged elsewhere,
+ * so it must not slide as well.
  */
-export function SwipeRow({ onRemove, desktop, label, children }: { onRemove: () => void; desktop: boolean; label: string; children: ReactNode | ((del: ReactNode) => ReactNode) }) {
+export function SwipeRow({ onRemove, desktop, label, still = false, children }: { onRemove: () => void; desktop: boolean; label: string; still?: boolean; children: ReactNode | ((del: ReactNode) => ReactNode) }) {
   const box = useRef<HTMLDivElement>(null);
   const me = useRef(Math.random());
   const g = useRef<{ x: number; y: number; id: number; lock: boolean | null; base: number } | null>(null);
@@ -625,12 +640,12 @@ export function SwipeRow({ onRemove, desktop, label, children }: { onRemove: () 
       ref={box}
       className={`swipe ${gone ? 'gone' : ''}`}
       onPointerDown={(e) => {
-        if (e.pointerType === 'mouse' || gone) return;
+        if (gone) return;
         g.current = { x: e.clientX, y: e.clientY, id: e.pointerId, lock: null, base: dxRef.current };
       }}
       onPointerMove={(e) => {
         const s = g.current;
-        if (!s || e.pointerId !== s.id) return;
+        if (!s || still || e.pointerId !== s.id) return;
         const mx = e.clientX - s.x, my = e.clientY - s.y;
         if (s.lock === null) {
           if (Math.abs(mx) > 8 && Math.abs(mx) > Math.abs(my) * 1.2) {
