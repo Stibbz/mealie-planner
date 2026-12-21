@@ -13,11 +13,23 @@ const here = dirname(fileURLToPath(import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'kk-'));
 const users = { 'Bearer a': 'aaaaaaaa-0000-0000-0000-000000000001', 'Bearer b': 'bbbbbbbb-0000-0000-0000-000000000002' };
 let mealie, app;
+const offProducts = {
+  '8712345678906': { product_name: 'Griekse yoghurt 10%', brands: 'Zuivelhoeve, Foo', quantity: '500 g',
+    nutriments: { 'energy-kcal_100g': 121, carbohydrates_100g: 3.5, proteins_100g: 4.3, fat_100g: 10, sugars_100g: 3.5, 'saturated-fat_100g': 6.8 } },
+  '5000000000017': { product_name: 'Cola', quantity: '1,5 l', nutriments: { energy_100g: 180, carbohydrates_100g: 10.6, proteins_100g: 0, fat_100g: 0 } },
+};
 const PORT = 18000 + Math.floor(Math.random() * 1000);
 
 before(async () => {
   buildFoods(join(dir, 'foods.db'));
   mealie = http.createServer((req, res) => {
+    // The same fake also plays Open Food Facts.
+    const off = /^\/api\/v2\/product\/(\d+)\.json/.exec(req.url);
+    if (off) {
+      const p = offProducts[off[1]];
+      res.writeHead(p ? 200 : 404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(p ? { status: 1, code: off[1], product: { code: off[1], ...p } } : { status: 0 }));
+    }
     const id = users[req.headers.authorization];
     if (!id) return res.writeHead(401).end();
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -25,7 +37,7 @@ before(async () => {
   });
   await new Promise((r) => mealie.listen(0, r));
   app = spawn(process.execPath, [join(here, '..', 'server.mjs')], {
-    env: { ...process.env, MEALIE_URL: `http://127.0.0.1:${mealie.address().port}`, MEALIE_PUBLIC_URL: 'http://x', DATA_DIR: dir, PORT: String(PORT), STATIC_DIR: dir },
+    env: { ...process.env, MEALIE_URL: `http://127.0.0.1:${mealie.address().port}`, MEALIE_PUBLIC_URL: 'http://x', OFF_URL: `http://127.0.0.1:${mealie.address().port}`, DATA_DIR: dir, PORT: String(PORT), STATIC_DIR: dir },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -171,4 +183,41 @@ test('a recipe of your own is kept per user', async () => {
   assert.equal(r.body.recipes[0].ings[0].q, 250);
   const other = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18', null, 'Bearer b');
   assert.equal(other.body.recipes.length, 0);
+});
+
+test('a barcode is looked up on Open Food Facts when it is not in your database', async () => {
+  const r = await call('GET', '/api/counter/barcode?ean=8712345678906');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.own, []);
+  assert.equal(r.body.off.title, 'Griekse yoghurt 10%');
+  assert.equal(r.body.off.brand, 'Zuivelhoeve');
+  assert.equal(r.body.off.kcal, 121);
+  assert.equal(r.body.off.basis_unit, 'g');
+  assert.equal(r.body.off.has_nutrition, true);
+  const cola = await call('GET', '/api/counter/barcode?ean=5000000000017');
+  assert.equal(cola.body.off.basis_unit, 'ml');
+  assert.equal(cola.body.off.kcal, 43.02); // from kJ
+  const none = await call('GET', '/api/counter/barcode?ean=8700000000000');
+  assert.equal(none.body.off, null);
+  assert.equal((await call('GET', '/api/counter/barcode?ean=12ab')).status, 400);
+});
+
+test('an Open Food Facts product is saved with its barcode and found by it next time', async () => {
+  const r = await call('POST', '/api/counter/product', { k: 'griekse yoghurt', label: 'Griekse yoghurt', kind: 'off', gtin: '8712345678906',
+    title: 'Griekse yoghurt 10%', brand: 'Zuivelhoeve', kcal: 121, c: 3.5, p: 4.3, f: 10, sugar: 3.5, satfat: 6.8, sales_unit_size: '500 g' });
+  assert.equal(r.status, 200);
+  assert.match(r.body.key, /^\d+:manual:off-8712345678906$/);
+  const again = await call('GET', '/api/counter/barcode?ean=08712345678906');
+  assert.equal(again.body.own.length, 1);
+  assert.equal(again.body.own[0].key, r.body.key);
+  assert.equal(again.body.own[0].food, 'Griekse yoghurt');
+  assert.equal((await call('POST', '/api/counter/product', { k: 'x', label: 'X', kind: 'off', title: 'X', kcal: 1, c: 0, p: 0, f: 0 })).status, 400);
+});
+
+test('a product you make yourself keeps the scanned barcode', async () => {
+  const r = await call('POST', '/api/counter/product', { k: 'hummus', label: 'Hummus', kind: 'manual', gtin: '8700000000000',
+    title: 'Hummus naturel', brand: null, kcal: 300, c: 10, p: 8, f: 25 });
+  assert.equal(r.status, 200);
+  const found = await call('GET', '/api/counter/barcode?ean=8700000000000');
+  assert.equal(found.body.own[0].key, r.body.key);
 });

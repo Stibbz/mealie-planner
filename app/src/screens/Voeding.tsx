@@ -214,7 +214,7 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
               return (
                 <li key={`${src.member_id}-${key}`} className={`vcard ${inUse ? 'inuse' : ''}`}>
                   <div className="vcard-h">
-                    <SrcTag src={src.source} edited={!!src.edited} />
+                    <SrcTag src={src.source} edited={!!src.edited} k={src.source_ref} />
                     <span className="vcard-n">{src.source_name ?? '–'}{src.brand && <span className="meta"> · {src.brand}</span>}</span>
                     {inUse && <span className="tag tag-plan">{why === 'laatst' ? 'Laatst gebruikt' : 'Standaard'}</span>}
                     {src.kcal != null && (

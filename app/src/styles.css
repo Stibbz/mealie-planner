@@ -1067,3 +1067,22 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .onb-foot { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 12px 0; background: linear-gradient(rgba(20, 17, 15, 0), var(--bg) 30%); }
 .onb-foot .btn-wrap:last-child { flex: 1; }
 .app-offline { font-size: 12.5px; color: var(--accent); display: inline-flex; gap: 6px; align-items: center; }
+
+/* Barcode scanning: a button in the product search, the camera opens under it. */
+.src-off { color: #f2b45c; }
+.vadd-scan { flex: none; display: grid; place-items: center; width: 34px; height: 34px; margin-right: -6px; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer; transition: background .2s, color .2s; }
+.vadd-scan:hover { color: var(--text); }
+.vadd-scan.on { background: var(--accent-wash); color: var(--accent); }
+.scan { margin: 8px 12px 4px; animation: scan-in .28s cubic-bezier(.2, .8, .2, 1); }
+.vdrop-in .scan { margin: 8px 10px 4px; }
+.ap-cols .scan { margin: 8px 0 4px; }
+@keyframes scan-in { from { opacity: 0; transform: translateY(-6px); } }
+.scan-v { position: relative; aspect-ratio: 16 / 10; max-height: 46vh; border-radius: 14px; overflow: hidden; background: #000; border: 1px solid var(--border); }
+.scan-v video { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .3s; }
+.scan-v.on video { opacity: 1; }
+.scan-line { position: absolute; left: 12%; right: 12%; top: 50%; height: 2px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 12px var(--accent); opacity: .85; animation: scan-sweep 1.8s ease-in-out infinite alternate; }
+@keyframes scan-sweep { from { transform: translateY(-34px); } to { transform: translateY(34px); } }
+@media (prefers-reduced-motion: reduce) { .scan, .scan-line { animation: none; } }
+.scan-wait { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--muted); }
+.scan-f { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 2px 0; }
+.scan-err { margin: 0; }

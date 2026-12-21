@@ -386,7 +386,9 @@ export function createNutrition(db) {
       const unit = macros.basis_unit === 'ml' ? 'ml' : 'g';
       const ahId = body.ah_id == null || body.ah_id === '' ? null : int(body.ah_id);
       const source = ahId ? 'ah' : 'manual';
-      const ref = ahId ? String(ahId) : `hand-${Date.now()}`;
+      // A product from Open Food Facts is one of your own, recognised by its ref.
+      const offEan = !ahId && body.off && /^\d{8,14}$/.test(String(body.gtin ?? '')) ? String(body.gtin) : null;
+      const ref = ahId ? String(ahId) : offEan ? `off-${offEan}` : `hand-${Date.now()}`;
       const opt = (v, max) => (v == null || v === '' ? null : String(v).slice(0, max));
       q.insertEntry.run(id, source, ref, title, brand, unit, ...vals,
         opt(body.sales_unit_size, 60), opt(body.gtin, 20), ahId ? 'ah_lookup' : 'manual');

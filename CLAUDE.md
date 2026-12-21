@@ -31,6 +31,7 @@ Phone-first React/Vite SPA at `mealieplanner.$DOMAINNAME_CLOUD_SERVER`: plan mea
 - A recipe added to a meal reuses the amounts of the last time; each ingredient gets the product picked last for it in any recipe (`counter_ingredient`), then the hearted variant (`food_source.favorite`), then the best checked source. Ingredients map to foods by last pick, then name match, then NEVO; unmatched counts 0.
 - Own recipes ("Eigen recept"): composed on the add page from ingredients in grams plus portions, stored per user in `counter_recipe` (migration 003, `PUT /api/counter/recipe`, ids `own-…`), shown only in the Caloriënteller, never written to Mealie.
 - Product search (one `ProductPicker`/`ProductSearchField` in `screens/Products.tsx`, used everywhere): own DB (`/api/counter/search`), then AH (`/api/nutrition/ah`), or Enter → own product form (kcal checked against 4/4/9 per gram). Edited AH/NEVO/Yazio products keep their tag plus "Aangepast" (`food_source.edited`).
+- Barcodes: the scan button in `ProductSearchField` opens the camera inline (`src/ui/scanner.tsx`: BarcodeDetector, else lazily loaded ZXing; needs https). A scanned or typed 8–14 digit code goes to `GET /api/counter/barcode`: own DB (`food_source.gtin`), then Open Food Facts (`server/off.mjs`, `OFF_URL`), then AH hits with that exact GTIN. An Open Food Facts product is saved as `manual` with ref `off-<ean>` (tag "Open Food Facts"); a product made after a scan keeps the barcode.
 - Weekplanner dinner flows into the counter one way (`counter_day.week_recipe`, so a removal sticks).
 
 ## UI

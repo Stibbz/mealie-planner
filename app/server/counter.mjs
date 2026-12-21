@@ -234,7 +234,7 @@ export function createCounter(db, nutrition) {
     rootOf: db.prepare('SELECT COALESCE(merged_into, id) AS root FROM food WHERE id = ?'),
     food: db.prepare('SELECT id, name, default_grams FROM food WHERE id = ?'),
     sources: db.prepare(`SELECT s.source, s.source_ref, s.source_name, s.brand, s.basis_unit,
-        s.kcal, s.protein, s.carb, s.fat, s.sugar, s.fiber, s.satfat, ${extra}
+        s.kcal, s.protein, s.carb, s.fat, s.sugar, s.fiber, s.satfat, s.gtin, ${extra}
         s.approved, s.favorite, s.is_substitute
       FROM food_source s JOIN food_root r ON r.food_id = s.food_id
       WHERE r.root_id = ? AND s.kcal IS NOT NULL
@@ -248,6 +248,8 @@ export function createCounter(db, nutrition) {
         protein = ?, fat = ?, sugar = ?, fiber = ?, satfat = ?, unsatfat = ?, basis_unit = ?, edited = 1, approved = 1
       WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?) AND source = ? AND source_ref IS ?`) : null,
     setUnsat: null,
+    byGtin: db.prepare(`SELECT DISTINCT r.root_id AS root FROM food_source s JOIN food_root r ON r.food_id = s.food_id
+      WHERE s.gtin IS NOT NULL AND ltrim(s.gtin, '0') = ? AND s.kcal IS NOT NULL`),
     newFood: db.prepare(`INSERT INTO food (slug, name, class, base_unit, review_state) VALUES (?, ?, 'generic', ?, 'confirmed')`),
   } : null;
   if (p?.hasUnsat) p.setUnsat = db.prepare(`UPDATE food_source SET unsatfat = ?
@@ -280,6 +282,7 @@ export function createCounter(db, nutrition) {
     fav: !!s.favorite,
     approved: !!s.approved,
     edited: !!s.edited,
+    gtin: s.gtin ?? null,
     more: { sugar: s.sugar ?? null, fiber: s.fiber ?? null, satfat: s.satfat ?? null, unsatfat: s.unsatfat ?? null },
   });
   const nevoVariant = (n) => ({
@@ -422,7 +425,8 @@ export function createCounter(db, nutrition) {
     const k = text(b.k, 'k', 200);
     const label = text(b.label ?? k, 'label', 200);
     const kind = b.kind;
-    if (!['ah', 'manual', 'nevo'].includes(kind)) bad('bad kind');
+    if (!['ah', 'manual', 'nevo', 'off'].includes(kind)) bad('bad kind');
+    if (kind === 'off' && !/^\d{8,14}$/.test(String(b.gtin ?? ''))) bad('bad gtin');
     db.exec('BEGIN');
     let root;
     let key;
@@ -458,11 +462,14 @@ export function createCounter(db, nutrition) {
           brand: kind === 'ah' ? text(b.brand || 'AH', 'brand', 100) : text(b.brand || 'Eigen', 'brand', 100),
           ah_id: ahId,
           sales_unit_size: b.sales_unit_size ?? null,
-          gtin: b.gtin ?? null,
+          gtin: b.gtin == null || b.gtin === '' ? null : text(b.gtin, 'gtin', 20),
+          off: kind === 'off',
           macros,
         });
-        const added = p.sources.all(root).find((s) => !before.has(`${s.source}:${s.source_ref}`) && s.source === kind)
-          ?? p.sources.all(root).find((s) => s.source === kind && (kind === 'ah' ? s.source_ref === String(ahId) : s.source_name === title));
+        const src = kind === 'ah' ? 'ah' : 'manual';
+        const added = p.sources.all(root).find((s) => !before.has(`${s.source}:${s.source_ref}`) && s.source === src)
+          ?? p.sources.all(root).find((s) => s.source === src && (kind === 'ah' ? s.source_ref === String(ahId)
+            : kind === 'off' ? s.source_ref === `off-${b.gtin}` : s.source_name === title));
         key = `${root}:${added.source}:${added.source_ref ?? ''}`;
         if (unsatfat != null && p.hasUnsat) p.setUnsat.run(unsatfat, root, added.source, added.source_ref);
       }
@@ -509,5 +516,18 @@ export function createCounter(db, nutrition) {
     return { key: `${root}:${m[2]}:${m[3]}`, ...foodVariants(root) };
   }
 
-  return { load, putRecipe, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
+  /** Products in your database with this barcode (any of its spellings with leading zeros). */
+  function byBarcode(ean) {
+    need();
+    const key = String(ean ?? '').replace(/^0+/, '');
+    if (!/^\d{6,14}$/.test(key)) bad('bad barcode');
+    const out = [];
+    for (const { root } of p.byGtin.all(key)) {
+      const fv = foodVariants(root);
+      for (const v of fv?.variants ?? []) if (String(v.gtin ?? '').replace(/^0+/, '') === key) out.push({ ...v, food: fv.food.name });
+    }
+    return out;
+  }
+
+  return { byBarcode, load, putRecipe, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
 }

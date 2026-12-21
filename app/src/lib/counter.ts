@@ -46,6 +46,7 @@ export interface Variant {
   fav: boolean;
   approved: boolean;
   edited?: boolean;
+  gtin?: string | null;
   more?: { sugar: number | null; fiber: number | null; satfat: number | null; unsatfat: number | null };
   food?: string;
 }
@@ -448,7 +449,7 @@ export function usesOf(k: string, key: string, exceptId?: string, all: Recipe[] 
 export interface NewProduct {
   k: string;
   label: string;
-  kind: 'ah' | 'manual' | 'nevo';
+  kind: 'ah' | 'manual' | 'nevo' | 'off';
   title?: string;
   brand?: string | null;
   kcal?: number;
@@ -490,7 +491,8 @@ export async function adoptVariant(k: string, label: string, v: Variant): Promis
     // Another food's product: copy it onto this ingredient's food so it shows up next to the others.
     if (state.info[k]?.food?.id === Number(m[1])) return v.key;
     return addProduct({
-      k, label, kind: v.source === 'ah' ? 'ah' : 'manual', title: v.name, brand: v.brand, kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit,
+      k, label, kind: v.source === 'ah' ? 'ah' : isOffKey(v.key) && v.gtin ? 'off' : 'manual', title: v.name, brand: v.brand, gtin: v.gtin ?? null,
+      kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit,
       ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined,
     });
   }
@@ -513,3 +515,35 @@ export interface AhHit {
   fat?: number | null;
 }
 export const searchAh = (q: string) => api<{ items: AhHit[] }>('GET', `/api/nutrition/ah?q=${encodeURIComponent(q)}`);
+
+/** A product from Open Food Facts, found by its barcode; values per 100 g or ml. */
+export interface OffHit {
+  gtin: string;
+  title: string;
+  named: boolean;
+  brand: string | null;
+  sales_unit_size: string | null;
+  basis_unit: 'g' | 'ml';
+  has_nutrition: boolean;
+  kcal: number | null;
+  carb: number | null;
+  protein: number | null;
+  fat: number | null;
+  sugar: number | null;
+  fiber: number | null;
+  satfat: number | null;
+}
+export interface BarcodeHit {
+  ean: string;
+  own: Variant[];
+  off: OffHit | null;
+  offDown: boolean;
+  ah: AhHit[];
+  ahDown: boolean;
+}
+/** A scanned or typed barcode: your own database, Open Food Facts, and AH products with exactly this barcode. */
+export const lookupBarcode = (ean: string) => api<BarcodeHit>('GET', `/api/counter/barcode?ean=${encodeURIComponent(ean)}`);
+/** Barcodes are 8 to 14 digits (EAN-8, UPC-A, EAN-13, GTIN-14). */
+export const isBarcode = (q: string) => /^\d{8,14}$/.test(q.trim());
+/** A product saved from Open Food Facts (its ref is off-<barcode>). */
+export const isOffKey = (keyOrRef: string | null | undefined) => /(^|:)off-\d/.test(keyOrRef ?? '');
