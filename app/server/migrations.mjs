@@ -99,7 +99,56 @@ export const MIGRATIONS = [
       CREATE INDEX counter_recipe_user ON counter_recipe (user_id);
     `,
   },
+  {
+    // Loose products were put under any ingredient whose letters occur in their name: "Pasteitjes" under
+    // "Ei". Those get a food of their own, meals that count them follow, and the ingredient forgets them.
+    id: '004_stray_products',
+    run(db) {
+      const has = db.prepare(`SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='food_source'`).get().n;
+      if (!has) return;
+      const rows = db.prepare(`SELECT s.id, s.source, s.source_ref, s.source_name, s.brand, s.basis_unit, f.name, COALESCE(f.merged_into, f.id) AS root
+        FROM food_source s JOIN food f ON f.id = s.food_id WHERE s.source IN ('ah', 'manual') AND s.source_name IS NOT NULL`).all();
+      const taken = db.prepare('SELECT 1 FROM food WHERE slug = ?');
+      const addFood = db.prepare(`INSERT INTO food (slug, name, class, base_unit, review_state) VALUES (?, ?, 'generic', ?, 'confirmed')`);
+      for (const s of rows) {
+        if (!insideWordOnly(s.source_name, s.name)) continue;
+        const name = s.source_name.replace(/^AH\s+/i, '').trim();
+        const base = `keukenkast-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}`;
+        let slug = base;
+        for (let i = 2; taken.get(slug); i++) slug = `${base}-${i}`;
+        const food = Number(addFood.run(slug, name, s.basis_unit === 'ml' ? 'ml' : 'g').lastInsertRowid);
+        db.prepare('UPDATE food_source SET food_id = ? WHERE id = ?').run(food, s.id);
+        const from = `${s.root}:${s.source}:${s.source_ref ?? ''}`;
+        const to = `${food}:${s.source}:${s.source_ref ?? ''}`;
+        const key = name.toLowerCase();
+        for (const e of db.prepare('SELECT id, food_key, variants FROM counter_entry WHERE instr(variants, ?) > 0').all(JSON.stringify(from))) {
+          const v = JSON.parse(e.variants);
+          if (e.food_key && v[e.food_key] === from) db.prepare('UPDATE counter_entry SET food_key = ?, food_label = ?, variants = ? WHERE id = ?').run(key, name, JSON.stringify({ [key]: to }), e.id);
+          else {
+            for (const k of Object.keys(v)) if (v[k] === from) delete v[k];
+            db.prepare('UPDATE counter_entry SET variants = ? WHERE id = ?').run(JSON.stringify(v), e.id);
+          }
+        }
+        for (const u of db.prepare('SELECT user_id FROM counter_ingredient WHERE variant = ?').all(from))
+          db.prepare(`INSERT INTO counter_ingredient (user_id, ing_key, variant) VALUES (?,?,?) ON CONFLICT(user_id, ing_key) DO UPDATE SET variant = excluded.variant`).run(u.user_id, key, to);
+        db.prepare('UPDATE counter_ingredient SET variant = NULL WHERE variant = ?').run(from);
+      }
+    },
+  },
 ];
+
+/** The food's name occurs in the product's name, but only in the middle of a word ("ei" in "Pasteitjes"). */
+export function insideWordOnly(product, food) {
+  const f = food.trim().toLowerCase();
+  const p = product.toLowerCase();
+  if (!f || !p.includes(f)) return false;
+  const letter = /[\p{L}\p{N}]/u;
+  for (let i = p.indexOf(f); i >= 0; i = p.indexOf(f, i + 1)) {
+    const rest = /^[\p{L}\p{N}]*/u.exec(p.slice(i + f.length))[0];
+    if (i === 0 || !letter.test(p[i - 1]) || ['', 's', 'n', 'en', 'eren'].includes(rest)) return false;
+  }
+  return true;
+}
 
 export function migrate(db, list = MIGRATIONS) {
   db.exec(`CREATE TABLE IF NOT EXISTS app_migration (

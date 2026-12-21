@@ -7,6 +7,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { insideWordOnly, migrate } from '../migrations.mjs';
 import { buildFoods } from './fixture.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -220,4 +222,32 @@ test('a product you make yourself keeps the scanned barcode', async () => {
   assert.equal(r.status, 200);
   const found = await call('GET', '/api/counter/barcode?ean=8700000000000');
   assert.equal(found.body.own[0].key, r.body.key);
+});
+
+test('a product filed under an ingredient that is only letters in its name gets its own food', () => {
+  assert.ok(insideWordOnly('Jos Poell Pasteitjes traditioneel', 'Ei'));
+  for (const [p, f] of [['AH Scharreleieren', 'Ei'], ['Kipfilet', 'Kip'], ['Magere kwark', 'Kwark'], ['Eieren', 'Ei'], ['Pindakaas', 'Banaan']]) assert.ok(!insideWordOnly(p, f), p);
+  const file = join(dir, 'stray.db');
+  buildFoods(file);
+  const db = new DatabaseSync(file);
+  migrate(db);
+  db.exec("DELETE FROM app_migration WHERE id = '004_stray_products'");
+  const ei = Number(db.prepare("INSERT INTO food (slug, name, class, base_unit, review_state) VALUES ('ei-t', 'Ei', 'generic', 'g', 'confirmed')").run().lastInsertRowid);
+  const put = db.prepare("INSERT INTO food_source (food_id, source, source_ref, source_name, kcal) VALUES (?, 'ah', ?, ?, 100)");
+  put.run(ei, '1', 'Jos Poell Pasteitjes traditioneel');
+  put.run(ei, '2', 'AH Scharreleieren');
+  const from = `${ei}:ah:1`;
+  db.prepare("INSERT INTO counter_ingredient (user_id, ing_key, variant, grams) VALUES ('u', 'ei', ?, 50)").run(from);
+  const entry = db.prepare("INSERT INTO counter_entry (id, user_id, day, meal, recipe_id, food_key, food_label, grams, amounts, variants) VALUES (?, 'u', '2026-12-21', 'diner', ?, ?, ?, 120, NULL, ?)");
+  entry.run('loose', null, 'ei', 'Ei', JSON.stringify({ ei: from }));
+  entry.run('recipe', 'r1', null, null, JSON.stringify({ ei: from, melk: '9:ah:3' }));
+  assert.deepEqual(migrate(db), ['004_stray_products']);
+  const own = db.prepare("SELECT id FROM food WHERE name = 'Jos Poell Pasteitjes traditioneel'").get().id;
+  assert.deepEqual(db.prepare('SELECT source_ref FROM food_source WHERE food_id = ?').all(ei).map((x) => x.source_ref), ['2']);
+  const e = (id) => ({ ...db.prepare('SELECT food_key, food_label, variants FROM counter_entry WHERE id = ?').get(id) });
+  const key = 'jos poell pasteitjes traditioneel';
+  assert.deepEqual(e('loose'), { food_key: key, food_label: 'Jos Poell Pasteitjes traditioneel', variants: JSON.stringify({ [key]: `${own}:ah:1` }) });
+  assert.equal(e('recipe').variants, JSON.stringify({ melk: '9:ah:3' }));
+  assert.deepEqual({ ...db.prepare("SELECT variant, grams FROM counter_ingredient WHERE ing_key = 'ei'").get() }, { variant: null, grams: 50 });
+  db.close();
 });

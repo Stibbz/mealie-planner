@@ -13,6 +13,7 @@ import { Week } from './screens/Week';
 import { useApp } from './state';
 import { Nested, PillTabs } from './ui/fx';
 import { Drawer, DrawerItem } from './ui/drawer';
+import { AhMenu } from './ui/ahmenu';
 import { I } from './ui/icons';
 import { NestPage } from './ui/parts';
 
@@ -119,6 +120,7 @@ function Shell() {
         </Drawer>
       )}
       {!desktop && <nav className="tabbar" aria-label="Hoofdmenu">{nav}</nav>}
+      <AhMenu />
       {s.toast && (
         <div className="toast" role="status" key={s.toastId}>
           <span>{s.toast}</span>

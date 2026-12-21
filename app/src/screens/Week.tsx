@@ -116,8 +116,9 @@ function useDrop() {
 
 export function Week() {
   const { s, byId, evalR, week, applyPlan, meals } = useApp();
-  const { desktop, openRecipe, go, plan } = useUi();
-  const [pick, setPick] = useState<number | null>(null);
+  const { desktop, openRecipe, go, plan, pg, setPg } = useUi();
+  const pick = pg.pick ?? null;
+  const setPick = (d: number | null) => setPg({ pick: d ?? undefined });
   const t = useToday();
   const drop = useDrop();
   const { drag, ghost, begin } = useDragPlan(drop, t, desktop);

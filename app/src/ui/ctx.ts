@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../state';
+import type { Pages } from '../lib/nav';
 import type { Tab } from '../lib/route';
 
 /** Navigation and per-screen search, in the prototype's shape. */
@@ -13,7 +14,9 @@ export function useUi() {
     q: s.qs[tab] ?? '',
     setQ: (v: string) => set((st) => ({ qs: { ...st.qs, [st.tab]: v } })),
     waardes: s.waardes,
-    setWaardes: (v: boolean) => set({ waardes: v }),
+    setWaardes: (v: boolean) => set((st) => ({ waardes: v, pg: { ...st.pg, food: undefined } })),
+    pg: s.pg,
+    setPg: (p: Pages) => set((st) => ({ pg: { ...st.pg, ...p } })),
     recipe: s.open,
     openRecipe: (id: string | null) => set({ open: id }),
     plan: (id: string, day?: number) =>
@@ -27,6 +30,8 @@ export function useUi() {
     setQ: (v: string) => void;
     waardes: boolean;
     setWaardes: (v: boolean) => void;
+    pg: Pages;
+    setPg: (p: Pages) => void;
     recipe: string | null;
     openRecipe: (id: string | null) => void;
     plan: (id: string, day?: number) => void;

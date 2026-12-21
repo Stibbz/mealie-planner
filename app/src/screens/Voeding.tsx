@@ -10,6 +10,7 @@ import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
 import { Btn, Heart, HoldButton, PillTabs, Reveal, SearchExpand, SkelRows, SplitView, usePick } from '../ui/fx';
+import { ahIdOf } from '../ui/ahmenu';
 import { I } from '../ui/icons';
 import { Empty, Header, MacroBar } from '../ui/parts';
 
@@ -33,12 +34,13 @@ function Badge({ it, short = false }: { it: Pick<QueueItem, 'macro_source' | 'ap
 }
 
 export function Voeding({ onBack }: { onBack?: () => void }) {
-  const { q, setQ, desktop } = useUi();
+  const { q, setQ, desktop, pg, setPg } = useUi();
+  const openId = pg.food ?? null;
+  const setOpenId = (id: number | null) => setPg({ food: id ?? undefined });
   const [sum, setSum] = useState<NutritionSummary | null>(null);
   const [items, setItems] = useState<QueueItem[] | null>(null);
   const [merges, setMerges] = useState<MergeSuggestions | null>(null);
   const [view, setView] = useState('todo');
-  const [openId, setOpenId] = useState<number | null>(null);
   const [detail, setDetail] = useState<FoodDetail | null>(null);
   const load = useCallback(async () => {
     const [a, b] = await Promise.all([getNutritionSummary(currentToken()), getNutritionQueue(currentToken(), 'all', 500, 0)]);
@@ -208,7 +210,7 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
               const ref = { source: src.source, source_ref: src.source_ref };
               const inUse = key === activeK;
               return (
-                <li key={`${src.member_id}-${key}`} className={`vcard ${inUse ? 'inuse' : ''}`}>
+                <li key={`${src.member_id}-${key}`} className={`vcard ${inUse ? 'inuse' : ''}`} data-ah={ahIdOf(key) ?? undefined}>
                   <div className="vcard-h">
                     <SrcTag src={src.source} edited={!!src.edited} k={src.source_ref} />
                     <span className="vcard-n">{src.source_name ?? '–'}{src.brand && <span className="meta"> · {src.brand}</span>}</span>

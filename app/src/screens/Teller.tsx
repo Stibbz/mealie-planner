@@ -14,6 +14,7 @@ import { Dot, Empty, Header, NestPage } from '../ui/parts';
 import { HalfWheel, MacroBars, MacroKey, MacroLine } from '../ui/wheel';
 import { Card, MakeRow, ProductPicker, SearchInput, VariantPick } from './Products';
 import { Voeding } from './Voeding';
+import { ahIdOf } from '../ui/ahmenu';
 
 export const kc = (n: number) => Math.round(n).toLocaleString('nl-NL');
 export const fmtQ = (q: number) => (Math.round(q * 10) / 10).toString().replace('.', ',');
@@ -94,7 +95,7 @@ function useTick() {
   };
 }
 /** What you still miss for this. Unfolds to every ingredient, missing ones first; tapping one ticks it. */
-function Stock({ items }: { items: { k: string; label: string; m: ReturnType<typeof entryMacros> }[] }) {
+function Stock({ items }: { items: { k: string; label: string; ah: string | null; m: ReturnType<typeof entryMacros> }[] }) {
   const { s } = useApp();
   const tick = useTick();
   const miss = items.filter((i) => !inHuis(s, i.k)).length;
@@ -107,7 +108,7 @@ function Stock({ items }: { items: { k: string; label: string; m: ReturnType<typ
     const ok = inHuis(s, i.k);
     return (
       <button key={i.k} type="button" className="mrow st-row" role="checkbox" aria-checked={ok} tabIndex={open || single ? 0 : -1} onClick={() => tick(i.k, i.label)}>
-        <Dot st={ok && status(s, i.k) === 'none' ? 'altijd' : status(s, i.k)} /><Card title={i.label} left={<span className={ok ? 'st-ok' : 'st-miss'}>{stockText(s, i.k)}</span>} m={i.m} />
+        <Dot st={ok && status(s, i.k) === 'none' ? 'altijd' : status(s, i.k)} /><Card ah={i.ah} title={i.label} left={<span className={ok ? 'st-ok' : 'st-miss'}>{stockText(s, i.k)}</span>} m={i.m} />
       </button>
     );
   };
@@ -128,18 +129,17 @@ export function Teller() {
   const tick = useTick();
   const { s, say } = useApp();
   const c = useCounter();
-  const { setQ, waardes, setWaardes, desktop } = useUi();
+  const { setQ, waardes, setWaardes, desktop, pg, setPg } = useUi();
+  const { adding, composing, saving, goal } = pg;
   const days = useMemo(() => thisWeek(), []);
   const isos = days.map(isoOf);
-  const [day, setDay] = useState(todayIso());
-  const [adding, setAdding] = useState<MealKey | null>(null);
-  const [editing, setEditing] = useState<{ meal: MealKey; e: Entry } | null>(null);
-  const [goal, setGoal] = useState(false);
-  const [composing, setComposing] = useState<string | null>(null);
-  const [saving, setSaving] = useState<MealKey | null>(null);
+  const day = pg.day ?? todayIso();
+  const setDay = (d: string) => setPg({ day: d });
   useEffect(() => void loadCounter(isos[0], isos[6]), [s.token]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => syncWeek(day, s.dinner[day]), [day, s.dinner, c.loaded, s.recipes]);
   const d = c.days[day] ?? emptyDay();
+  // Reached again through the history, an entry shows as it is now, not as it was when it was opened.
+  const editing = pg.editing && { meal: pg.editing.meal, e: d[pg.editing.meal].find((x) => x.id === pg.editing!.e.id) ?? pg.editing.e };
   const yday = prevIso(day);
   const prevDay = c.days[yday];
   // Products of everything planned today (and yesterday, for "Zelfde als gisteren"), for the numbers.
@@ -150,15 +150,15 @@ export function Teller() {
   const total = dayMacros(d);
   const addLabel = adding ? `${MEAL_LIST.find((x) => x.k === adding)!.label} toevoegen` : '';
 
-  const back = () => (goal ? setGoal(false) : saving ? setSaving(null) : composing != null ? setComposing(null) : editing ? setEditing(null) : adding ? setAdding(null) : (setWaardes(false), setQ('')));
+  const back = () => (goal ? setPg({ goal: undefined }) : saving ? setPg({ saving: undefined }) : composing != null ? setPg({ composing: undefined }) : editing ? setPg({ editing: undefined }) : adding ? setPg({ adding: undefined }) : (setWaardes(false), setQ('')));
   const pageKey = goal ? 'doel' : waardes ? 'waardes' : saving ? `save-${saving}` : composing != null ? `compose-${adding}` : editing ? `edit-${editing.e.id}` : adding ? `add-${adding}` : null;
   const page = goal ? (
       <NestPage back="Caloriënteller" onBack={back} title="Dagdoel" sub="Geldt voor elke dag" className="goal-page"><div className="sp-body"><Targets key={c.loaded ? 'l' : 'd'} /></div></NestPage>
     ) : waardes ? <Voeding onBack={back} />
-    : saving ? <SaveAsRecipe day={day} meal={saving} onBack={back} onDone={() => setSaving(null)} />
-    : editing ? <EntryPage day={day} meal={editing.meal} entry={editing.e} back={adding ? addLabel : 'Caloriënteller'} onBack={back} onDone={() => (setEditing(null), setAdding(null))} />
-    : composing != null && adding ? <ComposePage day={day} meal={adding} name={composing} back={addLabel} onBack={back} onDone={() => (setComposing(null), setAdding(null))} />
-    : adding ? <AddPage day={day} meal={adding} onBack={back} onEdit={(e) => setEditing({ meal: adding, e })} onCompose={(n) => setComposing(n)} />
+    : saving ? <SaveAsRecipe day={day} meal={saving} onBack={back} onDone={() => setPg({ saving: undefined })} />
+    : editing ? <EntryPage day={day} meal={editing.meal} entry={editing.e} back={adding ? addLabel : 'Caloriënteller'} onBack={back} onDone={() => setPg({ editing: undefined, adding: undefined })} />
+    : composing != null && adding ? <ComposePage day={day} meal={adding} name={composing} back={addLabel} onBack={back} onDone={() => setPg({ composing: undefined, adding: undefined })} />
+    : adding ? <AddPage day={day} meal={adding} onBack={back} onEdit={(e) => setPg({ editing: { meal: adding, e } })} onCompose={(n) => setPg({ composing: n })} />
     : null;
 
   if (!c.available)
@@ -196,7 +196,7 @@ export function Teller() {
           <MacroBars m={total} t={tg} />
           <p className="t-goal">
             <span>Dagdoel <b>{kc(tg.kcal)} kcal</b> · {[tg.c * 4, tg.p * 4, tg.f * 9].map((x) => Math.round((x / (tg.kcal || 1)) * 100)).join(' / ')}</span>
-            <button type="button" className="link" onClick={() => setGoal(true)}><I n="pencil" s={13} w={2.4} /> Aanpassen</button>
+            <button type="button" className="link" onClick={() => setPg({ goal: true })}><I n="pencil" s={13} w={2.4} /> Aanpassen</button>
           </p>
         </section>
         <div className="t-meals">
@@ -218,7 +218,7 @@ export function Teller() {
                     <h2>{ml.label}</h2>
                     <span>{list.length ? `${kc(mm.kcal)} kcal · ${Math.round((mm.kcal / (tg.kcal || 1)) * 100)}% van je dag` : 'Nog niets gepland'}</span>
                   </div>
-                  <button type="button" className="meal-add" aria-label={`Toevoegen aan ${ml.label.toLowerCase()}`} title="Toevoegen" onClick={() => setAdding(ml.k)}><I n="plus" s={20} w={2.4} /></button>
+                  <button type="button" className="meal-add" aria-label={`Toevoegen aan ${ml.label.toLowerCase()}`} title="Toevoegen" onClick={() => setPg({ adding: ml.k })}><I n="plus" s={20} w={2.4} /></button>
                 </div>
                 {list.length === 0 && prev.length > 0 && (
                   <button type="button" className="meal-copy" onClick={copy}>
@@ -238,8 +238,8 @@ export function Teller() {
                         <li key={e.id}>
                           <SwipeRow desktop={desktop} label={nameOf(e)} onRemove={() => removeRow(ml, e)} right={e.k && miss ? { label: 'In huis', icon: 'kast', run: () => tick(e.k!, nameOf(e)) } : undefined}>
                             {(del: ReactNode) => {
-                              const open = () => setEditing({ meal: ml.k, e });
-                              const card = <Card title={nameOf(e)} left={<>{portion(e)}{miss > 0 && (e.k ? <span className="st-miss">Niet op voorraad</span> : <span className="miss-n" role="img" aria-label={`${miss} ${miss === 1 ? 'ingrediënt' : 'ingrediënten'} niet op voorraad`}>{miss}</span>)}{e.fromWeek && <span className="tag tag-week">uit Weekplanner</span>}</>} m={m} icon="chevronRight" />;
+                              const open = () => setPg({ editing: { meal: ml.k, e } });
+                              const card = <Card ah={e.k ? ahIdOf(pickVariant(e.k, e.variants[e.k]).key) : null} title={nameOf(e)} left={<>{portion(e)}{miss > 0 && (e.k ? <span className="st-miss">Niet op voorraad</span> : <span className="miss-n" role="img" aria-label={`${miss} ${miss === 1 ? 'ingrediënt' : 'ingrediënten'} niet op voorraad`}>{miss}</span>)}{e.fromWeek && <span className="tag tag-week">uit Weekplanner</span>}</>} m={m} icon="chevronRight" />;
                               return del ? (
                                 <div className="mrow drow">
                                   <button type="button" className="drow-open" onClick={open}>{card}</button>
@@ -254,7 +254,7 @@ export function Teller() {
                   </ul>
                 )}
                 {(list.length > 1 || list.some((e) => e.k)) && (
-                  <button type="button" className="meal-as" onClick={() => setSaving(ml.k)}><I n="copy" s={15} w={2.2} />Als recept bewaren</button>
+                  <button type="button" className="meal-as" onClick={() => setPg({ saving: ml.k })}><I n="copy" s={15} w={2.2} />Als recept bewaren</button>
                 )}
               </section>
             );
@@ -607,7 +607,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
   const stock = (e.rid && !r ? [] : rows).filter((x) => !x.ri?.opt).map(({ k, label, ri }) => {
     const v = pickVariant(k, e.variants[k]);
     const g = (e.k ? e.grams ?? 0 : gramsOf(k, ri?.unit ?? '', e.amounts?.[k] ?? 0)) / 100;
-    return { k, label, m: { kcal: v.kcal * g, c: v.c * g, p: v.p * g, f: v.f * g } };
+    return { k, label, ah: ahIdOf(v.key), m: { kcal: v.kcal * g, c: v.c * g, p: v.p * g, f: v.f * g } };
   });
   return (
     <NestPage back={back} onBack={onBack} title={name} sub={`${ml.label} · ${dayName(day, false)} ${fmtDate(dateOf(day))}${isNew ? ' · nieuw' : ''}`} className="entry-page"

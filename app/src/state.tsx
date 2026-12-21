@@ -3,7 +3,8 @@ import * as api from './lib/mealie';
 import { apiBase, MealieError, normalizeServer } from './lib/mealie';
 import { consumeIngs, currentWeek, DEFAULT_MEAL, evalR, FILTERS, foodsOf, isMealType, MEALS, type Food, type Pantry, type Recipe, type WeekDay } from './lib/model';
 import { bindCounter, isoOf, setAvailability, thisWeek } from './lib/counter';
-import { buildRoute, parseRoute, type Tab } from './lib/route';
+import { listenNav, syncNav, type Pages } from './lib/nav';
+import { parseRoute, type Tab } from './lib/route';
 import { diff, incoming, isEmpty, outgoing, pick, rebase } from './lib/shared';
 import { loadRecipes, loadSaved, save, saveRecipes, type Saved } from './lib/storage';
 import { syncRecipes } from './lib/sync';
@@ -51,6 +52,7 @@ export interface State extends Saved {
   waardes: boolean;
   settings: boolean;
   planFor: { id: string; day?: number; from?: string } | null;
+  pg: Pages; // pages open inside the tab
   toast: string | null;
   toastId: number;
   undo: Undo | null;
@@ -109,6 +111,7 @@ function initial(): State {
     waardes: false,
     settings: false,
     planFor: null,
+    pg: {},
     toast: null,
     toastId: 0,
     undo: null,
@@ -137,27 +140,11 @@ function useAppState() {
     });
   }, []);
 
-  const navKey = useRef<string | null>(null);
+  // Every tab and page is a step in the browser's history (lib/nav.ts).
   useEffect(() => {
-    if (s.screen !== 'app') return;
-    const key = `${s.tab}|${s.open}`;
-    const first = navKey.current === null;
-    const same = navKey.current === key;
-    navKey.current = key;
-    const path = buildRoute({ tab: s.tab, id: s.tab === 'suggesties' ? s.open : null });
-    if (path === window.location.pathname) return;
-    if (first || same) window.history.replaceState(null, '', path);
-    else window.history.pushState(null, '', path);
-  }, [s.screen, s.tab, s.open]);
-
-  useEffect(() => {
-    const onPop = () => {
-      const r = parseRoute(window.location.pathname);
-      set({ tab: r.tab, ...(r.tab === 'suggesties' ? { open: r.id } : {}), settings: false, planFor: null, waardes: false });
-    };
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, [set]);
+    if (s.screen === 'app') syncNav(s);
+  }, [s.screen, s.tab, s.open, s.waardes, s.settings, s.planFor, s.pg]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => listenNav(() => ref.current, (n) => set(n)), [set]);
 
   useEffect(() => {
     try {
@@ -504,6 +491,7 @@ function useAppState() {
         waardes: !!waardes,
         settings: false,
         planFor: null,
+        pg: {},
         qs: q !== undefined ? { ...st.qs, [tab]: q } : st.qs,
         open: tab !== 'suggesties' && !desktop ? null : st.open,
       }));

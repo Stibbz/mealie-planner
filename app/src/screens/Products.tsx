@@ -6,10 +6,12 @@ import {
   addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, isBarcode, isOffKey, lookupBarcode, pickVariant, searchAh, searchOwn, useCounter, usesOf, variants, vLabel,
   type AhHit, type BarcodeHit, type OffHit, type Variant,
 } from '../lib/counter';
+import { isIngredient } from '../lib/ingmatch';
 import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
 import { Btn, reduced } from '../ui/fx';
+import { ahIdOf } from '../ui/ahmenu';
 import { I, type IconName } from '../ui/icons';
 import { MacroLine } from '../ui/wheel';
 import { canScan, Scanner } from '../ui/scanner';
@@ -38,10 +40,11 @@ const per = (x: Mac, g: number): Mac => ({ kcal: (x.kcal * g) / 100, c: (x.c * g
 
 /**
  * What every product and recipe looks like in a list: the name on a row of its own, under it one
- * short fact on the left and kcal with the macros on the right. `room` keeps space for a button.
+ * short fact on the left and kcal with the macros on the right. `room` keeps space for a button;
+ * `ah` is the AH product number, which gives it the hold menu (ui/ahmenu.tsx).
  */
-export const Card = ({ title, left, m, icon, room }: { title: ReactNode; left?: ReactNode; m: Mac | null; icon?: IconName; room?: boolean }) => (
-  <span className="card">
+export const Card = ({ title, left, m, icon, room, ah }: { title: ReactNode; left?: ReactNode; m: Mac | null; icon?: IconName; room?: boolean; ah?: string | null }) => (
+  <span className="card" data-ah={ah ?? undefined}>
     <span className="card-t">{title}</span>
     <span className="card-b">
       <span className="card-l">{left}</span>
@@ -67,7 +70,7 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
   // Products in the database and NEVO entries (which get their own copy first) can be changed.
   const canEdit = (x: Variant) => x.source !== 'none' && (/^\d+:/.test(x.key) || x.key.startsWith('n:'));
   const row = (x: Variant, icon?: IconName) => (
-    <Card title={x.source === 'none' ? 'Nog geen product' : <>{dName(x)}{x.fav && <I n="heart" s={13} w={2.4} />}</>} icon={icon} room={open && canEdit(x)}
+    <Card ah={ahIdOf(x.key)} title={x.source === 'none' ? 'Nog geen product' : <>{dName(x)}{x.fav && <I n="heart" s={13} w={2.4} />}</>} icon={icon} room={open && canEdit(x)}
       left={x.source === 'none' ? 'Telt als 0. Zoek of maak een product.' : <SrcTag src={x.source} edited={x.edited} k={x.key} />} m={x.kcal > 0 ? per(x, grams) : null} />
   );
   const id = `vp-${k.replace(/[^\w-]/g, '_')}`;
@@ -369,14 +372,14 @@ export function ProductSearchField({ id, q, setQ, onMake, making }: { id: string
 /** One AH search result; the + adds it. */
 export const AhRow = ({ p, grams, busy, disabled, onAdd }: { p: AhHit; grams: number; busy: boolean; disabled?: boolean; onAdd: () => void }) => (
   <button type="button" className="mrow" disabled={!p.has_nutrition || busy || disabled} onClick={onAdd}>
-    <Card title={p.title} icon={p.has_nutrition ? 'plus' : undefined} m={p.has_nutrition ? per({ kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0 }, grams) : null}
+    <Card ah={String(p.id)} title={p.title} icon={p.has_nutrition ? 'plus' : undefined} m={p.has_nutrition ? per({ kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0 }, grams) : null}
       left={busy ? 'Toevoegen…' : p.has_nutrition ? <><SrcTag src="ah" />{p.serving_g ? `portie ${fmtQ(p.serving_g)} g` : null}</> : 'Geen voedingswaarden op ah.nl'} />
   </button>
 );
 /** One product from your own database (another food's product, or NEVO). */
 const OwnRow = ({ v, grams, busy, disabled, onAdd }: { v: Variant; grams: number; busy: boolean; disabled?: boolean; onAdd: () => void }) => (
   <button type="button" className="mrow" disabled={busy || disabled} onClick={onAdd}>
-    <Card title={vLabel(v)} left={busy ? 'Kiezen…' : <SrcTag src={v.source} edited={v.edited} k={v.key} />} icon="plus" m={per(v, grams)} />
+    <Card ah={ahIdOf(v.key)} title={vLabel(v)} left={busy ? 'Kiezen…' : <SrcTag src={v.source} edited={v.edited} k={v.key} />} icon="plus" m={per(v, grams)} />
   </button>
 );
 
@@ -640,10 +643,9 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
     : suggest ? pool.filter((i) => recent.includes(i.k)).concat(pool.filter((i) => !recent.includes(i.k))).slice(0, 5).map((i) => ({ i, v: null as Variant | null })) : []
   ).filter((x) => !exclude.includes(x.i.k)).slice(0, 8);
   useEffect(() => void ensureInfo(hits.map((x) => ({ k: x.i.k, label: x.i.label }))), [qp, foods.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** The ingredient a product name belongs to: the longest of your ingredients that occurs in it, else a new one. */
+  /** The ingredient a product belongs to: one of yours with that name, else the longest one that it is, else a new one. */
   const ingFor = (title: string) => {
-    const t = ` ${title.toLowerCase()} `;
-    const m = pool.filter((i) => t.includes(` ${i.label.toLowerCase()} `) || t.includes(i.label.toLowerCase())).sort((a, b) => b.label.length - a.label.length)[0];
+    const m = pool.find((i) => slug(i.label) === slug(title)) ?? pool.filter((i) => isIngredient(title, i.label)).sort((a, b) => b.label.length - a.label.length)[0];
     const name = title.replace(/^AH\s+/i, '').trim();
     return m ?? { k: slug(name), label: name };
   };
@@ -678,7 +680,7 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
               return (
                 <li key={i.k}>
                   <button type="button" className="pick-r" onClick={() => pick(i.k, i.label, v?.key ?? null)}>
-                    <Card title={shown.source === 'none' ? i.label : dName(shown)} m={entryMacros(e)} icon="chevronRight"
+                    <Card ah={ahIdOf(shown.key)} title={shown.source === 'none' ? i.label : dName(shown)} m={entryMacros(e)} icon="chevronRight"
                       left={<>{fmtQ(e.grams!)} g{shown.source === 'none' ? ' · nog geen product' : <SrcTag src={shown.source} edited={shown.edited} k={shown.key} />}</>} />
                   </button>
                 </li>

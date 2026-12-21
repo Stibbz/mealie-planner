@@ -1247,3 +1247,7 @@ input, .vadd-in input, .vnew input { font-size: 16px; }
   .topbar { padding-top: calc(12px + var(--safe-top)); }
   .sticky-sub { top: var(--safe-top); padding-top: 12px; }
 }
+/* Hold menu of an AH product */
+.ahm { position: fixed; z-index: 60; }
+.ahm a { text-decoration: none; color: var(--text); }
+[data-ah], button:has([data-ah]) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

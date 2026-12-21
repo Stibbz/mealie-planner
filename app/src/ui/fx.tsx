@@ -11,6 +11,7 @@
 //   (Week) drag   – plan by dragging; the bubble tilts with speed
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { navInstant } from '../lib/nav';
 import { I, type IconName } from './icons';
 
 export const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -464,6 +465,7 @@ export function Nested({ pageKey, depth = 1, page, onBack, children }: { pageKey
   const cache = useRef<Record<string, ReactNode>>({});
   if (pageKey != null) cache.current[pageKey] = page;
   const scrolls = useRef<Record<number, number>>({});
+  const goingBack = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   const pane = () => document.querySelector('.content') as HTMLElement | null;
   useEffect(() => {
@@ -471,6 +473,8 @@ export function Nested({ pageKey, depth = 1, page, onBack, children }: { pageKey
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const deeper = want > shown.d || (want === shown.d && want > 0);
     scrolls.current[shown.d] = pane()?.scrollTop ?? 0;
+    goingBack.current = !deeper;
+    if (navInstant()) return (setShown({ key: pageKey, d: want }), setAnim(''));
     setAnim(deeper ? 'out-l' : 'out-r');
     const id = window.setTimeout(() => {
       setShown({ key: pageKey, d: want });
@@ -480,7 +484,7 @@ export function Nested({ pageKey, depth = 1, page, onBack, children }: { pageKey
   }, [pageKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const el = pane();
-    if (el) el.scrollTop = anim === 'in-l' ? scrolls.current[shown.d] ?? 0 : 0;
+    if (el) el.scrollTop = goingBack.current ? scrolls.current[shown.d] ?? 0 : 0;
   }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!onBack || shown.key == null) return;
