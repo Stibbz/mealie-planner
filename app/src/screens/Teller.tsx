@@ -4,13 +4,13 @@ import {
   mealMacros, newId, newOwnId, OWN_TAG, ownRecipes, pickVariant, putEntry, recipeEntry, recipeOf, saveOwnRecipe, servingOf, setTargets, syncWeek, thisWeek, todayIso,
   useCounter, type Entry, type MealKey,
 } from '../lib/counter';
-import { DAYS, DAYS_LONG, fmtQty, type Recipe } from '../lib/model';
+import { DAYS, DAYS_LONG, daysLeftN, evalR, fmtQty, inHuis, status, toggleIng, type Pantry, type Recipe } from '../lib/model';
 import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
 import { Btn, HoldButton, Nested, PillTabs, reduced, SwipeRow } from '../ui/fx';
 import { I } from '../ui/icons';
-import { Empty, Header, NestPage } from '../ui/parts';
+import { Dot, Empty, Header, NestPage } from '../ui/parts';
 import { HalfWheel, MacroBars, MacroKey, MacroLine } from '../ui/wheel';
 import { Card, MakeRow, ProductPicker, SearchInput, VariantPick } from './Products';
 import { Voeding } from './Voeding';
@@ -36,7 +36,9 @@ function nameOf(e: Entry) {
   return e.k ? e.label ?? e.k : recipeOf(e.rid)?.t ?? 'Recept niet meer in Mealie';
 }
 
-const portion = (e: Entry) => (e.k ? `${fmtQ(e.grams ?? 0)} g` : `${fmtQ(e.eaten ?? 1)} ${(e.eaten ?? 1) === 1 ? 'portie' : 'porties'}`);
+/** Portions keep two decimals: 1,33 is a normal amount. */
+const fmtP = (n: number) => (Math.round(n * 100) / 100).toString().replace('.', ',');
+const portion = (e: Entry) => (e.k ? `${fmtQ(e.grams ?? 0)} g` : `${fmtP(e.eaten ?? 1)} ${(e.eaten ?? 1) === 1 ? 'portie' : 'porties'}`);
 /** Scrolls a part of a page into view, `gap` px from the top (or from the bottom edge). */
 const show = (el: Element | null | undefined, gap: number, atEnd = false) => {
   const pane = document.querySelector('.content');
@@ -58,7 +60,72 @@ const Foot = ({ problem, label, m }: { problem?: string; label: string; m?: Para
 );
 const itemsOf = (es: Entry[]) => es.flatMap((e) => (e.k ? [{ k: e.k, label: e.label ?? e.k }] : recipeOf(e.rid)?.ings.map((i) => ({ k: i.k, label: i.label })) ?? []));
 
+const posNum = (v: string) => { const n = Number(v.replace(',', '.')); return v.trim() !== '' && n >= 0.25 && n <= 100 ? n : null; };
+/** "Je eet 1 van 2 porties": two numbers you type, both free to be 1,33. Without `eaten` only what the recipe makes. */
+function Portions({ eaten, made, onEaten, onMade, onBad }: { eaten?: number; made: number; onEaten?: (n: number) => void; onMade: (n: number) => void; onBad: (b: boolean) => void }) {
+  const [a, setA] = useState(fmtP(eaten ?? 1));
+  const [b, setB] = useState(fmtP(made));
+  const bad = (onEaten && posNum(a) == null) || posNum(b) == null;
+  useEffect(() => onBad(!!bad), [bad]); // eslint-disable-line react-hooks/exhaustive-deps
+  const field = (id: string, v: string, setV: (x: string) => void, on: (n: number) => void, l: string) => (
+    <input id={id} inputMode="decimal" autoComplete="off" value={v} aria-label={l} aria-invalid={posNum(v) == null} onFocus={(e) => { const t = e.currentTarget; setTimeout(() => t.select(), 0); }}
+      onChange={(e) => { setV(e.target.value); const n = posNum(e.target.value); if (n != null) on(n); }} />
+  );
+  return (
+    <div className="por">
+      <div className="por-r">
+        {onEaten ? <><span>Je eet</span>{field('por-a', a, setA, onEaten, 'Porties die je eet')}<span>van</span></> : <span>Recept voor</span>}
+        {field('por-b', b, setB, onMade, 'Porties in het recept')}<span>{b.trim() === '1' ? 'portie' : 'porties'}</span>
+      </div>
+      {bad ? <span className="field-msg err">Vul een getal in van 0,25 tot 100, zoals 1,33</span> : onEaten && posNum(a)! > posNum(b)! && <span className="field-msg warn">Dat is meer dan het recept maakt.</span>}
+    </div>
+  );
+}
+
+const stockText = (p: Pantry, k: string) => (!inHuis(p, k) ? 'Niet op voorraad' : status(p, k) === 'have' ? `In huis, nog ${daysLeftN(p, k)} d` : 'Meestal in huis');
+/** Tick what is in the house after all; the toast undoes it. */
+function useTick() {
+  const { s, set, say, snap } = useApp();
+  return (k: string, label: string) => {
+    const was = status(s, k);
+    const u = snap();
+    set((st) => toggleIng(st, k));
+    say(was === 'altijd' ? `${label} is op en staat op je lijst` : was === 'have' ? `${label} is niet meer in huis` : `${label} staat in je keukenkast`, u);
+  };
+}
+/** What you still miss for this. Unfolds to every ingredient, missing ones first; tapping one ticks it. */
+function Stock({ items }: { items: { k: string; label: string; m: ReturnType<typeof entryMacros> }[] }) {
+  const { s } = useApp();
+  const tick = useTick();
+  const miss = items.filter((i) => !inHuis(s, i.k)).length;
+  const single = items.length === 1;
+  const [open, setOpen] = useState(false);
+  // The order stays put while the list is open, so a row doesn't jump away when you tick it.
+  const [order, setOrder] = useState<string[]>([]);
+  const sorted = () => [...items].sort((a, b) => Number(inHuis(s, a.k)) - Number(inHuis(s, b.k))).map((i) => i.k);
+  const row = (i: (typeof items)[number]) => {
+    const ok = inHuis(s, i.k);
+    return (
+      <button key={i.k} type="button" className="mrow st-row" role="checkbox" aria-checked={ok} tabIndex={open || single ? 0 : -1} onClick={() => tick(i.k, i.label)}>
+        <Dot st={ok && status(s, i.k) === 'none' ? 'altijd' : status(s, i.k)} /><Card title={i.label} left={<span className={ok ? 'st-ok' : 'st-miss'}>{stockText(s, i.k)}</span>} m={i.m} />
+      </button>
+    );
+  };
+  if (single) return <div className="stock">{row(items[0])}</div>;
+  return (
+    <div className={`stock ${open ? 'open' : ''}`}>
+      <button type="button" className="st-h" aria-expanded={open} onClick={() => { if (!open) setOrder(sorted()); setOpen(!open); }}>
+        {miss ? <span className="miss-n">{miss}</span> : <I n="check" s={17} w={2.8} />}
+        <span className={miss ? 'st-miss' : 'st-ok'}>{miss ? `${miss === 1 ? 'ingrediënt' : 'ingrediënten'} niet op voorraad` : 'Alles in huis'}</span>
+        <I n="chevronDown" s={16} w={2.4} />
+      </button>
+      <div className="st-drop" aria-hidden={!open}><div>{(order.length ? order : sorted()).map((k) => items.find((i) => i.k === k)!).map(row)}</div></div>
+    </div>
+  );
+}
+
 export function Teller() {
+  const tick = useTick();
   const { s, say } = useApp();
   const c = useCounter();
   const { setQ, waardes, setWaardes, desktop } = useUi();
@@ -164,12 +231,15 @@ export function Teller() {
                   <ul className="mlist2">
                     {list.map((e) => {
                       const m = entryMacros(e);
+                      const r = e.rid ? recipeOf(e.rid) : undefined;
+                      // Days that have passed don't need groceries any more.
+                      const miss = day < todayIso() ? 0 : e.k ? Number(!inHuis(s, e.k)) : r ? evalR(s, r).missing.length : 0;
                       return (
                         <li key={e.id}>
-                          <SwipeRow desktop={desktop} label={nameOf(e)} onRemove={() => removeRow(ml, e)}>
+                          <SwipeRow desktop={desktop} label={nameOf(e)} onRemove={() => removeRow(ml, e)} right={e.k && miss ? { label: 'In huis', icon: 'kast', run: () => tick(e.k!, nameOf(e)) } : undefined}>
                             {(del: ReactNode) => {
                               const open = () => setEditing({ meal: ml.k, e });
-                              const card = <Card title={nameOf(e)} left={<>{portion(e)}{e.fromWeek && <span className="tag tag-week">uit Weekplanner</span>}</>} m={m} icon="chevronRight" />;
+                              const card = <Card title={nameOf(e)} left={<>{portion(e)}{miss > 0 && (e.k ? <span className="st-miss">Niet op voorraad</span> : <span className="miss-n" role="img" aria-label={`${miss} ${miss === 1 ? 'ingrediënt' : 'ingrediënten'} niet op voorraad`}>{miss}</span>)}{e.fromWeek && <span className="tag tag-week">uit Weekplanner</span>}</>} m={m} icon="chevronRight" />;
                               return del ? (
                                 <div className="mrow drow">
                                   <button type="button" className="drow-open" onClick={open}>{card}</button>
@@ -189,7 +259,7 @@ export function Teller() {
               </section>
             );
           })}
-          <p className="help t-help">{desktop ? '' : 'Schuif een regel naar links om Weghalen te tonen. '}Een recept komt erin met de hoeveelheden van de vorige keer. Per ingrediënt krijg je het product dat je het laatst koos, in elk recept.</p>
+          <p className="help t-help">{desktop ? '' : 'Schuif een regel naar links om Weghalen te tonen. Heb je een los product toch in huis, schuif het dan naar rechts. '}Een recept komt erin met de hoeveelheden van de vorige keer. Per ingrediënt krijg je het product dat je het laatst koos, in elk recept.</p>
         </div>
       </div>
     </Nested>
@@ -293,6 +363,7 @@ function SaveAsRecipe({ day, meal, onBack, onDone }: { day: string; meal: MealKe
   const [made, setMade] = useState(1);
   const [off, setOff] = useState<Set<string>>(new Set());
   const [raw, setRaw] = useState<Record<string, string>>({});
+  const [badPor, setBadPor] = useState(false);
   const [tried, setTried] = useState(false);
   const [taken, setTaken] = useState('');
   const [busy, setBusy] = useState(false);
@@ -309,10 +380,10 @@ function SaveAsRecipe({ day, meal, onBack, onDone }: { day: string; meal: MealKe
     const g = (qn(val(l)) ?? 0) / 100;
     return { kcal: acc.kcal + v.kcal * g, c: acc.c + v.c * g, p: acc.p + v.p * g, f: acc.f + v.f * g };
   }, { kcal: 0, c: 0, p: 0, f: 0 });
-  const problem = nameErr || ingErr || (badAmt ? 'Vul bij elk ingrediënt een hoeveelheid in' : '');
+  const problem = nameErr || ingErr || (badAmt ? 'Vul bij elk ingrediënt een hoeveelheid in' : badPor ? 'Vul de porties in' : '');
   const save = async () => {
     setTried(true);
-    if (problem) return goTo(nameErr ? 'sr-name' : `sr-${(badAmt ? chosen.find((l) => qn(val(l)) == null)! : lines[0])?.k}`);
+    if (problem) return goTo(nameErr ? 'sr-name' : !ingErr && !badAmt ? 'por-b' : `sr-${(badAmt ? chosen.find((l) => qn(val(l)) == null)! : lines[0])?.k}`);
     if (busy) return;
     setBusy(true);
     const own = { id: newOwnId(), name: name.trim(), made, meal, ings: chosen.map((l) => ({ k: l.k, label: l.label, q: qn(val(l))! })) };
@@ -370,11 +441,7 @@ function SaveAsRecipe({ day, meal, onBack, onDone }: { day: string; meal: MealKe
         </section>
         <section>
           <h3 className="as-h">Porties</h3>
-          <div className="cp-por">
-            <div><span>Het recept is voor<small>hele hoeveelheid hierboven</small></span>
-              <span className="stepper"><button type="button" aria-label="Minder porties" onClick={() => setMade((x) => Math.max(1, x - 1))}><I n="minus" s={15} w={2.6} /></button><b>{made}</b><button type="button" aria-label="Meer porties" onClick={() => setMade((x) => Math.min(12, x + 1))}><I n="plus" s={15} w={2.6} /></button></span>
-            </div>
-          </div>
+          <Portions made={made} onMade={setMade} onBad={setBadPor} />
         </section>
       </div>
     </NestPage>
@@ -396,6 +463,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
   const [ings, setIngs] = useState<{ k: string; label: string; raw: string }[]>([]);
   const [vars, setVars] = useState<Record<string, string>>({});
   const [openK, setOpenK] = useState<string | null>(null);
+  const [badPor, setBadPor] = useState(false);
   const [tried, setTried] = useState(false);
   const [taken, setTaken] = useState('');
   const [busy, setBusy] = useState(false);
@@ -414,7 +482,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
     : taken === lower || [...ownRecipes(), ...s.recipes].some((r) => r.t.toLowerCase() === lower) ? 'Er is al een recept met deze naam' : '';
   const ingErr = ings.length ? '' : 'Voeg minstens één ingrediënt toe';
   const badAmt = ings.some((i) => qn(i.raw) == null);
-  const problem = nameErr || ingErr || (badAmt ? 'Vul bij elk ingrediënt een hoeveelheid in' : '');
+  const problem = nameErr || ingErr || (badAmt ? 'Vul bij elk ingrediënt een hoeveelheid in' : badPor ? 'Vul de porties in' : '');
   // A new ingredient: keep its card and the search field under it in view, ready for the next one.
   const addRef = useRef<HTMLDivElement>(null);
   const count = useRef(ings.length);
@@ -424,7 +492,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
   }, [ings.length]);
   const save = async () => {
     setTried(true);
-    if (problem) return goTo(nameErr ? 'cp-name' : ingErr ? 'cp-add' : `cp-${ings.find((i) => qn(i.raw) == null)!.k}`);
+    if (problem) return goTo(nameErr ? 'cp-name' : ingErr ? 'cp-add' : badAmt ? `cp-${ings.find((i) => qn(i.raw) == null)!.k}` : 'por-b');
     if (busy) return;
     setBusy(true);
     const own = { id: newOwnId(), name: name.trim(), made, meal, ings: ings.map((i) => ({ k: i.k, label: i.label, q: qn(i.raw)! })) };
@@ -444,7 +512,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
   return (
     <NestPage back={back} onBack={onBack} title={name.trim() || 'Nieuw recept'} sub={`${OWN_TAG} · komt bij ${ml.label.toLowerCase()}`} className="entry-page compose-page"
       foot={<>
-        <Foot problem={tried ? problem : ''} label={ings.length ? `${fmtQ(eaten)} ${eaten === 1 ? 'portie' : 'porties'} bij ${ml.label.toLowerCase()}` : 'Nog geen ingrediënten'} m={ings.length ? m : undefined} />
+        <Foot problem={tried ? problem : ''} label={ings.length ? `${fmtP(eaten)} ${eaten === 1 ? 'portie' : 'porties'} bij ${ml.label.toLowerCase()}` : 'Nog geen ingrediënten'} m={ings.length ? m : undefined} />
         <Btn variant="ghost" onClick={onBack}>Annuleren</Btn>
         <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Bewaren</Btn>
       </>}>
@@ -487,14 +555,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
         </section>
         <section>
           <h3 className="as-h">Porties</h3>
-          <div className="cp-por">
-            <div><span>Het recept is voor<small>hele hoeveelheid hierboven</small></span>
-              <span className="stepper"><button type="button" aria-label="Minder porties" onClick={() => { const n = Math.max(1, made - 1); setMade(n); setEaten((x) => Math.min(n, x)); }}><I n="minus" s={15} w={2.6} /></button><b>{made}</b><button type="button" aria-label="Meer porties" onClick={() => setMade((x) => Math.min(12, x + 1))}><I n="plus" s={15} w={2.6} /></button></span>
-            </div>
-            <div><span>Je eet er nu<small>telt mee voor {ml.label.toLowerCase()}</small></span>
-              <span className="stepper"><button type="button" aria-label="Halve portie minder" onClick={() => setEaten((x) => Math.max(0.5, x - 0.5))}><I n="minus" s={15} w={2.6} /></button><b>{fmtQ(eaten)}</b><button type="button" aria-label="Halve portie meer" onClick={() => setEaten((x) => Math.min(made, x + 0.5))}><I n="plus" s={15} w={2.6} /></button></span>
-            </div>
-          </div>
+          <Portions eaten={eaten} made={made} onEaten={setEaten} onMade={setMade} onBad={setBadPor} />
         </section>
       </div>
     </NestPage>
@@ -540,26 +601,26 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
     });
     onDone();
   };
-  const step = (field: 'eaten' | 'made', d: number) => setE((x) => ({ ...x, [field]: Math.max(field === 'eaten' ? 0.5 : 1, Math.min(24, (x[field] ?? 1) + d)) }));
+  const [badPor, setBadPor] = useState(false);
   const rows = r ? r.ings.map((i) => ({ k: i.k, label: i.label, ri: i })) : [{ k: e.k!, label: e.label ?? e.k!, ri: undefined }];
+  // What you need for the amounts filled in here; optional ingredients are not missed.
+  const stock = (e.rid && !r ? [] : rows).filter((x) => !x.ri?.opt).map(({ k, label, ri }) => {
+    const v = pickVariant(k, e.variants[k]);
+    const g = (e.k ? e.grams ?? 0 : gramsOf(k, ri?.unit ?? '', e.amounts?.[k] ?? 0)) / 100;
+    return { k, label, m: { kcal: v.kcal * g, c: v.c * g, p: v.p * g, f: v.f * g } };
+  });
   return (
     <NestPage back={back} onBack={onBack} title={name} sub={`${ml.label} · ${dayName(day, false)} ${fmtDate(dateOf(day))}${isNew ? ' · nieuw' : ''}`} className="entry-page"
       foot={<>
         <Foot label={portion(e)} m={m} />
         <Btn variant="ghost" onClick={onBack}>Annuleren</Btn>
-        <Btn variant="primary" icon="check" full disabled={bad} onClick={save}>{isNew ? `Bij ${ml.label.toLowerCase()} zetten` : 'Opslaan'}</Btn>
+        <Btn variant="primary" icon="check" full disabled={bad || badPor} onClick={save}>{isNew ? `Bij ${ml.label.toLowerCase()} zetten` : 'Opslaan'}</Btn>
       </>}>
       <div className="ep-cols">
         {r && (
-          <div className="cp-por">
-            <div><span>Het recept is voor<small>hele hoeveelheid hieronder</small></span>
-              <span className="stepper"><button type="button" aria-label="Minder porties gemaakt" onClick={() => step('made', -1)}><I n="minus" s={15} w={2.6} /></button><b>{e.made}</b><button type="button" aria-label="Meer porties gemaakt" onClick={() => step('made', 1)}><I n="plus" s={15} w={2.6} /></button></span>
-            </div>
-            <div><span>Je eet er nu<small>telt mee voor {ml.label.toLowerCase()}</small></span>
-              <span className="stepper"><button type="button" aria-label="Halve portie minder" onClick={() => step('eaten', -0.5)}><I n="minus" s={15} w={2.6} /></button><b>{fmtQ(e.eaten ?? 1)}</b><button type="button" aria-label="Halve portie meer" onClick={() => step('eaten', 0.5)}><I n="plus" s={15} w={2.6} /></button></span>
-            </div>
-          </div>
+          <Portions eaten={e.eaten ?? 1} made={e.made ?? 1} onEaten={(n) => setE((x) => ({ ...x, eaten: n }))} onMade={(n) => setE((x) => ({ ...x, made: n }))} onBad={setBadPor} />
         )}
+        {stock.length > 0 && <Stock items={stock} />}
         <section className="ep-main">
           <h3 className="as-h">{r ? <>Zoals je het maakte <span className="as-n">{r.ings.length} ingrediënten</span></> : 'Hoeveel'}</h3>
           {e.rid && !r && <p className="banner warn">Dit recept staat niet meer in Mealie. Je kunt het hier alleen weghalen.</p>}

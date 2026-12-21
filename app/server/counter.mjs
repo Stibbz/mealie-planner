@@ -167,7 +167,7 @@ export function createCounter(db, nutrition) {
       seen.add(k);
       return { k, label: text(i.label ?? k, 'ing label', 200), q: num(i.q, 'ing amount', { max: 10000 }) };
     });
-    q.putRecipe.run(id, userId, name, num(b.made ?? 1, 'made', { min: 1, max: 100 }), b.meal ?? null, JSON.stringify(ings));
+    q.putRecipe.run(id, userId, name, num(b.made ?? 1, 'made', { min: 0.25, max: 100 }), b.meal ?? null, JSON.stringify(ings));
     return { id, name, made: b.made ?? 1, meal: b.meal ?? null, ings };
   }
 

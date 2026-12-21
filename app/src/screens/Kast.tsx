@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { baseDays, DAY_MS, DAYS_LONG, daysLeftN, shelfDays, status, TIERS, toggleIng, withDays, type Status } from '../lib/model';
+import { baseDays, DAY_MS, DAYS_LONG, daysLeftN, shelfDays, status, TIERS, toggleIng, withDays, type Food, type Status } from '../lib/model';
 import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
 import { useReady, useUi } from '../ui/ctx';
@@ -12,7 +12,9 @@ const weekday = (d: Date) => `${DAYS_LONG[(d.getDay() + 6) % 7].slice(0, 2)} ${d
 const OTHER = 'Overig';
 
 export function Kast() {
-  const { s, set, say, snap, foods } = useApp();
+  const { s, set, say, snap, foods: known, lab } = useApp();
+  // Loose products ticked in the Caloriënteller are in no Mealie recipe, but they are in the house.
+  const foods: Food[] = [...known, ...[...new Set([...Object.keys(s.have), ...Object.keys(s.staples)])].filter((k) => !known.some((f) => f.k === k)).map((k) => ({ k, label: lab(k), n: 0 }))];
   const { q, setQ } = useUi();
   const ready = useReady(!s.loading);
   const hasCats = foods.some((f) => f.cat);

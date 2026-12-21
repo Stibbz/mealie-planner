@@ -584,9 +584,10 @@ const SWIPE_OPEN = 'swiperow-open';
  * (a swipe alone never removes, so a stray swipe can't delete). Tapping the row or swiping back
  * closes it; only one row is open at a time. On desktop the row has a small Weghalen button.
  * Removing folds the row away; the caller offers undo. `still`: the row is being dragged elsewhere,
- * so it must not slide as well.
+ * so it must not slide as well. `right`: something harmless a swipe to the right does at once (left stays
+ * reserved for removing); the caller offers undo.
  */
-export function SwipeRow({ onRemove, desktop, label, still = false, children }: { onRemove: () => void; desktop: boolean; label: string; still?: boolean; children: ReactNode | ((del: ReactNode) => ReactNode) }) {
+export function SwipeRow({ onRemove, desktop, label, still = false, right, children }: { right?: { label: string; icon: IconName; run: () => void }; onRemove: () => void; desktop: boolean; label: string; still?: boolean; children: ReactNode | ((del: ReactNode) => ReactNode) }) {
   const box = useRef<HTMLDivElement>(null);
   const me = useRef(Math.random());
   const g = useRef<{ x: number; y: number; id: number; lock: boolean | null; base: number } | null>(null);
@@ -630,7 +631,11 @@ export function SwipeRow({ onRemove, desktop, label, still = false, children }: 
     setDrag(false);
     if (!s?.lock) return;
     swiped.current = Date.now();
-    if (dxRef.current < -REVEAL / 2) {
+    if (right && dxRef.current > REVEAL * 0.6) {
+      setDx(0);
+      navigator.vibrate?.(8);
+      right.run();
+    } else if (dxRef.current < -REVEAL / 2) {
       setDx(-REVEAL);
       window.dispatchEvent(new CustomEvent(SWIPE_OPEN, { detail: me.current }));
     } else setDx(0);
@@ -657,7 +662,7 @@ export function SwipeRow({ onRemove, desktop, label, still = false, children }: 
         }
         const x = s.base + mx;
         // Past the button it only gives a little, so it never feels like it will delete by itself.
-        setDx(x > 0 ? x / 6 : x < -REVEAL ? -REVEAL + (x + REVEAL) / 4 : x);
+        setDx(x > 0 ? (right ? Math.min(x, REVEAL + (x - REVEAL) / 4) : x / 6) : x < -REVEAL ? -REVEAL + (x + REVEAL) / 4 : x);
       }}
       onPointerUp={end}
       onPointerCancel={end}
@@ -667,6 +672,9 @@ export function SwipeRow({ onRemove, desktop, label, still = false, children }: 
         if (dxRef.current !== 0 && !(e.target as HTMLElement).closest('.swipe-del')) (e.preventDefault(), e.stopPropagation(), setDx(0));
       }}
     >
+      {right && (
+        <div className={`swipe-in ${dx > REVEAL * 0.6 ? 'go' : ''}`} style={{ opacity: Math.max(0, Math.min(1, dx / 40)) }} aria-hidden="true"><span><I n={right.icon} s={18} w={2.6} />{right.label}</span></div>
+      )}
       <div className="swipe-bg" style={{ opacity: Math.min(1, -dx / 40) }}>
         <HoldButton className="swipe-del" label="Weghalen" aria={`${label} weghalen`} holdText="Houd vast…" tabIndex={isOpen ? 0 : -1} onConfirm={remove} />
       </div>

@@ -790,23 +790,10 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .tg-bar.over { box-shadow: 0 0 0 2px var(--red); }
 
 /* Suggesties: "Koken met" ingredients */
-.cw { display: grid; gap: 2px; }
-.cw-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 46px; padding: 5px 8px 5px 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); cursor: text; transition: border-color .2s; }
-.cw-box:focus-within { border-color: var(--accent); }
-.cw-l { font-size: 13px; font-weight: 700; color: var(--accent); margin-right: 2px; }
 .cw-tok { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 4px 0 12px; border-radius: 16px; background: var(--text); color: var(--bg); font-size: 14px; font-weight: 600; animation: tok-in .25s var(--ease); }
 .cw-tok button { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: inherit; }
 .cw-tok button:hover { background: rgba(0, 0, 0, .12); }
 @keyframes tok-in { from { transform: scale(.7); opacity: 0; } }
-.cw-in { position: relative; flex: 1 1 160px; min-width: 140px; }
-.cw-in input { width: 100%; height: 34px; border: 0; background: none; color: var(--text); font-size: 15px; outline: none; }
-.cw-in input::placeholder { color: var(--faint); }
-.cw-sug { position: absolute; left: -8px; top: calc(100% + 8px); z-index: 30; min-width: 240px; padding: 6px; border-radius: 16px; background: #26201c; border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0, 0, 0, .45); transform-origin: top left; animation: grow .2s var(--ease); }
-.cw-sug button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 42px; padding: 0 10px; border-radius: 10px; font-size: 14.5px; font-weight: 600; text-align: left; }
-.cw-sug small { margin-left: auto; font-weight: 500; color: var(--muted); font-size: 12px; }
-.cw-sug li[aria-selected='true'] button, .cw-sug button:hover { background: rgba(255, 255, 255, .07); }
-.cw-x { margin-left: auto; font-size: 13px; padding: 0 6px; }
-.cw .field-msg { margin-left: 6px; }
 .rg-h { grid-column: 1 / -1; margin: 10px 2px 0; font: 600 17px var(--serif); color: var(--text-2); }
 .rg-h:first-child { margin-top: 0; }
 .rcard-w { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--green); }
@@ -1058,7 +1045,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .scan-err { margin: 0; }
 .tabbar { padding-bottom: var(--tab-pad); }
 /* iOS zooms the page in on a focused field below 16px and stays zoomed: everything then looks too wide. */
-input, .cw-in input, .vadd-in input, .vnew input { font-size: 16px; }
+input, .vadd-in input, .vnew input { font-size: 16px; }
 /* The settings switch shares .tg-row with the day-target rows; it is a plain row, not their grid. */
 .tg-switch { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .tg-switch .tg-text { flex: 1; min-width: 0; }
@@ -1113,16 +1100,9 @@ input, .cw-in input, .vadd-in input, .vnew input { font-size: 16px; }
 .cp-main .cp-name { margin: 0; }
 .cp-main .as-h { padding-top: 0; }
 .cp-main .cp-empty { margin: 0 0 10px; }
-.cp-por { padding: 4px 6px 4px 16px; border-radius: 16px; background: var(--surface); }
-.cp-por > div { display: flex; align-items: center; min-height: 60px; }
-.cp-por > div + div { border-top: 1px solid var(--line); }
-.cp-por > div > span:first-child { flex: 1; font-size: 15px; }
-.cp-por small { display: block; font-size: 12.5px; color: var(--muted); }
-.cp-por .stepper { padding-right: 8px; }
 .cp-add .vadd-in, .cp-add .vnew { margin-left: 0; margin-right: 0; }
 .cp-add .scan { margin: 8px 0 4px; }
 .desk .cp-main { max-width: 820px; padding: 0 28px; }
-.desk .ep-cols > .cp-por { margin-bottom: 4px; }
 .set-go { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; color: var(--text); text-align: left; }
 .set-go > span { flex: 1; display: grid; } .set-go small { color: var(--muted); font-size: 13px; } .set-go > svg:first-child { color: var(--accent); }
 
@@ -1156,7 +1136,6 @@ input, .cw-in input, .vadd-in input, .vnew input { font-size: 16px; }
   .stepper { gap: 4px; }
   .stepper button { width: 44px; height: 44px; border-radius: 12px; }
   .stepper b { min-width: 30px; font-size: 17px; }
-  .cp-por .stepper { padding-right: 0; }
   .facts { grid-template-columns: 1fr auto 1fr; }
   .facts .stepper { gap: 0; }
   .facts .stepper button { flex: none; width: 40px; }
@@ -1199,3 +1178,72 @@ input, .cw-in input, .vadd-in input, .vnew input { font-size: 16px; }
 .lone .llist li + li { border-top: 1px solid var(--line); }
 .lone .lrow-b { width: 100%; padding-right: 16px; text-align: left; }
 .lone .lfoot { padding: 4px 14px 14px; }
+/* Suggesties: three equal buttons; the one you tap takes the row. */
+.tools { display: grid; gap: 8px; }
+.tl-row { display: flex; height: 44px; }
+.tl { position: relative; flex: 1 1 0; min-width: 0; margin-left: 8px; border-radius: 14px; background: var(--btn); overflow: hidden; transition: flex-grow .36s var(--ease), margin .36s var(--ease), opacity .2s; }
+.tl:first-child { margin-left: 0; }
+.tl-row.open .tl:not(.on) { flex-grow: 0; margin-left: 0; opacity: 0; visibility: hidden; transition: flex-grow .36s var(--ease), margin .36s var(--ease), opacity .15s, visibility 0s .2s; }
+.tl-row.open .tl.on { margin-left: 0; background: var(--input); box-shadow: inset 0 0 0 1px var(--border); }
+.tl.on:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent) !important; }
+.tl-b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 6px; font-size: 13.5px; font-weight: 600; color: var(--text-2); transition: opacity .18s; }
+.tl-b span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-b svg { flex: none; }
+.tl-b.act { color: var(--accent); background: var(--accent-wash); }
+.tl.on .tl-b { opacity: 0; pointer-events: none; }
+.tl-f { display: flex; align-items: center; height: 44px; opacity: 0; pointer-events: none; transition: opacity .2s .1s; }
+.tl.on .tl-f { opacity: 1; pointer-events: auto; }
+.tl-f input { flex: 1; min-width: 0; height: 44px; border: 0; background: none; outline: none; color: var(--text); }
+.tl-f input::placeholder { color: var(--faint); text-overflow: ellipsis; }
+.tl-back { flex: none; display: grid; place-items: center; width: 42px; height: 44px; color: var(--muted); }
+.tl-seg { flex: 1; display: flex; gap: 4px; padding-right: 4px; }
+.tl-seg button { flex: 1 1 auto; padding: 0 8px; height: 36px; border-radius: 10px; font-size: 13.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.tl-seg button[aria-checked='true'] { background: var(--accent); color: var(--on-accent); }
+.tl-met { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13.5px; color: var(--muted); }
+.tl-in { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; margin-left: auto; padding: 0 4px; }
+.tl-sug .chip { white-space: nowrap; }
+.sub-stack:has(.tl-sug) > .chips { display: none; }
+/* Portions: "Je eet 1 van 2 porties" */
+.por { padding: 8px 16px; border-radius: 16px; background: var(--surface); }
+.por-r { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; color: var(--text-2); }
+.por-r span { white-space: nowrap; } .por-r input { width: 68px; height: 44px; padding: 0 6px; text-align: center; font-weight: 700; color: var(--text); background: var(--input); border: 1px solid var(--border); border-radius: 12px; }
+.por-r input[aria-invalid='true'] { border-color: var(--red); }
+/* What is missing: red number, unfolds to every ingredient */
+.miss-n { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--red-wash); color: var(--red); font-size: 12.5px; font-weight: 700; }
+.st-miss { color: var(--red); font-weight: 600; } .st-ok { color: var(--green); font-weight: 600; }
+.stock { border-radius: 16px; background: var(--surface); overflow: hidden; }
+.st-h { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 0 16px; font-size: 15px; text-align: left; }
+.st-h > span:nth-child(2) { flex: 1; } .st-h > svg:first-child { color: var(--green); } .st-h > svg:last-child { color: var(--muted); transition: transform .3s var(--ease); }
+.stock.open .st-h > svg:last-child { transform: rotate(180deg); }
+.st-drop { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .34s var(--ease), visibility 0s .34s; }
+.stock.open .st-drop { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows .34s var(--ease); }
+.st-drop > div { min-height: 0; overflow: hidden; }
+.st-row { gap: 14px; padding-left: 16px; padding-right: 16px; }
+.st-drop .st-row { border-top: 1px solid var(--line); }
+/* Swipe right: into the pantry */
+.swipe-in { position: absolute; inset: 0; display: flex; align-items: stretch; background: var(--green-wash); color: var(--green); font-size: 12.5px; font-weight: 700; }
+.swipe-in span { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 108px; transition: transform .2s var(--ease); }
+.swipe-in.go { background: var(--green); color: #0d1f10; } .swipe-in.go span { transform: scale(1.08); }
+@media (prefers-reduced-motion: reduce) { .tl, .st-drop, .st-h svg { transition: none !important; } }
+.tl-n { flex: none; display: grid; place-items: center; min-width: 20px; height: 20px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 12px; }
+@media (max-width: 374px) { .tl-b { gap: 4px; padding: 0 4px; font-size: 12.5px; } .tl-b svg { width: 14px; } .tl-seg button { font-size: 12.5px; } }
+@media (max-width: 374px) { .por-r { gap: 8px; } .por-r input { width: 58px; } .st-h { font-size: 14px; padding: 0 12px; } .tl-met > span:first-child { display: none; } .tl-b svg { flex-shrink: 1; } .tl-n { min-width: 16px; height: 16px; font-size: 11px; } .hdr-t { font-size: 26px; overflow-wrap: anywhere; } }
+.desk .tools { width: min(560px, 100%); }
+.ep-cols > .por + .stock { margin-top: 10px; }
+.desk .ep-cols > .por, .desk .ep-cols > .stock { margin-bottom: 4px; }
+
+/* ---- Installed on an iPhone ----
+   Icons added while the status bar was "black-translucent" start one status bar short, which leaves an empty
+   band under the tabs. Asking for the full screen here makes iOS grow the page; without that style the top
+   inset is 0 and this is just 100%. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html { height: max(100%, min(100vh, calc(100% + var(--safe-top)))); }
+}
+/* iOS blurs what is under the status bar unless a solid, full-width fixed element more than 10px high sits
+   at the top (see index.html). It also keeps scrolled content from showing behind the clock. */
+.edge { position: fixed; top: 0; left: 0; right: 0; z-index: 25; height: calc(11px + var(--safe-top)); background-color: var(--bg); pointer-events: none; }
+@media (min-width: 1024px) { .edge { display: none; } }
+@media (max-width: 1023.9px) {
+  .topbar { padding-top: calc(12px + var(--safe-top)); }
+  .sticky-sub { top: var(--safe-top); padding-top: 12px; }
+}

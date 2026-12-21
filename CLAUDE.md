@@ -37,9 +37,12 @@ Phone-first React/Vite SPA at `mealieplanner.$DOMAINNAME_CLOUD_SERVER`: plan mea
 ## UI
 - `src/ui/fx.tsx` is the prototype's motion vocabulary (PillTabs, Toggle, HoldButton, Btn, Menu, SearchExpand, Reveal, Heart, Nested, SplitView, SwipeRow); each pattern means one thing everywhere. Keep it in sync with the prototype rather than diverging.
 - `Card` in `screens/Products.tsx` is the one look for a product or recipe in a list: name on its own row, source tag or portion, kcal with macros.
-- On phones, removing a row is behind a left swipe (`SwipeRow`) and then a hold; Weekplanner rows are held to drag. Desktop has a visible hold button. Pages with a save button hide the tab bar and have Annuleren beside it.
+- On phones, removing a row is behind a left swipe (`SwipeRow`) and then a hold; a right swipe is for something harmless that happens at once with undo (a loose product into the Keukenkast). Weekplanner rows are held to drag. Desktop has a visible hold button. Pages with a save button hide the tab bar and have Annuleren beside it.
 - No popups: sub-screens are sliding `Nested` pages; desktop lists open a side pane (`SplitView`; double click = full screen). A Caloriënteller entry always opens full page.
 - Desktop = `desktop` flag in state (`min-width: 1024px`): sidebar instead of tab bar, same components.
+- Suggesties has three equal buttons (`Tools`): Zoek, Koken met, Sorteer; the tapped one takes the row. With "Koken met" ingredients picked, a search stays within recipes that use them.
+- Stock in the Caloriënteller: a recipe row shows a red number of missing ingredients, a loose product "Niet op voorraad"; the entry page unfolds the list (`Stock`). Portions are typed (`Portions`), decimals allowed.
+- Installed on iPhone: no `black-translucent` status bar (iOS blurs and shortens the page), and `.edge` in `index.html` is the solid strip iOS needs at the top. A changed status bar tag only takes effect when the home screen icon is added again.
 - Checking a change: `/tmp`-style harness — build `foods.db` with `server/test/fixture.mjs`, run a small fake Mealie (users/self, recipes, ratings, mealplans) and `server.mjs` with `STATIC_DIR=dist`, then drive it with Playwright (`require('playwright')`).
 
 ## Layout

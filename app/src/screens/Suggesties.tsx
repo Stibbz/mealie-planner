@@ -1,11 +1,12 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { ensureRecipe, pickVariant, recipeMacros, todayIso, useCounter } from '../lib/counter';
-import { DAYS, DAYS_LONG, fmtQty, inHuis, PROT, status, toggleIng, type Recipe } from '../lib/model';
+import { DAYS, DAYS_LONG, daysLeftN, fmtQty, inHuis, PROT, status, toggleIng, type Recipe } from '../lib/model';
 import { fuzzy } from '../lib/search';
 import { useApp, type Plan } from '../state';
 import { useReady, useUi } from '../ui/ctx';
-import { Btn, Heart, Menu, PillTabs, Reveal, SearchExpand, SplitView, usePick } from '../ui/fx';
-import { I } from '../ui/icons';
+import { Btn, Heart, Menu, PillTabs, Reveal, SplitView, usePick } from '../ui/fx';
+import { I, type IconName } from '../ui/icons';
 import { Dot, Empty, Header, MacroBar, NestPage, Photo } from '../ui/parts';
 
 export const plannedDay = (plan: Plan, id: string) => {
@@ -60,56 +61,73 @@ const SkelCards = () => (
   </div>
 );
 
-/** "Koken met": pick a few ingredients; recipes with all of them come first, then fewer. */
-function CookWith({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
-  const { foods, lab } = useApp();
-  const [q, setQ] = useState('');
-  const [active, setActive] = useState(0);
-  const sugg = q.trim() ? foods.filter((f) => !value.includes(f.k) && fuzzy(q, f.label, f.cat)).slice(0, 6) : [];
-  const add = (k: string) => (onChange([...value, k]), setQ(''), setActive(0));
-  const none = q.trim().length >= 2 && sugg.length === 0;
-  return (
-    <div className="cw">
-      <div className="cw-box" role="group" aria-label="Koken met" onClick={(e) => (e.currentTarget.querySelector('input') as HTMLInputElement)?.focus()}>
-        <span className="cw-l">Koken met</span>
-        {value.map((k) => (
-          <span key={k} className="cw-tok">
-            {lab(k)}
-            <button type="button" aria-label={`${lab(k)} weghalen`} onClick={() => onChange(value.filter((x) => x !== k))}><I n="x" s={13} w={2.6} /></button>
-          </span>
-        ))}
-        <span className="cw-in">
-          <input
-            value={q}
-            placeholder={value.length ? 'nog een ingrediënt' : 'bijvoorbeeld kip, paprika, rijst'}
-            aria-label="Ingrediënt toevoegen"
-            aria-autocomplete="list"
-            aria-expanded={sugg.length > 0}
-            aria-invalid={none}
-            onChange={(e) => (setQ(e.target.value), setActive(0))}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && sugg[active]) (e.preventDefault(), add(sugg[active].k));
-              else if (e.key === 'ArrowDown') (e.preventDefault(), setActive((a) => Math.min(sugg.length - 1, a + 1)));
-              else if (e.key === 'ArrowUp') (e.preventDefault(), setActive((a) => Math.max(0, a - 1)));
-              else if (e.key === 'Backspace' && !q && value.length) onChange(value.slice(0, -1));
-              else if (e.key === 'Escape' && q) (e.preventDefault(), e.stopPropagation(), setQ(''));
-            }}
-          />
-          {sugg.length > 0 && (
-            <ul className="cw-sug" role="listbox" aria-label="Ingrediënten">
-              {sugg.map((i, n) => (
-                <li key={i.k} role="option" aria-selected={n === active}>
-                  <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => add(i.k)}><I n="plus" s={14} w={2.6} />{i.label}{i.cat && <small>{i.cat}</small>}</button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </span>
-        {value.length > 0 && <button type="button" className="link cw-x" onClick={() => onChange([])}>Wissen</button>}
+const SORTS = [['match', 'Beste match'], ['tijd', 'Snelst klaar'], ['naam', 'Naam']] as const;
+type Tool = 'zoek' | 'met' | 'sort';
+
+/**
+ * Three equal buttons: search, cook with, sort. The one you tap takes the whole row; the arrow folds it
+ * back and keeps what you filled in, which the button then shows. Ingredients you picked stay in a line
+ * below, whatever is open, so a search always reads as a search within them.
+ */
+function Tools({ q, setQ, value, onChange, sort, setSort }: { q: string; setQ: (v: string) => void; value: string[]; onChange: (v: string[]) => void; sort: string; setSort: (v: string) => void }) {
+  const { s, foods, lab } = useApp();
+  const [open, setOpen] = useState<Tool | null>(null);
+  const [w, setW] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  const show = (t: Tool | null) => {
+    // Drawn at once: a hidden field can't take focus, and iOS only brings up the keyboard straight from the tap.
+    flushSync(() => (setOpen(t), setW('')));
+    if (t && t !== 'sort') box.current?.querySelector<HTMLInputElement>(`#tl-${t}`)?.focus({ preventScroll: true });
+    else (document.activeElement as HTMLElement | null)?.blur();
+  };
+  const add = (k: string) => {
+    onChange([...value, k]);
+    setW('');
+    box.current?.querySelector<HTMLInputElement>('#tl-met')?.focus({ preventScroll: true });
+  };
+  // Nothing typed yet: what is in the house, first what runs out soonest.
+  const sugg = (w.trim() ? foods.filter((f) => fuzzy(w, f.label, f.cat)) : foods.filter((f) => status(s, f.k) === 'have').sort((a, b) => daysLeftN(s, a.k) - daysLeftN(s, b.k))).filter((i) => !value.includes(i.k)).slice(0, 8);
+  const within = value.length ? 'Zoek binnen deze recepten' : 'Zoek recept of ingrediënt';
+  const tool = (t: Tool, icon: IconName, text: string, active: boolean, field: ReactNode) => (
+    <div className={`tl ${open === t ? 'on' : ''}`}>
+      <button type="button" className={`tl-b ${active ? 'act' : ''}`} aria-expanded={open === t} tabIndex={open ? -1 : 0} onClick={() => show(t)}>{t === 'met' && value.length ? <b className="tl-n">{value.length}</b> : <I n={icon} s={17} />}<span>{text}</span></button>
+      <div className="tl-f">
+        <button type="button" className="tl-back" aria-label="Terug naar de knoppen" tabIndex={open === t ? 0 : -1} onClick={() => show(null)}><I n="chevronLeft" s={18} w={2.4} /></button>
+        {field}
       </div>
-      <span className={`field-msg ${none ? 'warn' : ''}`} aria-live="polite">
-        {none ? `Geen ingrediënt gevonden voor “${q}”. Probeer een ander woord.` : value.length ? `Eerst recepten met ${value.length > 1 ? `alle ${value.length}` : 'dit ingrediënt'}, daarna met minder.` : ''}
-      </span>
+    </div>
+  );
+  return (
+    <div className="tools" ref={box}>
+      <div className={`tl-row ${open ? 'open' : ''}`}>
+        {tool('zoek', 'search', q.trim() || 'Zoek', !!q.trim(), <>
+          <input id="tl-zoek" value={q} tabIndex={open === 'zoek' ? 0 : -1} placeholder={within} aria-label={within} enterKeyHint="search" autoComplete="off" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => (e.key === 'Enter' ? e.currentTarget.blur() : e.key === 'Escape' && show(null))} />
+          {q && <button type="button" className="tl-back" aria-label="Zoekveld leegmaken" onClick={() => (setQ(''), document.getElementById('tl-zoek')?.focus())}><I n="x" s={16} w={2.4} /></button>}
+        </>)}
+        {tool('met', 'koken', 'Koken met', value.length > 0, <input id="tl-met" value={w} tabIndex={open === 'met' ? 0 : -1} placeholder={value.length ? 'Nog een ingrediënt' : 'Koken met welk ingrediënt?'} aria-label="Ingrediënt toevoegen" enterKeyHint="done" autoComplete="off"
+          onChange={(e) => setW(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (w.trim() && sugg[0]) add(sugg[0].k); else show(null); } else if (e.key === 'Backspace' && !w && value.length) onChange(value.slice(0, -1)); else if (e.key === 'Escape') show(null); }} />)}
+        {tool('sort', 'sort', sort === 'match' ? 'Sorteer' : SORTS.find(([k]) => k === sort)![1], sort !== 'match', (
+          <div className="tl-seg" role="radiogroup" aria-label="Sorteer op">
+            {SORTS.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={sort === k} tabIndex={open === 'sort' ? 0 : -1} onClick={() => (setSort(k), show(null))}>{l}</button>)}
+          </div>
+        ))}
+      </div>
+      {open === 'met' && (
+        <div className="chips tl-sug" role="group" aria-label={w.trim() ? 'Gevonden ingrediënten' : 'In huis'}>
+          {sugg.map((i) => <button key={i.k} type="button" className="chip" onPointerDown={(e) => e.preventDefault()} onClick={() => add(i.k)}><I n="plus" s={13} w={2.8} />{i.label}</button>)}
+          {!sugg.length && <span className="field-msg warn">Geen ingrediënt gevonden voor “{w}”.</span>}
+        </div>
+      )}
+      {value.length > 0 && (
+        <div className="tl-met">
+          <span>Met</span>
+          {value.map((k) => (
+            <span key={k} className="cw-tok">{lab(k)}<button type="button" aria-label={`${lab(k)} weghalen`} onClick={() => onChange(value.filter((x) => x !== k))}><I n="x" s={13} w={2.6} /></button></span>
+          ))}
+          {open === 'met' ? <button type="button" className="link tl-in" onClick={() => show('zoek')}><I n="search" s={14} w={2.4} />Zoek hierin</button>
+            : <button type="button" className="link tl-in" onClick={() => onChange([])}>Wissen</button>}
+        </div>
+      )}
     </div>
   );
 }
@@ -138,13 +156,15 @@ export function Suggesties() {
       return { tags };
     });
   const meal = meals.includes(s.meal) ? s.meal : '';
+  const withOf = (r: Recipe) => s.cookWith.filter((k) => r.ings.some((i) => i.k === k));
   const cards = s.recipes
     .filter((r) => passFilters(r, meal, s.tags, s.favs))
+    // With ingredients picked, a search stays within the recipes that use them.
+    .filter((r) => !q.trim() || !s.cookWith.length || withOf(r).length > 0)
     .filter((r) => fuzzy(q, r.t, r.tags.join(' '), ...r.ings.map((i) => i.label)))
     .map((r) => ({ r, e: evalR(r) }))
     .filter(({ e }) => !s.prefs.onlyFull || e.missing.length === 0);
   const byT = (a: { r: Recipe }, b: { r: Recipe }) => a.r.t.localeCompare(b.r.t, 'nl');
-  const withOf = (r: Recipe) => s.cookWith.filter((k) => r.ings.some((i) => i.k === k));
   cards.sort(
     sort === 'tijd'
       ? (a, b) => (a.r.min ?? 999) - (b.r.min ?? 999) || byT(a, b)
@@ -173,7 +193,7 @@ export function Suggesties() {
             items={[...meals.map((m) => ({ k: m, label: m })), { k: '', label: 'Alles' }]}
           />
         )}
-        <CookWith value={s.cookWith} onChange={(v) => set({ cookWith: v })} />
+        <Tools q={q} setQ={setQ} value={s.cookWith} onChange={(v) => set({ cookWith: v })} sort={sort} setSort={setSort} />
         <div className="chips" role="group" aria-label="Filters">
           {chips.map((t) => (
             <button key={t} type="button" className="chip" aria-pressed={s.tags.includes(t)} onClick={() => toggleTag(t)}>
@@ -188,7 +208,7 @@ export function Suggesties() {
           <Empty
             icon="koken"
             title={s.recipes.length ? 'Geen recepten met deze filters' : 'Nog geen recepten'}
-            text={q ? `Niets past bij “${q}”. Zoek op recept of ingrediënt; tikfouten mogen.` : s.recipes.length ? 'Zet een filter uit of kies een andere maaltijd.' : 'Voeg recepten toe in Mealie; ze verschijnen hier vanzelf.'}
+            text={q && s.cookWith.length ? `Niets met ${listNames(s.cookWith.map(lab))} past bij “${q}”.` : q ? `Niets past bij “${q}”. Zoek op recept of ingrediënt; tikfouten mogen.` : s.recipes.length ? 'Zet een filter uit of kies een andere maaltijd.' : 'Voeg recepten toe in Mealie; ze verschijnen hier vanzelf.'}
             action={s.recipes.length ? <Btn variant="ghost" onClick={() => (set({ tags: [], meal: '', cookWith: [] }), setQ(''))}>Filters wissen</Btn> : undefined}
           />
         ) : (
@@ -225,20 +245,7 @@ export function Suggesties() {
       pane={sel ? (desktop ? <Detail key={sel.id} r={sel} /> : <div className="screen push-page"><Detail key={sel.id} r={sel} /></div>) : null}
       list={
         <div className="screen">
-          <Header title="Suggesties" sub={`Op basis van ${haveN} in huis + ${stN} meestal in huis${desktop ? ' · dubbelklik opent een recept op volledig scherm' : ''}`}>
-            <SearchExpand value={q} onChange={setQ} placeholder="Zoek recept of ingrediënt" />
-            <Menu
-              label="Sorteren"
-              icon="sort"
-              text="Sorteer"
-              heading="Sorteer op"
-              items={[
-                ['match', 'Beste match'],
-                ['tijd', 'Snelst klaar'],
-                ['naam', 'Naam'],
-              ].map(([k, l]) => ({ label: l, checked: sort === k, onSelect: () => setSort(k) }))}
-            />
-          </Header>
+          <Header title="Suggesties" sub={`Op basis van ${haveN} in huis + ${stN} meestal in huis${desktop ? ' · dubbelklik opent een recept op volledig scherm' : ''}`} />
           {grid}
         </div>
       }

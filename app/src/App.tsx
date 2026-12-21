@@ -61,6 +61,16 @@ function Shell() {
   );
   const offline = s.offline && <span className="app-offline" role="status"><I n="wifiOff" s={14} />Offline</span>;
 
+  // On Suggesties the search sits below the title, so this goes under the results: above them it would push the field away while you type.
+  const also = elsewhere.length > 0 && (
+    <div className="elsewhere" aria-live="polite">
+      <span>Ook gevonden:</span>
+      {elsewhere.map(([t, l, n]) => (
+        <button key={t} type="button" className="chip" onClick={() => go(t, q)}>{n} {l}<I n="chevronRight" s={14} w={2.4} /></button>
+      ))}
+    </div>
+  );
+
   return (
     <div className={desktop ? 'shell desk' : 'shell'}>
       {desktop && (
@@ -81,14 +91,7 @@ function Shell() {
             {offline && <span className="topbar-a">{offline}</span>}
           </div>
         )}
-        {elsewhere.length > 0 && (
-          <div className="elsewhere" aria-live="polite">
-            <span>Ook gevonden:</span>
-            {elsewhere.map(([t, l, n]) => (
-              <button key={t} type="button" className="chip" onClick={() => go(t, q)}>{n} {l}<I n="chevronRight" s={14} w={2.4} /></button>
-            ))}
-          </div>
-        )}
+        {tab !== 'suggesties' && also}
         <Nested key={tab} pageKey={s.settings ? 'settings' : plan ? `plan-${plan.id}` : null} onBack={closeTop}
           page={s.settings ? (
             <NestPage back={label} onBack={() => set({ settings: false })} title="Instellingen" className="settings-page">
@@ -103,6 +106,7 @@ function Shell() {
           {tab === 'week' && <Week />}
           {tab === 'lijst' && <Lijst />}
         </Nested>
+        {tab === 'suggesties' && !s.open && also}
       </main>
       {!desktop && (
         <Drawer open={menu} onClose={() => setMenu(false)}>
