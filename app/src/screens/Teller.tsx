@@ -1,18 +1,18 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError, dayMacros, dropEntry, emptyDay, ensureInfo, ensureRecipe, entryMacros, foodEntry, gramsOf, isOwn, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
   mealMacros, newId, newOwnId, OWN_TAG, ownRecipes, pickVariant, putEntry, recipeEntry, recipeOf, saveOwnRecipe, servingOf, setTargets, syncWeek, thisWeek, todayIso,
-  useCounter, vLabel, type Entry, type MealKey,
+  useCounter, type Entry, type MealKey,
 } from '../lib/counter';
 import { DAYS, DAYS_LONG, fmtQty, type Recipe } from '../lib/model';
 import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
-import { Btn, HoldButton, Nested, PillTabs, SwipeRow } from '../ui/fx';
+import { Btn, HoldButton, Nested, PillTabs, reduced, SwipeRow } from '../ui/fx';
 import { I } from '../ui/icons';
 import { Empty, Header, NestPage } from '../ui/parts';
-import { COL, HalfWheel, KcalBar, MacroBars, MacroKey, MacroLine, MealRing, NAME, RingPct, type K } from '../ui/wheel';
-import { ProductPicker, VariantPick } from './Products';
+import { HalfWheel, MacroBars, MacroKey, MacroLine } from '../ui/wheel';
+import { Card, MakeRow, ProductPicker, SearchInput, VariantPick } from './Products';
 import { Voeding } from './Voeding';
 
 export const kc = (n: number) => Math.round(n).toLocaleString('nl-NL');
@@ -36,20 +36,26 @@ function nameOf(e: Entry) {
   return e.k ? e.label ?? e.k : recipeOf(e.rid)?.t ?? 'Recept niet meer in Mealie';
 }
 
-function entryText(e: Entry) {
-  if (e.k) return `${fmtQ(e.grams ?? 0)} g · ${vLabel(pickVariant(e.k, e.variants[e.k]))}`;
-  const r = recipeOf(e.rid);
-  const por = `${fmtQ(e.eaten ?? 1)} ${e.eaten === 1 ? 'portie' : 'porties'}`;
-  if (!r) return por;
-  const diff = r.ings
-    .filter((i) => (e.amounts?.[i.k] ?? i.q) !== i.q)
-    .map((i) => {
-      const a = e.amounts![i.k];
-      const u = unitText(i.unit, a, i.unitPlural);
-      return `${fmtQ(a)}${u ? ' ' + u : ''} ${i.label.toLowerCase()}`;
-    });
-  return diff.length ? `${por} · ${diff.join(', ')}` : `${por} · zoals in het recept`;
-}
+const portion = (e: Entry) => (e.k ? `${fmtQ(e.grams ?? 0)} g` : `${fmtQ(e.eaten ?? 1)} ${(e.eaten ?? 1) === 1 ? 'portie' : 'porties'}`);
+/** Scrolls a part of a page into view, `gap` px from the top (or from the bottom edge). */
+const show = (el: Element | null | undefined, gap: number, atEnd = false) => {
+  const pane = document.querySelector('.content');
+  if (!el || !pane) return;
+  const p = pane.getBoundingClientRect(), r = el.getBoundingClientRect();
+  pane.scrollTo({ top: pane.scrollTop + (atEnd ? r.bottom - p.bottom + gap : r.top - p.top - gap), behavior: reduced() ? 'auto' : 'smooth' });
+};
+/** Goes to the field that still needs something; the bar above the save button says what. */
+const goTo = (id: string) => {
+  const el = document.getElementById(id);
+  el?.focus({ preventScroll: true });
+  show(el, 120);
+};
+/** What stands above the save button: what is missing, or else what this counts for. */
+const Foot = ({ problem, label, m }: { problem?: string; label: string; m?: Parameters<typeof MacroLine>[0]['m'] }) => (
+  <p className={`cp-foot ${problem ? 'err' : ''}`} aria-live="polite">
+    {problem ? <><I n="info" s={16} w={2.4} /> {problem}</> : <><span>{label}</span>{m && <MacroLine m={m} />}</>}
+  </p>
+);
 const itemsOf = (es: Entry[]) => es.flatMap((e) => (e.k ? [{ k: e.k, label: e.label ?? e.k }] : recipeOf(e.rid)?.ings.map((i) => ({ k: i.k, label: i.label })) ?? []));
 
 export function Teller() {
@@ -92,7 +98,7 @@ export function Teller() {
     return (
       <div className="screen teller">
         <Header title="Caloriënteller" />
-        <Empty icon="voeding" title="De Caloriënteller is nog niet beschikbaar" text="De server van Keukenkast kan zijn database niet openen. Kijk in de logboeken van de container." />
+        <Empty icon="voeding" title="De Caloriënteller is nog niet beschikbaar" text="De server van Foodplanner kan zijn database niet openen. Kijk in de logboeken van de container." />
       </div>
     );
 
@@ -105,7 +111,7 @@ export function Teller() {
     <Nested pageKey={pageKey} depth={(editing || composing != null) && adding ? 2 : 1} page={page} onBack={back}>
       <div className="screen teller">
         <Header title="Caloriënteller" sub={`${dayName(day)} · ${fmtDate(dateOf(day))}`}>
-          {c.products && (
+          {desktop && c.products && (
             <button type="button" className="icon-btn with-l" onClick={() => (setQ(''), setWaardes(true))}>
               <I n="voeding" s={18} />
               <span className="ib-l">Voedingswaardes</span>
@@ -141,13 +147,11 @@ export function Teller() {
             return (
               <section key={ml.k} className="meal">
                 <div className="meal-h">
-                  <RingPct key={`${day}${ml.k}`} m={mm} t={tg} kcalTarget={tg.kcal} />
                   <div className="meal-t">
                     <h2>{ml.label}</h2>
                     <span>{list.length ? `${kc(mm.kcal)} kcal · ${Math.round((mm.kcal / (tg.kcal || 1)) * 100)}% van je dag` : 'Nog niets gepland'}</span>
                   </div>
-                  {list.length > 0 && <Btn variant="ghost" icon="copy" onClick={() => setSaving(ml.k)}>Als recept</Btn>}
-                  <Btn variant="ghost" icon="plus" onClick={() => setAdding(ml.k)}>Toevoegen</Btn>
+                  <button type="button" className="meal-add" aria-label={`Toevoegen aan ${ml.label.toLowerCase()}`} title="Toevoegen" onClick={() => setAdding(ml.k)}><I n="plus" s={20} w={2.4} /></button>
                 </div>
                 {list.length === 0 && prev.length > 0 && (
                   <button type="button" className="meal-copy" onClick={copy}>
@@ -165,26 +169,22 @@ export function Teller() {
                           <SwipeRow desktop={desktop} label={nameOf(e)} onRemove={() => removeRow(ml, e)}>
                             {(del: ReactNode) => {
                               const open = () => setEditing({ meal: ml.k, e });
-                              const kcal = <><span className="mrow-k"><MacroLine m={m} right /></span><I n="chevronRight" s={16} w={2.4} /></>;
-                              const info = (
-                                <span className="mrow-t">
-                                  <span className="mrow-l">{nameOf(e)}{e.fromWeek && <span className="tag tag-week">uit Weekplanner</span>}</span>
-                                  <span className="mrow-s">{entryText(e)}</span>
-                                </span>
-                              );
+                              const card = <Card title={nameOf(e)} left={<>{portion(e)}{e.fromWeek && <span className="tag tag-week">uit Weekplanner</span>}</>} m={m} icon="chevronRight" />;
                               return del ? (
                                 <div className="mrow drow">
-                                  <button type="button" className="drow-open" onClick={open}>{info}</button>
+                                  <button type="button" className="drow-open" onClick={open}>{card}</button>
                                   {del}
-                                  <button type="button" className="drow-open drow-k" tabIndex={-1} aria-hidden="true" onClick={open}>{kcal}</button>
                                 </div>
-                              ) : <button type="button" className="mrow" onClick={open}>{info}{kcal}</button>;
+                              ) : <button type="button" className="mrow" onClick={open}>{card}</button>;
                             }}
                           </SwipeRow>
                         </li>
                       );
                     })}
                   </ul>
+                )}
+                {(list.length > 1 || list.some((e) => e.k)) && (
+                  <button type="button" className="meal-as" onClick={() => setSaving(ml.k)}><I n="copy" s={15} w={2.2} />Als recept bewaren</button>
                 )}
               </section>
             );
@@ -226,6 +226,13 @@ function AddPage({ day, meal, onBack, onEdit, onCompose }: { day: string; meal: 
   };
   return (
     <NestPage back="Caloriënteller" onBack={onBack} title={`${ml.label} toevoegen`} sub={`${dayName(day)} ${fmtDate(dateOf(day))}`} className="add-page">
+      <div className="ap-cols new-top">
+        <button type="button" className="pick-r pick-new pick-card" onClick={() => onCompose('')}>
+          <span className="pick-new-i"><I n="plus" s={18} w={2.4} /></span>
+          <span className="pick-t"><span>Nieuw recept samenstellen</span><span className="meta">Van een paar producten, bewaard voor later</span></span>
+          <I n="chevronRight" s={16} w={2.4} />
+        </button>
+      </div>
       <MacroKey />
       <div className="ap-cols">
         <section>
@@ -234,37 +241,22 @@ function AddPage({ day, meal, onBack, onEdit, onCompose }: { day: string; meal: 
         <section>
           <h3 className="as-h"><label htmlFor="ap-rec">Recepten</label></h3>
           <div className="vadd-in"><I n="search" s={16} />
-            <input id="ap-rec" value={qr} onChange={(e) => setQr(e.target.value)} placeholder="Zoek een recept" enterKeyHint="go" aria-describedby="ap-rec-h"
-              onKeyDown={(ev) => { if (ev.key === 'Enter' && qr.trim()) { ev.preventDefault(); onCompose(qr.trim()); } }} />
-            {qr.trim() && <span id="ap-rec-h" className="vadd-hint">Enter: nieuw recept maken</span>}
+            <SearchInput id="ap-rec" q={qr} setQ={setQr} onEnter={() => onCompose(qr.trim())} placeholder="Zoek een recept" />
           </div>
+          {qr.trim() && <MakeRow title={`“${qr.trim()}” zelf samenstellen`} onClick={() => onCompose(qr.trim())} />}
           <ul className="pick">
-            <li>
-              <button type="button" className="pick-r pick-new" onClick={() => onCompose(qr.trim())}>
-                <span className="pick-new-i"><I n="plus" s={18} w={2.4} /></span>
-                <span className="pick-t"><span>Nieuw recept samenstellen</span><span className="meta">Een paar ingrediënten met hun hoeveelheden, bewaard voor de volgende keer</span></span>
-                <I n="chevronRight" s={16} w={2.4} />
-              </button>
-            </li>
             {recipes.map((r) => {
               const e = recipeEntry(r);
-              const last = c.lastUse[r.id];
-              const t = entryText(e);
               return (
                 <li key={r.id}>
                   <button type="button" className="pick-r" onClick={() => addRecipe(r)}>
-                    <span className="pick-t">
-                      <span>{r.t}</span>
-                      <span className="meta">{last ? (t.endsWith('zoals in het recept') ? 'Zoals vorige keer' : `Zoals vorige keer: ${t.split(' · ').slice(1).join(' · ')}`) : isOwn(r) ? OWN_TAG : 'Volgens het recept'}</span>
-                      <KcalBar m={entryMacros(e)} />
-                    </span>
-                    <I n="plus" s={18} w={2.4} />
+                    <Card title={r.t} left={<>{portion(e)}{isOwn(r) && <span className="src-tag src-manual">{OWN_TAG}</span>}</>} m={entryMacros(e)} icon="plus" />
                   </button>
                 </li>
               );
             })}
           </ul>
-          {!recipes.length && <p className="meta">Geen recept gevonden voor “{qr}”. Druk op Enter om het zelf samen te stellen.</p>}
+          {!recipes.length && <p className="meta">Geen recept gevonden voor “{qr}”.</p>}
         </section>
       </div>
     </NestPage>
@@ -317,42 +309,37 @@ function SaveAsRecipe({ day, meal, onBack, onDone }: { day: string; meal: MealKe
     const g = (qn(val(l)) ?? 0) / 100;
     return { kcal: acc.kcal + v.kcal * g, c: acc.c + v.c * g, p: acc.p + v.p * g, f: acc.f + v.f * g };
   }, { kcal: 0, c: 0, p: 0, f: 0 });
+  const problem = nameErr || ingErr || (badAmt ? 'Vul bij elk ingrediënt een hoeveelheid in' : '');
   const save = async () => {
     setTried(true);
-    if (nameErr || ingErr || badAmt || busy) return;
+    if (problem) return goTo(nameErr ? 'sr-name' : `sr-${(badAmt ? chosen.find((l) => qn(val(l)) == null)! : lines[0])?.k}`);
+    if (busy) return;
     setBusy(true);
     const own = { id: newOwnId(), name: name.trim(), made, meal, ings: chosen.map((l) => ({ k: l.k, label: l.label, q: qn(val(l))! })) };
     try {
       await saveOwnRecipe(own);
     } catch (err) {
       setBusy(false);
-      if (err instanceof ApiError && err.status === 409) return setTaken(lower);
+      if (err instanceof ApiError && err.status === 409) return setTaken(lower), goTo('sr-name');
       return say('Het recept kon niet worden bewaard');
     }
     say(`${own.name} is bewaard als recept · ${kc(m.kcal / made)} kcal per portie`);
     onDone();
   };
   return (
-    <NestPage back="Caloriënteller" onBack={onBack} title={`${ml.label} als recept`} sub={`${dayName(day)} ${fmtDate(dateOf(day))}`} className="entry-page compose-page"
-      foot={<Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Bewaren als recept</Btn>}>
-      <div className="ep-cols">
-        <aside className="ep-side">
-          <div className={`field cp-name ${tried && nameErr ? 'bad' : ''}`}>
-            <label htmlFor="sr-name">Naam</label>
-            <input id="sr-name" value={name} placeholder="Bijvoorbeeld Ontbijt met kwark" aria-invalid={tried && !!nameErr} onChange={(ev) => setName(ev.target.value)} autoFocus />
-            <span className="field-msg err">{tried ? nameErr : ''}</span>
-          </div>
-          <div className="es-prev-t">
-            <b>{kc(m.kcal)} kcal</b> in totaal · {kc(m.kcal / made)} kcal per portie
-          </div>
-          <div className="es-por">
-            <div><span>Het recept is voor</span>
-              <span className="stepper"><button type="button" aria-label="Minder porties" onClick={() => setMade((x) => Math.max(1, x - 1))}><I n="minus" s={15} w={2.6} /></button><b>{made}</b><button type="button" aria-label="Meer porties" onClick={() => setMade((x) => Math.min(12, x + 1))}><I n="plus" s={15} w={2.6} /></button></span>
-              <span>{made === 1 ? 'portie' : 'porties'}</span>
-            </div>
-          </div>
-        </aside>
-        <section className="ep-main">
+    <NestPage back="Caloriënteller" onBack={onBack} title={`${ml.label} als recept`} sub="De maaltijd zelf blijft zoals hij is" className="entry-page compose-page"
+      foot={<>
+        <Foot problem={tried ? problem : ''} label={chosen.length ? 'Per portie' : 'Nog geen ingrediënten'} m={chosen.length ? { kcal: m.kcal / made, c: m.c / made, p: m.p / made, f: m.f / made } : undefined} />
+        <Btn variant="ghost" onClick={onBack}>Annuleren</Btn>
+        <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Bewaren</Btn>
+      </>}>
+      <div className="cp-main">
+        <div className={`field cp-name ${tried && nameErr ? 'bad' : ''}`}>
+          <label htmlFor="sr-name">Naam</label>
+          <input id="sr-name" value={name} placeholder="Bijvoorbeeld Ontbijt met kwark" aria-invalid={tried && !!nameErr} onChange={(ev) => setName(ev.target.value)} autoFocus />
+          <span className="field-msg err">{tried ? nameErr : ''}</span>
+        </div>
+        <section>
           <h3 className="as-h">Ingrediënten <span className="as-n">{chosen.length} van {lines.length} gekozen</span></h3>
           {tried && ingErr && <p className="meta cp-empty err">{ingErr}</p>}
           <ul className="es-ings">
@@ -379,7 +366,15 @@ function SaveAsRecipe({ day, meal, onBack, onDone }: { day: string; meal: MealKe
               );
             })}
           </ul>
-          <p className="meta es-foot">De hoeveelheden zijn wat je nu in deze maaltijd hebt. Het recept komt erbij in Eigen recepten; deze maaltijd blijft zoals hij is.</p>
+          <p className="meta es-foot">De hoeveelheden zijn wat je nu in deze maaltijd hebt.</p>
+        </section>
+        <section>
+          <h3 className="as-h">Porties</h3>
+          <div className="cp-por">
+            <div><span>Het recept is voor<small>hele hoeveelheid hierboven</small></span>
+              <span className="stepper"><button type="button" aria-label="Minder porties" onClick={() => setMade((x) => Math.max(1, x - 1))}><I n="minus" s={15} w={2.6} /></button><b>{made}</b><button type="button" aria-label="Meer porties" onClick={() => setMade((x) => Math.min(12, x + 1))}><I n="plus" s={15} w={2.6} /></button></span>
+            </div>
+          </div>
         </section>
       </div>
     </NestPage>
@@ -394,7 +389,6 @@ function SaveAsRecipe({ day, meal, onBack, onDone }: { day: string; meal: MealKe
 function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: string; meal: MealKey; name: string; back: string; onBack: () => void; onDone: () => void }) {
   const { s, say } = useApp();
   const c = useCounter();
-  const tg = c.targets;
   const ml = MEAL_LIST.find((x) => x.k === meal)!;
   const [name, setName] = useState(name0);
   const [made, setMade] = useState(1);
@@ -404,7 +398,6 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
   const [openK, setOpenK] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
   const [taken, setTaken] = useState('');
-  const [hov, setHov] = useState<K | null>(null);
   const [busy, setBusy] = useState(false);
   const qn = (raw: string) => { const n = Number(raw.replace(',', '.')); return raw.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : null; };
   const add = (k: string, label: string, key: string | null) => {
@@ -421,64 +414,49 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
     : taken === lower || [...ownRecipes(), ...s.recipes].some((r) => r.t.toLowerCase() === lower) ? 'Er is al een recept met deze naam' : '';
   const ingErr = ings.length ? '' : 'Voeg minstens één ingrediënt toe';
   const badAmt = ings.some((i) => qn(i.raw) == null);
+  const problem = nameErr || ingErr || (badAmt ? 'Vul bij elk ingrediënt een hoeveelheid in' : '');
+  // A new ingredient: keep its card and the search field under it in view, ready for the next one.
+  const addRef = useRef<HTMLDivElement>(null);
+  const count = useRef(ings.length);
+  useEffect(() => {
+    if (ings.length > count.current) show(addRef.current?.querySelector('.vadd-in'), 150, true);
+    count.current = ings.length;
+  }, [ings.length]);
   const save = async () => {
     setTried(true);
-    if (nameErr || ingErr || badAmt || busy) return;
+    if (problem) return goTo(nameErr ? 'cp-name' : ingErr ? 'cp-add' : `cp-${ings.find((i) => qn(i.raw) == null)!.k}`);
+    if (busy) return;
     setBusy(true);
     const own = { id: newOwnId(), name: name.trim(), made, meal, ings: ings.map((i) => ({ k: i.k, label: i.label, q: qn(i.raw)! })) };
     try {
       await saveOwnRecipe(own);
     } catch (err) {
       setBusy(false);
-      if (err instanceof ApiError && err.status === 409) return setTaken(lower);
+      if (err instanceof ApiError && err.status === 409) return setTaken(lower), goTo('cp-name');
       return say('Het recept kon niet worden bewaard');
     }
     const variants = Object.fromEntries(ings.map((i) => [i.k, vars[i.k] ?? pickVariant(i.k).key]).filter(([, v]) => v));
     const e: Entry = { id: newId(), rid: own.id, made, eaten, amounts: Object.fromEntries(own.ings.map((i) => [i.k, i.q])), variants };
     putEntry(day, meal, e);
-    say(`${own.name} is bewaard als recept en staat bij ${ml.label.toLowerCase()} · ${kc(entryMacros(e).kcal)} kcal`, { run: () => dropEntry(day, meal, e.id) });
+    say(`${own.name} bewaard en bij ${ml.label.toLowerCase()} gezet`, { run: () => dropEntry(day, meal, e.id) });
     onDone();
   };
   return (
     <NestPage back={back} onBack={onBack} title={name.trim() || 'Nieuw recept'} sub={`${OWN_TAG} · komt bij ${ml.label.toLowerCase()}`} className="entry-page compose-page"
-      foot={<Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Bewaren en bij {ml.label.toLowerCase()} zetten</Btn>}>
-      <div className="ep-cols">
-        <aside className="ep-side">
-          <div className={`field cp-name ${tried && nameErr ? 'bad' : ''}`}>
-            <label htmlFor="cp-name">Naam</label>
-            <input id="cp-name" value={name} placeholder="Bijvoorbeeld Kwark met banaan" aria-invalid={tried && !!nameErr} onChange={(ev) => setName(ev.target.value)} autoFocus={!name0} />
-            <span className="field-msg err">{tried ? nameErr : ''}</span>
-          </div>
-          <div className="es-prev">
-            <div className="es-ring">
-              <MealRing m={m} t={tg} size={128} hover={hov} onHover={setHov} />
-              <div className="es-ring-mid" aria-live="polite">
-                {hov ? <><b style={{ color: COL[hov] }}>{kc(m[hov])} g</b><span>{NAME[hov]}</span></> : <><b>{kc(m.kcal)}</b><span>kcal</span></>}
-              </div>
-            </div>
-            <div className="es-prev-t">
-              <ul className="es-macros">
-                {(['c', 'p', 'f'] as K[]).map((k) => (
-                  <li key={k} className={hov && hov !== k ? 'dim' : ''} onPointerEnter={() => setHov(k)} onPointerLeave={() => setHov(null)}>
-                    <i style={{ background: COL[k] }} />{NAME[k]}<b>{kc(m[k])} g</b><small>{Math.round((m[k] / (tg[k] || 1)) * 100)}% van je dag</small>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-          <div className="es-por">
-            <div><span>Het recept is voor</span>
-              <span className="stepper"><button type="button" aria-label="Minder porties" onClick={() => setMade((x) => Math.max(1, x - 1))}><I n="minus" s={15} w={2.6} /></button><b>{made}</b><button type="button" aria-label="Meer porties" onClick={() => setMade((x) => Math.min(12, x + 1))}><I n="plus" s={15} w={2.6} /></button></span>
-              <span>{made === 1 ? 'portie' : 'porties'}</span>
-            </div>
-            <div><span>Je eet er nu</span>
-              <span className="stepper"><button type="button" aria-label="Halve portie minder" onClick={() => setEaten((x) => Math.max(0.5, x - 0.5))}><I n="minus" s={15} w={2.6} /></button><b>{fmtQ(eaten)}</b><button type="button" aria-label="Halve portie meer" onClick={() => setEaten((x) => Math.min(made, x + 0.5))}><I n="plus" s={15} w={2.6} /></button></span>
-            </div>
-          </div>
-        </aside>
-        <section className="ep-main">
-          <h3 className="as-h">Ingrediënten {ings.length > 0 && <span className="as-n">{ings.length} {ings.length === 1 ? 'ingrediënt' : 'ingrediënten'}, voor {made} {made === 1 ? 'portie' : 'porties'}</span>}</h3>
-          {ings.length === 0 && <p className={`meta cp-empty ${tried ? 'err' : ''}`}>{tried ? ingErr : 'Nog leeg. Zoek hieronder je eerste ingrediënt.'}</p>}
+      foot={<>
+        <Foot problem={tried ? problem : ''} label={ings.length ? `${fmtQ(eaten)} ${eaten === 1 ? 'portie' : 'porties'} bij ${ml.label.toLowerCase()}` : 'Nog geen ingrediënten'} m={ings.length ? m : undefined} />
+        <Btn variant="ghost" onClick={onBack}>Annuleren</Btn>
+        <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Bewaren</Btn>
+      </>}>
+      <div className="cp-main">
+        <div className={`field cp-name ${tried && nameErr ? 'bad' : ''}`}>
+          <label htmlFor="cp-name">Naam</label>
+          <input id="cp-name" value={name} placeholder="Bijvoorbeeld Kwark met banaan" aria-invalid={tried && !!nameErr} onChange={(ev) => setName(ev.target.value)} autoFocus={!name0} />
+          <span className="field-msg err">{tried ? nameErr : ''}</span>
+        </div>
+        <section>
+          <h3 className="as-h">Ingrediënten {ings.length > 0 && <span className="as-n">voor {made} {made === 1 ? 'portie' : 'porties'}</span>}</h3>
+          {ings.length === 0 && <p className={`meta cp-empty ${tried ? 'err' : ''}`}>{tried ? ingErr : 'Nog leeg. Zoek of scan je eerste ingrediënt.'}</p>}
           <ul className="es-ings">
             {ings.map((it, idx) => {
               const k = it.k;
@@ -503,8 +481,19 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
               );
             })}
           </ul>
-          <div className="cp-add">
+          <div className="cp-add" ref={addRef}>
             <ProductPicker id="cp-add" label={ings.length ? 'Nog een ingrediënt' : 'Eerste ingrediënt'} onPick={add} exclude={ings.map((i) => i.k)} suggest={false} />
+          </div>
+        </section>
+        <section>
+          <h3 className="as-h">Porties</h3>
+          <div className="cp-por">
+            <div><span>Het recept is voor<small>hele hoeveelheid hierboven</small></span>
+              <span className="stepper"><button type="button" aria-label="Minder porties" onClick={() => { const n = Math.max(1, made - 1); setMade(n); setEaten((x) => Math.min(n, x)); }}><I n="minus" s={15} w={2.6} /></button><b>{made}</b><button type="button" aria-label="Meer porties" onClick={() => setMade((x) => Math.min(12, x + 1))}><I n="plus" s={15} w={2.6} /></button></span>
+            </div>
+            <div><span>Je eet er nu<small>telt mee voor {ml.label.toLowerCase()}</small></span>
+              <span className="stepper"><button type="button" aria-label="Halve portie minder" onClick={() => setEaten((x) => Math.max(0.5, x - 0.5))}><I n="minus" s={15} w={2.6} /></button><b>{fmtQ(eaten)}</b><button type="button" aria-label="Halve portie meer" onClick={() => setEaten((x) => Math.min(made, x + 0.5))}><I n="plus" s={15} w={2.6} /></button></span>
+            </div>
           </div>
         </section>
       </div>
@@ -518,12 +507,9 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
   const [e, setE] = useState<Entry>(() => JSON.parse(JSON.stringify(entry)));
   const isNew = !(c.days[day]?.[meal] ?? []).some((x) => x.id === entry.id);
   const m = useMemo(() => entryMacros(e), [e, c]);
-  const before = entryMacros(entry);
-  const tg = c.targets;
   const r = e.rid ? recipeOf(e.rid) ?? null : null;
   const [raw, setRaw] = useState<Record<string, string>>({});
   const [openK, setOpenK] = useState<string | null>(null);
-  const [hov, setHov] = useState<K | null>(null);
   useEffect(() => {
     if (r) void ensureRecipe(r);
     else if (e.k) void ensureInfo([{ k: e.k, label: e.label ?? e.k }]);
@@ -558,39 +544,22 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
   const rows = r ? r.ings.map((i) => ({ k: i.k, label: i.label, ri: i })) : [{ k: e.k!, label: e.label ?? e.k!, ri: undefined }];
   return (
     <NestPage back={back} onBack={onBack} title={name} sub={`${ml.label} · ${dayName(day, false)} ${fmtDate(dateOf(day))}${isNew ? ' · nieuw' : ''}`} className="entry-page"
-      foot={<Btn variant="primary" icon="check" full disabled={bad} onClick={save}>{isNew ? `Bij ${ml.label.toLowerCase()} zetten` : 'Opslaan'}</Btn>}>
+      foot={<>
+        <Foot label={portion(e)} m={m} />
+        <Btn variant="ghost" onClick={onBack}>Annuleren</Btn>
+        <Btn variant="primary" icon="check" full disabled={bad} onClick={save}>{isNew ? `Bij ${ml.label.toLowerCase()} zetten` : 'Opslaan'}</Btn>
+      </>}>
       <div className="ep-cols">
-        <aside className="ep-side">
-          <div className="es-prev">
-            <div className="es-ring">
-              <MealRing m={m} t={tg} size={128} hover={hov} onHover={setHov} />
-              <div className="es-ring-mid" aria-live="polite">
-                {hov ? <><b style={{ color: COL[hov] }}>{kc(m[hov])} g</b><span>{NAME[hov]}</span></> : <><b>{kc(m.kcal)}</b><span>kcal</span></>}
-              </div>
+        {r && (
+          <div className="cp-por">
+            <div><span>Het recept is voor<small>hele hoeveelheid hieronder</small></span>
+              <span className="stepper"><button type="button" aria-label="Minder porties gemaakt" onClick={() => step('made', -1)}><I n="minus" s={15} w={2.6} /></button><b>{e.made}</b><button type="button" aria-label="Meer porties gemaakt" onClick={() => step('made', 1)}><I n="plus" s={15} w={2.6} /></button></span>
             </div>
-            <div className="es-prev-t">
-              <ul className="es-macros">
-                {(['c', 'p', 'f'] as K[]).map((k) => (
-                  <li key={k} className={hov && hov !== k ? 'dim' : ''} onPointerEnter={() => setHov(k)} onPointerLeave={() => setHov(null)}>
-                    <i style={{ background: COL[k] }} />{NAME[k]}<b>{kc(m[k])} g</b><small>{Math.round((m[k] / (tg[k] || 1)) * 100)}% van je dag</small>
-                  </li>
-                ))}
-              </ul>
-              {!isNew && Math.round(m.kcal) !== Math.round(before.kcal) && <span className="es-d">{m.kcal > before.kcal ? '+' : '−'}{kc(Math.abs(m.kcal - before.kcal))} kcal tegenover nu</span>}
+            <div><span>Je eet er nu<small>telt mee voor {ml.label.toLowerCase()}</small></span>
+              <span className="stepper"><button type="button" aria-label="Halve portie minder" onClick={() => step('eaten', -0.5)}><I n="minus" s={15} w={2.6} /></button><b>{fmtQ(e.eaten ?? 1)}</b><button type="button" aria-label="Halve portie meer" onClick={() => step('eaten', 0.5)}><I n="plus" s={15} w={2.6} /></button></span>
             </div>
           </div>
-          {r && (
-            <div className="es-por">
-              <div><span>Je eet</span>
-                <span className="stepper"><button type="button" aria-label="Halve portie minder" onClick={() => step('eaten', -0.5)}><I n="minus" s={15} w={2.6} /></button><b>{fmtQ(e.eaten ?? 1)}</b><button type="button" aria-label="Halve portie meer" onClick={() => step('eaten', 0.5)}><I n="plus" s={15} w={2.6} /></button></span>
-              </div>
-              <div><span>van de</span>
-                <span className="stepper"><button type="button" aria-label="Minder porties gemaakt" onClick={() => step('made', -1)}><I n="minus" s={15} w={2.6} /></button><b>{e.made}</b><button type="button" aria-label="Meer porties gemaakt" onClick={() => step('made', 1)}><I n="plus" s={15} w={2.6} /></button></span>
-                <span>porties</span>
-              </div>
-            </div>
-          )}
-        </aside>
+        )}
         <section className="ep-main">
           <h3 className="as-h">{r ? <>Zoals je het maakte <span className="as-n">{r.ings.length} ingrediënten</span></> : 'Hoeveel'}</h3>
           {e.rid && !r && <p className="banner warn">Dit recept staat niet meer in Mealie. Je kunt het hier alleen weghalen.</p>}

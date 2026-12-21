@@ -1,16 +1,17 @@
 // Products: the product pick on the entry page (current product, similar alternatives, a search
-// at Albert Heijn and in your own database, or a new product with Enter), the same search for
+// at Albert Heijn and in your own database, or a new product), the same search for
 // loose products and recipe ingredients, and the one form for making or changing a product.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, isBarcode, isOffKey, lookupBarcode, pickVariant, searchAh, searchOwn, useCounter, usesOf, variants, vLabel,
   type AhHit, type BarcodeHit, type OffHit, type Variant,
 } from '../lib/counter';
 import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
-import { Btn } from '../ui/fx';
-import { I } from '../ui/icons';
-import { KcalBar, MacroLine } from '../ui/wheel';
+import { useUi } from '../ui/ctx';
+import { Btn, reduced } from '../ui/fx';
+import { I, type IconName } from '../ui/icons';
+import { MacroLine } from '../ui/wheel';
 import { canScan, Scanner } from '../ui/scanner';
 
 const kc = (n: number) => Math.round(n).toLocaleString('nl-NL');
@@ -32,7 +33,24 @@ export const SrcTag = ({ src, edited, k }: { src: string; edited?: boolean; k?: 
 };
 /** Name without the source, which the tag already shows. */
 export const dName = (x: Variant) => vLabel(x);
-const per = (x: { kcal: number; c: number; p: number; f: number }, g: number) => ({ kcal: (x.kcal * g) / 100, c: (x.c * g) / 100, p: (x.p * g) / 100, f: (x.f * g) / 100 });
+type Mac = { kcal: number; c: number; p: number; f: number };
+const per = (x: Mac, g: number): Mac => ({ kcal: (x.kcal * g) / 100, c: (x.c * g) / 100, p: (x.p * g) / 100, f: (x.f * g) / 100 });
+
+/**
+ * What every product and recipe looks like in a list: the name on a row of its own, under it one
+ * short fact on the left and kcal with the macros on the right. `room` keeps space for a button.
+ */
+export const Card = ({ title, left, m, icon, room }: { title: ReactNode; left?: ReactNode; m: Mac | null; icon?: IconName; room?: boolean }) => (
+  <span className="card">
+    <span className="card-t">{title}</span>
+    <span className="card-b">
+      <span className="card-l">{left}</span>
+      {m ? <MacroLine m={m} /> : <b className="card-0">– kcal</b>}
+      {room && <span className="card-room" />}
+      {icon && <I n={icon} s={16} w={2.4} />}
+    </span>
+  </span>
+);
 
 export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onPick }: {
   k: string; label: string; entryId: string; value: string | undefined; grams: number; open: boolean; onOpen: (o: boolean) => void; onPick: (key: string) => void;
@@ -46,25 +64,14 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
   const vs = variants(k);
   const v = pickVariant(k, value);
   const others = vs.filter((x) => x.key !== v.key);
-  const why = (x: Variant) => (
-    <>
-      {[x.key === c.lastVariant[k] ? 'laatst gebruikt · ' : '', x.fav ? 'voorkeur · ' : ''].join('')}
-      {x.approved ? <span className="lbl-ok">label gecheckt</span> : 'label niet gecheckt'}
-    </>
-  );
-  const row = (x: Variant) => (
-    <>
-      <span className="mrow-t">
-        <span className="mrow-l">{x.source === 'none' ? 'Nog geen product' : dName(x)}{x.source !== 'none' && <SrcTag src={x.source} edited={x.edited} k={x.key} />}{x.fav && <I n="heart" s={13} w={2.4} />}</span>
-        <span className="mrow-s">{x.source === 'none' ? 'Telt als 0. Zoek of maak hieronder een product.' : x.kcal > 0 ? <>{Math.round(x.kcal)} kcal per 100 {x.unit || 'g'} · {why(x)}</> : 'Nog geen voedingswaarden, telt als 0'}</span>
-      </span>
-      <span className="mrow-k">{x.kcal > 0 ? <MacroLine right suffix={`voor ${fmtQ(Math.round(grams))} g`} m={per(x, grams)} /> : <b>–</b>}</span>
-    </>
+  // Products in the database and NEVO entries (which get their own copy first) can be changed.
+  const canEdit = (x: Variant) => x.source !== 'none' && (/^\d+:/.test(x.key) || x.key.startsWith('n:'));
+  const row = (x: Variant, icon?: IconName) => (
+    <Card title={x.source === 'none' ? 'Nog geen product' : <>{dName(x)}{x.fav && <I n="heart" s={13} w={2.4} />}</>} icon={icon} room={open && canEdit(x)}
+      left={x.source === 'none' ? 'Telt als 0. Zoek of maak een product.' : <SrcTag src={x.source} edited={x.edited} k={x.key} />} m={x.kcal > 0 ? per(x, grams) : null} />
   );
   const id = `vp-${k.replace(/[^\w-]/g, '_')}`;
   const canOpen = c.products;
-  // Products in the database and NEVO entries (which get their own copy first) can be changed.
-  const canEdit = (x: Variant) => x.source !== 'none' && (/^\d+:/.test(x.key) || x.key.startsWith('n:'));
   // Changing values changes the product itself, so say where else it counts. Amounts stay per meal.
   const usedNote = (x: Variant) => {
     const u = usesOf(k, x.key, entryId);
@@ -84,24 +91,17 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
       }} />
   );
   const editBtn = (x: Variant) =>
-    canEdit(x) && (
-      <button type="button" className="link vedit" tabIndex={open ? 0 : -1} aria-label={`${dName(x)} aanpassen`} onClick={() => setEditing(x.key)}>
-        <I n="pencil" s={13} w={2.4} /> Aanpassen
-      </button>
+    open && canEdit(x) && (
+      <button type="button" className="vedit" aria-label={`${dName(x)} aanpassen`} title="Aanpassen" onClick={() => setEditing(x.key)}><I n="pencil" s={16} w={2.2} /></button>
     );
   return (
     <div className={`vpick ${open ? 'open' : ''}`}>
       <div className="vcur-wrap">
         <button type="button" className="mrow vcur" disabled={!canOpen} aria-expanded={open} aria-controls={id}
           aria-label={`Gekozen voor ${label.toLowerCase()}: ${vLabel(v)}. ${open ? 'Inklappen' : 'Alternatief kiezen'}`} onClick={() => onOpen(!open)}>
-          {row(v)}
-          {canOpen && <I n="chevronDown" s={16} w={2.4} />}
+          {row(v, canOpen ? 'chevronDown' : undefined)}
         </button>
-        {canEdit(v) && editing !== v.key && (
-          <button type="button" className="link vedit" aria-label={`${dName(v)} aanpassen`} onClick={() => (setEditing(v.key), onOpen(true))}>
-            <I n="pencil" s={13} w={2.4} /> Aanpassen
-          </button>
-        )}
+        {editing !== v.key && editBtn(v)}
       </div>
       {canOpen && (
         <div className="vdrop" id={id} aria-hidden={!open}>
@@ -265,7 +265,7 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
       )}
       {fail && <p className="field-msg err" role="alert">{fail}</p>}
       <div className="vnew-f">
-        <span className="meta">{!bad ? <>Telt hier als <b>{kc((dnum(draft.kcal) * grams) / 100)}</b> kcal</> : `Enter of ${submitLabel} slaat het op`}</span>
+        <span className="meta">{!bad ? <>Telt hier als <b>{kc((dnum(draft.kcal) * grams) / 100)}</b> kcal</> : 'Vul de waarden van het etiket in'}</span>
         <Btn variant="ghost" onClick={onCancel}>Annuleren</Btn>
         <Btn variant="secondary" icon={busy ? undefined : 'check'} disabled={busy} onClick={() => void submit()}>{busy ? 'Opslaan…' : submitLabel}</Btn>
       </div>
@@ -312,18 +312,47 @@ export function useProductSearch(q: string) {
 }
 
 /**
- * The search field used for products everywhere: results below, Enter makes your own. The barcode
- * button opens the camera under the field; a scanned code becomes the search, as if you typed it.
+ * Search text. On a phone the field scrolls to the top so the results stay above the keyboard, and
+ * the keyboard's search key only puts the keyboard away; on a computer Enter makes your own.
  */
-export function ProductSearchField({ id, q, setQ, onEnter, placeholder, hint }: { id: string; q: string; setQ: (v: string) => void; onEnter: () => void; placeholder: string; hint: boolean }) {
+export function SearchInput({ id, q, setQ, onEnter, placeholder }: { id: string; q: string; setQ: (v: string) => void; onEnter: () => void; placeholder: string }) {
+  const { desktop } = useUi();
+  const input = useRef<HTMLInputElement>(null);
+  const toTop = () => setTimeout(() => {
+    const el = input.current, pane = document.querySelector('.content');
+    if (el && pane && document.activeElement === el) pane.scrollTo({ top: pane.scrollTop + el.getBoundingClientRect().top - pane.getBoundingClientRect().top - 80, behavior: reduced() ? 'auto' : 'smooth' });
+  }, 250);
+  return (
+    <>
+      <input ref={input} id={id} value={q} onChange={(e) => setQ(e.target.value)} onFocus={desktop ? undefined : toTop} enterKeyHint="search" autoComplete="off" autoCorrect="off" placeholder={placeholder}
+        onKeyDown={(ev) => {
+          if (ev.key !== 'Enter') return;
+          ev.preventDefault();
+          if (!desktop) input.current?.blur();
+          else if (q.trim()) onEnter();
+        }} />
+      {q && <button type="button" className="vadd-x" aria-label="Zoekveld leegmaken" onClick={() => (setQ(''), input.current?.focus())}><I n="x" s={16} w={2.4} /></button>}
+    </>
+  );
+}
+
+/** Make what you typed yourself: first under the search field, quieter than the results and set apart from them. */
+export const MakeRow = ({ title, onClick }: { title: string; onClick: () => void }) => (
+  <button type="button" className="make" onClick={onClick}><I n="plus" s={15} w={2.4} /><span>{title}</span></button>
+);
+
+/**
+ * The search field used for products everywhere: a row to make your own and the results go below it.
+ * The barcode button opens the camera under the field; a scanned code becomes the search, as if you
+ * typed it.
+ */
+export function ProductSearchField({ id, q, setQ, onMake, making }: { id: string; q: string; setQ: (v: string) => void; onMake: () => void; making: boolean }) {
   const [scan, setScan] = useState(false);
   return (
     <>
       <div className="vadd-in">
         <I n="search" s={16} />
-        <input id={id} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="go" aria-describedby={`${id}-h`} placeholder={placeholder}
-          onKeyDown={(ev) => { if (ev.key === 'Enter' && q.trim()) { ev.preventDefault(); onEnter(); } }} />
-        {q.trim() && hint && <span id={`${id}-h`} className="vadd-hint">Enter: nieuw product maken</span>}
+        <SearchInput id={id} q={q} setQ={setQ} onEnter={onMake} placeholder="Zoek een product" />
         {canScan() && (
           <button type="button" className={`vadd-scan ${scan ? 'on' : ''}`} aria-pressed={scan} aria-label={scan ? 'Scannen stoppen' : 'Barcode scannen'} title="Barcode scannen"
             onClick={() => setScan(!scan)}>
@@ -332,6 +361,7 @@ export function ProductSearchField({ id, q, setQ, onEnter, placeholder, hint }: 
         )}
       </div>
       {scan && <Scanner onClose={() => setScan(false)} onCode={(code) => (setScan(false), setQ(code))} />}
+      {q.trim() && !making && !isBarcode(q) && <MakeRow title={`“${q.trim()}” zelf maken`} onClick={onMake} />}
     </>
   );
 }
@@ -339,23 +369,14 @@ export function ProductSearchField({ id, q, setQ, onEnter, placeholder, hint }: 
 /** One AH search result; the + adds it. */
 export const AhRow = ({ p, grams, busy, disabled, onAdd }: { p: AhHit; grams: number; busy: boolean; disabled?: boolean; onAdd: () => void }) => (
   <button type="button" className="mrow" disabled={!p.has_nutrition || busy || disabled} onClick={onAdd}>
-    <span className="mrow-t">
-      <span className="mrow-l">{p.title}<SrcTag src="ah" /></span>
-      <span className="mrow-s">{p.has_nutrition ? `${Math.round(p.kcal ?? 0)} kcal per 100 ${p.basis_unit ?? 'g'}${p.serving_g ? ` · 1 portie ${fmtQ(p.serving_g)} g` : p.sales_unit_size ? ` · ${p.sales_unit_size}` : ''}` : 'Geen voedingswaarden op ah.nl'}</span>
-    </span>
-    {p.has_nutrition && <span className="mrow-k">{busy ? 'Toevoegen…' : <MacroLine right suffix={`voor ${fmtQ(Math.round(grams))} g`} m={per({ kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0 }, grams)} />}</span>}
-    {p.has_nutrition && !busy && <I n="plus" s={16} w={2.4} />}
+    <Card title={p.title} icon={p.has_nutrition ? 'plus' : undefined} m={p.has_nutrition ? per({ kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0 }, grams) : null}
+      left={busy ? 'Toevoegen…' : p.has_nutrition ? <><SrcTag src="ah" />{p.serving_g ? `portie ${fmtQ(p.serving_g)} g` : null}</> : 'Geen voedingswaarden op ah.nl'} />
   </button>
 );
 /** One product from your own database (another food's product, or NEVO). */
 const OwnRow = ({ v, grams, busy, disabled, onAdd }: { v: Variant; grams: number; busy: boolean; disabled?: boolean; onAdd: () => void }) => (
   <button type="button" className="mrow" disabled={busy || disabled} onClick={onAdd}>
-    <span className="mrow-t">
-      <span className="mrow-l">{vLabel(v)}<SrcTag src={v.source} edited={v.edited} k={v.key} /></span>
-      <span className="mrow-s">{Math.round(v.kcal)} kcal per 100 {v.unit || 'g'}{v.food && v.food !== v.name ? ` · bij ${v.food}` : ''}</span>
-    </span>
-    <span className="mrow-k">{busy ? 'Kiezen…' : <MacroLine right suffix={`voor ${fmtQ(Math.round(grams))} g`} m={per(v, grams)} />}</span>
-    {!busy && <I n="plus" s={16} w={2.4} />}
+    <Card title={vLabel(v)} left={busy ? 'Kiezen…' : <SrcTag src={v.source} edited={v.edited} k={v.key} />} icon="plus" m={per(v, grams)} />
   </button>
 );
 
@@ -372,16 +393,13 @@ const offInput = (p: OffHit) => ({
 /** The Open Food Facts product for a barcode; the + adds it, or without values it opens the form. */
 const OffRow = ({ p, grams, busy, disabled, onAdd }: { p: OffHit; grams: number; busy: boolean; disabled?: boolean; onAdd: () => void }) => (
   <button type="button" className="mrow" disabled={busy || disabled} onClick={onAdd}>
-    <span className="mrow-t">
-      <span className="mrow-l">{p.brand && !p.title.toLowerCase().includes(p.brand.toLowerCase()) ? `${p.brand} ` : ''}{p.title}<SrcTag src="off" /></span>
-      <span className="mrow-s">{p.has_nutrition ? `${Math.round(p.kcal ?? 0)} kcal per 100 ${p.basis_unit}${p.sales_unit_size ? ` · ${p.sales_unit_size}` : ''}` : 'Nog zonder voedingswaarden: vul ze in van het etiket'}</span>
-    </span>
-    {p.has_nutrition ? (
-      <span className="mrow-k">{busy ? 'Toevoegen…' : <MacroLine right suffix={`voor ${fmtQ(Math.round(grams))} g`} m={per({ kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0 }, grams)} />}</span>
-    ) : <span className="mrow-k"><b>–</b></span>}
-    {!busy && <I n={p.has_nutrition ? 'plus' : 'pencil'} s={16} w={2.4} />}
+    <Card title={`${p.brand && !p.title.toLowerCase().includes(p.brand.toLowerCase()) ? `${p.brand} ` : ''}${p.title}`} icon={p.has_nutrition ? 'plus' : 'pencil'}
+      left={busy ? 'Toevoegen…' : <SrcTag src="off" />} m={p.has_nutrition ? per({ kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0 }, grams) : null} />
   </button>
 );
+
+/** What the numbers in a list of results are for. */
+const forG = (g: number) => (g > 0 ? `, per ${fmtQ(Math.round(g))} g` : '');
 
 type Handlers = { onAh: (p: AhHit) => Promise<void>; onOwn: (v: Variant) => Promise<void>; onOff: (p: OffHit) => Promise<void>; onDraft: (d: Draft) => void };
 
@@ -409,7 +427,7 @@ function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft }: { ean
       setBusy(null);
     }
   };
-  if (fail) return <span className="field-msg warn">Opzoeken lukte niet. Druk op Enter om het product zelf te maken.</span>;
+  if (fail) return <span className="field-msg warn">Opzoeken lukte niet. <button type="button" className="link" onClick={() => onDraft(emptyDraft(ean))}>Zelf maken</button></span>;
   if (!r) return <span className="field-msg">Barcode {ean} opzoeken in je database, bij Open Food Facts en AH…</span>;
   const already = r.own.filter((v) => have.includes(v.key));
   const own = r.own.filter((v) => !have.includes(v.key));
@@ -428,7 +446,7 @@ function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft }: { ean
       )}
       {own.length > 0 && (
         <>
-          <p className="vdrop-h">In je database</p>
+          <p className="vdrop-h">In je database{forG(grams)}</p>
           <ul className="vadd-l">
             {own.map((v) => <li key={v.key}><OwnRow v={v} grams={grams} busy={busy === v.key} disabled={busy != null} onAdd={run(v.key, () => onOwn(v))} /></li>)}
           </ul>
@@ -436,16 +454,17 @@ function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft }: { ean
       )}
       {off && (
         <>
-          <p className="vdrop-h">Bij Open Food Facts</p>
+          <p className="vdrop-h">Bij Open Food Facts{forG(grams)}</p>
           <ul className="vadd-l">
             <li><OffRow p={off} grams={grams} busy={busy === 'off'} disabled={busy != null}
               onAdd={off.has_nutrition ? run('off', () => onOff(off)) : () => onDraft({ ...emptyDraft(ean), name: off.named ? off.title : '', brand: off.brand ?? '' })} /></li>
           </ul>
+          {!off.has_nutrition && <span className="field-msg">Nog zonder voedingswaarden. Tik erop en vul ze in van het etiket.</span>}
         </>
       )}
       {ah.length > 0 && (
         <>
-          <p className="vdrop-h">Bij Albert Heijn</p>
+          <p className="vdrop-h">Bij Albert Heijn{forG(grams)}</p>
           <ul className="vadd-l">
             {ah.map((p) => <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={busy != null} onAdd={run(`ah${p.id}`, () => onAh(p))} /></li>)}
           </ul>
@@ -479,11 +498,11 @@ function TextResults({ q, grams, have, onAh, onOwn }: { q: string; grams: number
       {searching && <span className="field-msg">Zoeken bij AH en in je database…</span>}
       {ahDown && <span className="field-msg warn">Albert Heijn is nu niet bereikbaar; je ziet alleen wat al in je database staat.</span>}
       {!searching && q.trim().length >= 3 && ahList.length === 0 && ownList.length === 0 && (
-        <span className="field-msg warn">Niets nieuws gevonden voor “{q}”. Druk op Enter om het zelf te maken.</span>
+        <span className="field-msg warn">Niets nieuws gevonden voor “{q}”.</span>
       )}
       {ahList.length > 0 && (
         <>
-          <p className="vdrop-h">Bij Albert Heijn</p>
+          <p className="vdrop-h">Bij Albert Heijn{forG(grams)}</p>
           <ul className="vadd-l">
             {ahList.map((p) => (
               <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={busy != null} onAdd={run(`ah${p.id}`, () => onAh(p))} /></li>
@@ -493,7 +512,7 @@ function TextResults({ q, grams, have, onAh, onOwn }: { q: string; grams: number
       )}
       {ownList.length > 0 && (
         <>
-          <p className="vdrop-h">In je database</p>
+          <p className="vdrop-h">In je database{forG(grams)}</p>
           <ul className="vadd-l">
             {ownList.map((v) => (
               <li key={v.key}><OwnRow v={v} grams={grams} busy={busy === v.key} disabled={busy != null} onAdd={run(v.key, () => onOwn(v))} /></li>
@@ -506,9 +525,8 @@ function TextResults({ q, grams, have, onAh, onOwn }: { q: string; grams: number
 }
 
 /**
- * Search for another product, or press Enter to make one of your own. Your own product needs its
- * values per 100 g before it can count, so Enter unfolds the form with the name filled in; Enter
- * there saves it and picks it.
+ * Search for another product, or make one of your own. Your own product needs its values per 100 g
+ * before it can count, so that unfolds the form with the name filled in.
  */
 function AddVariant({ k, label, have, grams, onAdded }: { k: string; label: string; have: string[]; grams: number; onAdded: (key: string) => void }) {
   const { say } = useApp();
@@ -519,7 +537,7 @@ function AddVariant({ k, label, have, grams, onAdded }: { k: string; label: stri
   return (
     <div className="vadd">
       <label className="vdrop-h" htmlFor={hid}>Zoek een ander product</label>
-      <ProductSearchField id={hid} q={q} setQ={(v) => (setQ(v), setDraft(null))} onEnter={() => setDraft(emptyDraft(q.trim()))} placeholder="Zoek een product" hint={!draft} />
+      <ProductSearchField id={hid} q={q} setQ={(v) => (setQ(v), setDraft(null))} onMake={() => setDraft(emptyDraft(q.trim()))} making={!!draft} />
       {draft ? (
         <ProductForm heading={<>Nieuw product bij {where}</>} initial={draft} grams={grams} submitLabel="Toevoegen" onCancel={() => setDraft(null)}
           onSubmit={async (d) => {
@@ -571,7 +589,7 @@ export function AddToFood({ foodId, name, have, onDone }: { foodId: number; name
   return (
     <div className="vadd">
       <div className="dsec-h"><h3><label htmlFor="vd-add">Zoek een product</label></h3><button type="button" className="link" onClick={onDone}>Annuleren</button></div>
-      <ProductSearchField id="vd-add" q={q} setQ={(v) => (setQ(v), setDraft(null))} onEnter={() => setDraft(emptyDraft(q.trim()))} placeholder="Zoek een product" hint={!draft} />
+      <ProductSearchField id="vd-add" q={q} setQ={(v) => (setQ(v), setDraft(null))} onMake={() => setDraft(emptyDraft(q.trim()))} making={!!draft} />
       {draft ? (
         <ProductForm heading={<>Nieuw product bij {where}</>} initial={draft} grams={100} submitLabel="Toevoegen" onCancel={() => setDraft(null)}
           onSubmit={async (d) => {
@@ -605,7 +623,7 @@ export function AddToFood({ foodId, name, have, onDone }: { foodId: number; name
 const slug = (x: string) => x.trim().toLowerCase();
 /**
  * Product search used wherever you pick a product: your ingredients (by name or by one of their
- * products), then Albert Heijn and your own database; Enter makes a product of your own. Picking
+ * products), then Albert Heijn and your own database, or make a product of your own. Picking
  * hands back the ingredient and, when the hit was a specific product, its variant.
  */
 export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = true }: {
@@ -640,7 +658,7 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
   return (
     <>
       <h3 className="as-h"><label htmlFor={id}>{lbl}</label></h3>
-      <ProductSearchField id={id} q={qp} setQ={(v) => (setQp(v), setDraft(null))} onEnter={() => setDraft(emptyDraft(qp.trim()))} placeholder="Zoek een product" hint={!draft} />
+      <ProductSearchField id={id} q={qp} setQ={(v) => (setQp(v), setDraft(null))} onMake={() => setDraft(emptyDraft(qp.trim()))} making={!!draft} />
       {draft ? (
         <ProductForm key={draft.name} heading="Nieuw product" initial={draft} grams={100} submitLabel="Toevoegen" onCancel={() => setDraft(null)}
           onSubmit={async (d) => {
@@ -660,18 +678,14 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
               return (
                 <li key={i.k}>
                   <button type="button" className="pick-r" onClick={() => pick(i.k, i.label, v?.key ?? null)}>
-                    <span className="pick-t">
-                      <span>{i.label}</span>
-                      <span className="meta">{fmtQ(e.grams!)} g · {shown.source === 'none' ? 'nog geen product' : <>{dName(shown)} <SrcTag src={shown.source} edited={shown.edited} k={shown.key} /></>}</span>
-                      <KcalBar m={entryMacros(e)} />
-                    </span>
-                    <I n="chevronRight" s={16} w={2.4} />
+                    <Card title={shown.source === 'none' ? i.label : dName(shown)} m={entryMacros(e)} icon="chevronRight"
+                      left={<>{fmtQ(e.grams!)} g{shown.source === 'none' ? ' · nog geen product' : <SrcTag src={shown.source} edited={shown.edited} k={shown.key} />}</>} />
                   </button>
                 </li>
               );
             })}
           </ul>
-          {qp && !hits.length && !isBarcode(qp) && <p className="meta">Nog niet in je database.</p>}
+          {qp && qp.trim().length < 3 && !hits.length && <p className="meta">Nog niet in je database.</p>}
           {qp.trim().length >= 3 && (
             <div className="ap-ah">
               <Results q={qp} grams={100} have={hits.flatMap((x) => variants(x.i.k).map((v) => v.key))} onDraft={setDraft}

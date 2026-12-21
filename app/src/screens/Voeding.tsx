@@ -5,7 +5,7 @@ import {
 } from '../lib/mealie';
 import { currentToken, editProduct, forgetFood, ingOfFood, pickReason, pickVariant, usesOf } from '../lib/counter';
 import { MacroKey, MacroLine } from '../ui/wheel';
-import { AddToFood, ProductForm, SrcTag, draftOfValues, numsOf } from './Products';
+import { AddToFood, Card, ProductForm, SrcTag, draftOfValues, numsOf } from './Products';
 import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
@@ -14,11 +14,11 @@ import { I } from '../ui/icons';
 import { Empty, Header, MacroBar } from '../ui/parts';
 
 /** kcal per 100 g of the product the Caloriënteller uses for this food, with its macros. */
-const FoodMacros = ({ id, it }: { id: number; it: { kcal: number | null; carb?: number | null; protein?: number | null; fat?: number | null } }) => {
+const foodMacros = (id: number, it: { kcal: number | null; carb?: number | null; protein?: number | null; fat?: number | null }) => {
   const ing = ingOfFood(id);
   const v = ing ? pickVariant(ing) : null;
   const m = v && v.source !== 'none' ? v : { kcal: it.kcal ?? 0, c: it.carb ?? 0, p: it.protein ?? 0, f: it.fat ?? 0 };
-  return <MacroLine right m={{ kcal: m.kcal, c: m.c, p: m.p, f: m.f }} />;
+  return { kcal: m.kcal, c: m.c, p: m.p, f: m.f };
 };
 
 const SRC: Record<FoodSourceName, string> = { manual: 'Zelfgemaakt', ah: 'Albert Heijn', nevo: 'NEVO', yazio: 'Yazio' };
@@ -85,11 +85,7 @@ export function Voeding({ onBack }: { onBack?: () => void }) {
           {shown.map((it) => (
             <li key={it.id}>
               <button type="button" className={`frow ${openId === it.id ? 'sel' : ''}`} aria-current={openId === it.id || undefined} {...pick(it.id)}>
-                <span className="frow-t">
-                  <span className="frow-l">{it.name}{!!it.merged_count && <span className="mtag">+{it.merged_count}</span>}<Badge it={it} short /></span>
-                  <span className="frow-s">{it.brand ? `${it.brand} · ` : ''}{it.times_logged}× gelogd</span>
-                </span>
-                <span className="mrow-k">{it.kcal != null ? <FoodMacros id={it.id} it={it} /> : <b>–</b>}</span>
+                <Card title={<>{it.name}{!!it.merged_count && <span className="mtag">+{it.merged_count}</span>}</>} left={<Badge it={it} short />} m={it.kcal != null ? foodMacros(it.id, it) : null} />
               </button>
             </li>
           ))}
@@ -322,7 +318,7 @@ function MergeWith({ self, items, act }: { self: number; items: QueueItem[]; act
         <ul className="clist">
           {hits.map((it) => (
             <li key={it.id}>
-              <span className="clist-t"><span>{it.name}</span><span className="meta">{it.brand ? `${it.brand} · ` : ''}{it.times_logged}×</span>{it.kcal != null && <FoodMacros id={it.id} it={it} />}</span>
+              <span className="clist-t"><span>{it.name}</span><span className="meta">{it.brand ? `${it.brand} · ` : ''}{it.times_logged}×</span>{it.kcal != null && <MacroLine m={foodMacros(it.id, it)} />}</span>
               <Btn variant="ghost" icon="merge" done="Samengevoegd" run={() => act({ action: 'merge', ids: [it.id] }).then(() => setQ(''))}>Samenvoegen</Btn>
             </li>
           ))}

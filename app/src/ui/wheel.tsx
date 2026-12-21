@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type SyntheticEvent } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { M } from '../lib/counter';
 
 export const COL = { c: '#8fb8f0', p: '#f2a93b', f: '#e58fb4' } as const;
@@ -8,50 +8,33 @@ const ORDER: K[] = ['c', 'p', 'f'];
 const fmt = (n: number) => Math.round(n).toLocaleString('nl-NL');
 
 /**
- * Arc layout: regions sized by the target's energy share. Overflow pours out of
- * its own region across the shared border: what comes in from the left sits at
- * the start of a region (its own fill moves up behind it), what comes in from
- * the right sits at its end. If the neighbour is full it passes on to the next.
+ * Arc layout: regions sized by the target's energy share, each colour one unbroken piece. A macro
+ * over its target grows out of its own region and pushes its neighbour aside, also when that
+ * neighbour is full; the part over the target (`spills`, hatched) is always attached to its own
+ * colour. With no room left on the arc the overflow is cut to what fits.
  */
 export function layout(m: M, t: { c: number; p: number; f: number }) {
   const T = { c: t.c * 4, p: t.p * 4, f: t.f * 9 };
   const E = { c: m.c * 4, p: m.p * 4, f: m.f * 9 };
   const tot = T.c + T.p + T.f || 1;
-  let at = 0;
-  const reg = ORDER.map((k) => {
-    const share = T[k] / tot;
-    const r = { k, start: at, share, own: Math.min(E[k], T[k]) / tot, ownStart: at, over: Math.max(0, E[k] - T[k]) / tot,
-      fromL: [] as { from: K; len: number }[], fromR: [] as { from: K; len: number }[] };
-    at += share;
-    return r;
-  });
-  const sum = (l: { len: number }[]) => l.reduce((n, x) => n + x.len, 0);
-  const free = (r: (typeof reg)[number]) => Math.max(0, r.share - r.own - sum(r.fromL) - sum(r.fromR));
-  const pour = (i: number, dir: 1 | -1, left: number) => {
-    for (let j = i + dir; left > 1e-9 && j >= 0 && j < reg.length; j += dir) {
-      const len = Math.min(free(reg[j]), left);
-      if (len > 0) (dir > 0 ? reg[j].fromL : reg[j].fromR).push({ from: reg[i].k, len });
-      left -= len;
-    }
-    return left;
-  };
-  reg.forEach((r, i) => {
-    if (r.over <= 0) return;
-    if (i === 0) pour(i, 1, r.over);
-    else if (i === reg.length - 1) pour(i, -1, r.over);
-    else {
-      // The middle macro pours first towards the side with the most room.
-      const dir = free(reg[i + 1]) >= free(reg[i - 1]) ? 1 : -1;
-      pour(i, dir === 1 ? -1 : 1, pour(i, dir, r.over));
-    }
-  });
-  const spills: { from: K; into: K; start: number; len: number }[] = [];
-  for (const r of reg) {
-    let a = r.start;
-    for (const x of r.fromL) { spills.push({ from: x.from, into: r.k, start: a, len: x.len }); a += x.len; }
-    r.ownStart = a;
-    let b = r.start + r.share;
-    for (const x of r.fromR) { b -= x.len; spills.push({ from: x.from, into: r.k, start: b, len: x.len }); }
+  const own = { c: Math.min(E.c, T.c) / tot, p: Math.min(E.p, T.p) / tot, f: Math.min(E.f, T.f) / tot };
+  const raw = { c: Math.max(0, E.c - T.c) / tot, p: Math.max(0, E.p - T.p) / tot, f: Math.max(0, E.f - T.f) / tot };
+  const fit = Math.min(1, (1 - own.c - own.p - own.f) / (raw.c + raw.p + raw.f || 1));
+  const over = { c: raw.c * fit, p: raw.p * fit, f: raw.f * fit };
+  const start = { c: 0, p: T.c / tot, f: (T.c + T.p) / tot };
+  const share = { c: T.c / tot, p: T.p / tot, f: T.f / tot };
+  const len = { c: own.c + over.c, p: own.p + over.p, f: own.f + over.f };
+  // Where each piece begins: at its own region, unless a neighbour pushes it.
+  const p0 = Math.max(0, Math.min(Math.max(start.p, len.c), 1 - len.f - len.p));
+  const f0 = Math.max(0, Math.min(Math.max(start.f, p0 + len.p), 1 - len.f));
+  const at = { c: 0, p: p0, f: f0 };
+  // The hatched part sits on the side where the colour crosses its border.
+  const left = { c: 0, p: Math.min(over.p, Math.max(0, start.p - p0)), f: over.f };
+  const reg = ORDER.map((k) => ({ k, start: start[k], share: share[k], own: own[k], ownStart: at[k] + left[k] }));
+  const spills: { from: K; start: number; len: number }[] = [];
+  for (const k of ORDER) {
+    if (left[k] > 1e-9) spills.push({ from: k, start: at[k], len: left[k] });
+    if (over[k] - left[k] > 1e-9) spills.push({ from: k, start: at[k] + left[k] + own[k], len: over[k] - left[k] });
   }
   return { reg, spills };
 }
@@ -204,42 +187,6 @@ export function MacroBars({ m, t }: { m: M; t: { c: number; p: number; f: number
   );
 }
 
-/** Small ring per meal: how much of each day target it covers, same colours and order. */
-export function MealRing({ m, t, size = 40, hover, onHover }: { m: M; t: { c: number; p: number; f: number }; size?: number; hover?: K | null; onHover?: (k: K | null) => void }) {
-  const id = useId().replace(/:/g, '');
-  const live = useMounted();
-  const { reg } = layout(live ? m : { kcal: 0, p: 0, c: 0, f: 0 }, t);
-  const seg = (a: number, len: number) => ({ strokeDasharray: `${Math.max(0, len - 0.012)} 3`, strokeDashoffset: -(a + 0.006) });
-  return (
-    <svg className={`mring ${onHover ? 'live' : ''}`} width={size} height={size} viewBox="0 0 40 40" role="img" aria-label={`Koolhydraten ${fmt(m.c)} g, eiwitten ${fmt(m.p)} g, vetten ${fmt(m.f)} g`}>
-      <Patterns id={id} />
-      <g transform="rotate(-90 20 20)">
-        {reg.map((x) => (
-          <g key={x.k} className={hover && hover !== x.k ? 'w-dim' : ''}>
-            <circle cx="20" cy="20" r="15" pathLength={1} className="mr-reg" stroke={`url(#${id}-ht-${x.k})`} style={seg(x.start, x.share)} />
-            <circle cx="20" cy="20" r="15" pathLength={1} className="mr-fill" stroke={COL[x.k]} style={seg(x.start, Math.min(x.own, x.share))} />
-          </g>
-        ))}
-        {onHover && reg.map((x) => (
-          <circle
-            key={`h${x.k}`}
-            cx="20" cy="20" r="15" pathLength={1}
-            className="mr-hit"
-            style={seg(x.start, x.share)}
-            tabIndex={0}
-            aria-label={`${NAME[x.k]}: ${fmt(m[x.k])} g`}
-            onPointerEnter={() => onHover(x.k)}
-            onPointerLeave={() => onHover(null)}
-            onFocus={() => onHover(x.k)}
-            onBlur={() => onHover(null)}
-            onClick={() => onHover(hover === x.k ? null : x.k)}
-          />
-        ))}
-      </g>
-    </svg>
-  );
-}
-
 const g0 = (n: number) => (n > 0 && n < 1 ? '<1' : Math.round(n).toLocaleString('nl-NL'));
 /** Carbs, protein and fat in grams, each in its own colour; hovering writes it out. */
 export const MacroChips = ({ c, p, f }: { c: number; p: number; f: number }) => (
@@ -266,35 +213,4 @@ export const MacroKey = ({ className = '', note = 'in gram' }: { className?: str
     {(['c', 'p', 'f'] as const).map((k) => <span key={k}><i style={{ background: COL[k] }} />{NAME[k]}</span>)}
     <span className="mkey-n">{note}</span>
   </p>
-);
-
-/**
- * kcal with a thin bar of where the energy comes from (carbs and protein 4 kcal per gram, fat 9).
- * Tapping the bar swaps it for the grams in colour; tapping again brings the bar back.
- */
-export function KcalBar({ m }: { m: { kcal: number; c: number; p: number; f: number } }) {
-  const [grams, setGrams] = useState(false);
-  const e = { c: m.c * 4, p: m.p * 4, f: m.f * 9 };
-  const toggle = (ev: SyntheticEvent) => { ev.stopPropagation(); ev.preventDefault(); setGrams((g) => !g); };
-  return (
-    <span className="kbar">
-      <b>{Math.round(m.kcal).toLocaleString('nl-NL')} kcal</b>
-      <span role="button" tabIndex={0} className={`kbar-t ${grams ? 'on' : ''}`} aria-pressed={grams} aria-label={grams ? 'Verdeling als balkje' : 'Toon de grammen'}
-        title={grams ? undefined : `${g0(m.c)} g koolhydraten, ${g0(m.p)} g eiwitten, ${g0(m.f)} g vetten`}
-        onClick={toggle} onPointerDown={(ev) => ev.stopPropagation()} onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && toggle(ev)}>
-        {grams ? <MacroChips c={m.c} p={m.p} f={m.f} /> : (
-          <span className="kbar-bar" aria-hidden="true">
-            {(['c', 'p', 'f'] as const).map((k) => <span key={k} style={{ flexGrow: e[k], background: COL[k] }} />)}
-          </span>
-        )}
-      </span>
-    </span>
-  );
-}
-/** A meal's ring with its share of the day's kcal in the middle. */
-export const RingPct = ({ m, t, kcalTarget, size = 46 }: { m: M; t: { c: number; p: number; f: number }; kcalTarget: number; size?: number }) => (
-  <span className="ring-pct" style={{ width: size, height: size }}>
-    <MealRing m={m} t={t} size={size} />
-    {m.kcal > 0 && <b aria-hidden="true">{Math.round((m.kcal / (kcalTarget || 1)) * 100)}%</b>}
-  </span>
 );
