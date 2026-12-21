@@ -465,11 +465,17 @@ export interface NewProduct {
   sales_unit_size?: string | null;
   gtin?: string | null;
   nevo?: string;
+  serving_g?: number | null;
 }
+/** Grams of one serving of a product just taken from ah.nl (one broodje), so picking it counts one. */
+const servings = new Map<string, number>();
+export const servingOf = (key: string | null | undefined) => (key ? servings.get(key) ?? null : null);
 /** Adds a product to the database for this ingredient and makes it the pick. Returns its variant key. */
 export async function addProduct(p: NewProduct & { food_id?: number }): Promise<string> {
   const food_id = p.food_id ?? state.info[p.k]?.food?.id;
-  const r = await api<IngInfo & { key: string }>('POST', '/api/counter/product', { ...p, food_id });
+  const { serving_g, ...body } = p;
+  const r = await api<IngInfo & { key: string }>('POST', '/api/counter/product', { ...body, food_id });
+  if (serving_g) servings.set(r.key, serving_g);
   set((s) => ({
     info: { ...s.info, [p.k]: { food: r.food, piece: r.piece, variants: r.variants } },
     lastVariant: { ...s.lastVariant, [p.k]: r.key },
@@ -507,6 +513,7 @@ export interface AhHit {
   brand: string | null;
   sales_unit_size: string | null;
   gtin?: string | null;
+  serving_g?: number | null;
   has_nutrition: boolean;
   basis_unit?: 'g' | 'ml';
   kcal?: number | null;

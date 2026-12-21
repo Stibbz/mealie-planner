@@ -341,7 +341,7 @@ export const AhRow = ({ p, grams, busy, disabled, onAdd }: { p: AhHit; grams: nu
   <button type="button" className="mrow" disabled={!p.has_nutrition || busy || disabled} onClick={onAdd}>
     <span className="mrow-t">
       <span className="mrow-l">{p.title}<SrcTag src="ah" /></span>
-      <span className="mrow-s">{p.has_nutrition ? `${Math.round(p.kcal ?? 0)} kcal per 100 ${p.basis_unit ?? 'g'}${p.sales_unit_size ? ` · ${p.sales_unit_size}` : ''}` : 'Geen voedingswaarden op ah.nl'}</span>
+      <span className="mrow-s">{p.has_nutrition ? `${Math.round(p.kcal ?? 0)} kcal per 100 ${p.basis_unit ?? 'g'}${p.serving_g ? ` · 1 portie ${fmtQ(p.serving_g)} g` : p.sales_unit_size ? ` · ${p.sales_unit_size}` : ''}` : 'Geen voedingswaarden op ah.nl'}</span>
     </span>
     {p.has_nutrition && <span className="mrow-k">{busy ? 'Toevoegen…' : <MacroLine right suffix={`voor ${fmtQ(Math.round(grams))} g`} m={per({ kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0 }, grams)} />}</span>}
     {p.has_nutrition && !busy && <I n="plus" s={16} w={2.4} />}
@@ -360,7 +360,7 @@ const OwnRow = ({ v, grams, busy, disabled, onAdd }: { v: Variant; grams: number
 );
 
 const ahInput = (p: AhHit) => ({
-  kind: 'ah' as const, title: p.title, brand: p.brand ?? 'AH', ah_id: p.id, sales_unit_size: p.sales_unit_size, gtin: p.gtin ?? null,
+  kind: 'ah' as const, title: p.title, brand: p.brand ?? 'AH', ah_id: p.id, sales_unit_size: p.sales_unit_size, gtin: p.gtin ?? null, serving_g: p.serving_g ?? null,
   kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0, unit: p.basis_unit === 'ml' ? 'ml' : 'g',
 });
 

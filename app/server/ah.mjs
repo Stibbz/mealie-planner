@@ -11,7 +11,7 @@ const NOT_FOOD = /huishoud|schoonmaak|was(middel|goed)|drogis|persoonlijke verzo
 const SEARCH = `query Search($input: SearchProductsInput!){
   searchProductsExperimental(input:$input){ products{ id title salesUnitSize category } }}`;
 const detailQuery = (withBrand) => `query P($id: Int!){ product(id:$id){ id title salesUnitSize${withBrand ? ' brand' : ''}
-  tradeItem{ gtin nutritions{ basisQuantity preparationState nutrients{ value type } } } }}`;
+  tradeItem{ gtin nutritions{ basisQuantity servingSize preparationState nutrients{ value type } } } }}`;
 
 export class AhError extends Error {
   constructor(status, message) {
@@ -89,6 +89,17 @@ function macros(product) {
   return out;
 }
 
+// One serving in grams, from the label's serving size ("1 broodje (60 g)", "60 gram"). Per 100 g
+// values are the basis, so a serving only helps where it is a weight.
+export function servingGrams(product) {
+  for (const n of product?.tradeItem?.nutritions ?? []) {
+    const m = String(n.servingSize ?? '').match(/([\d.,]+)\s*(?:g|gr|gram)\b/i);
+    const v = m ? num(m[1]) : null;
+    if (v != null && v > 0 && v <= 2000) return v;
+  }
+  return null;
+}
+
 async function product(id) {
   if (brandField) {
     try {
@@ -121,6 +132,7 @@ export async function searchAh(term) {
         brand: brandOf(p),
         sales_unit_size: p.salesUnitSize ?? h.salesUnitSize ?? null,
         gtin: p.tradeItem?.gtin ?? null,
+        serving_g: servingGrams(p),
         category: h.category ?? null,
         has_nutrition: !!m,
         ...(m ?? {}),

@@ -4,6 +4,14 @@ import { App } from './App';
 import { AppProvider } from './state';
 import './styles.css';
 
+// Numbers are replaced, not edited: focusing an amount selects it, so typing starts fresh.
+document.addEventListener('focusin', (ev) => {
+  const t = ev.target;
+  if (t instanceof HTMLInputElement && !t.readOnly && !t.disabled && (t.inputMode === 'decimal' || t.inputMode === 'numeric' || t.type === 'number')) {
+    setTimeout(() => document.activeElement === t && t.select(), 0);
+  }
+});
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppProvider>
