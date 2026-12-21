@@ -99,7 +99,7 @@ export function PillTabs({ items, value, onChange, vertical = false, label, clas
 /* ── Toggle squash ──────────────────────────────────────────── */
 export function Toggle({ on, onChange, label, hint, id }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string; id?: string }) {
   return (
-    <label className="tg-row" htmlFor={id}>
+    <label className="tg-row tg-switch" htmlFor={id}>
       <span className="tg-text">
         <span className="tg-label">{label}</span>
         {hint && <span className="tg-hint">{hint}</span>}
