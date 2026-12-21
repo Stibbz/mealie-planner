@@ -17,7 +17,7 @@ export function Connect() {
   return (
     <div className="onb">
       <form className="onb-card" onSubmit={submit} noValidate>
-        <div className="brand"><span className="brand-mark"><I n="koken" s={18} w={2.2} /></span>Keukenkast</div>
+        <div className="brand"><span className="brand-mark"><I n="koken" s={18} w={2.2} /></span>Foodplanner</div>
         <p className="eyebrow">Stap 1 van 2</p>
         <h1 className="onb-h">Verbind met je Mealie</h1>
         <p className="meta">Je recepten blijven in Mealie. Hier zie je wat je kunt koken met wat je in huis hebt, plan je je week en tel je je calorieën.</p>

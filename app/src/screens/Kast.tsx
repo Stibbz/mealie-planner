@@ -75,7 +75,7 @@ export function Kast() {
 
   return (
     <div className="screen">
-      <Header title="Kast" sub={`${haveN} in huis · ${stapleN} meestal in huis · ${soonN} bijna op`}>
+      <Header title="Keukenkast" sub={`${haveN} in huis · ${stapleN} meestal in huis · ${soonN} bijna op`}>
         <SearchExpand value={q} onChange={setQ} placeholder="Zoek ingrediënt" />
         <Menu
           label="Sorteren"
@@ -199,7 +199,7 @@ function KRow({ k, label, st, left, n, open, onOpen, onTap, onLife, onStaple }: 
               </div>
               <p className="kp-preview" aria-live="polite">
                 {st === 'have' ? 'Gaat vanzelf uit op ' : 'Aangevinkt staat het in huis tot '}
-                <b>{weekday(st === 'have' ? new Date(s.have[k] + days * DAY_MS) : until)}</b>. Geen houdbaarheidsdatum, wel een schatting zodat je kast klopt.
+                <b>{weekday(st === 'have' ? new Date(s.have[k] + days * DAY_MS) : until)}</b>. Geen houdbaarheidsdatum, wel een schatting zodat je keukenkast klopt.
               </p>
             </>
           )}

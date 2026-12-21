@@ -28,7 +28,7 @@ export function Staples() {
       <div className="onb-card onb-wide">
         <p className="eyebrow">Stap 2 van 2</p>
         <h1 className="onb-h">Wat heb je meestal in huis?</h1>
-        <p className="meta">De meest gebruikte ingrediënten uit je recepten. Wat je hier aanvinkt telt altijd mee, tot je het in de Kast als op markeert.</p>
+        <p className="meta">De meest gebruikte ingrediënten uit je recepten. Wat je hier aanvinkt telt altijd mee, tot je het in de Keukenkast als op markeert.</p>
         <ul className="llist onb-list">
           {foods.slice(0, 24).map((f) => (
             <li key={f.k} className={`lrow ${s.onb[f.k] ? '' : ''}`}>

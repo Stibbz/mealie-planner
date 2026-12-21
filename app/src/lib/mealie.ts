@@ -67,7 +67,7 @@ export async function login(base: string, username: string, password: string): P
 // Session tokens expire after a couple of days; an API token lasts years and can
 // be revoked in the Mealie profile.
 export async function createApiToken(c: Conn): Promise<string> {
-  const name = `Keukenkast ${new Date().toISOString().slice(0, 10)}`;
+  const name = `Foodplanner ${new Date().toISOString().slice(0, 10)}`;
   const res = await call<{ token: string }>(c, '/api/users/api-tokens', { method: 'POST', body: JSON.stringify({ name }) });
   return res.token;
 }
@@ -182,7 +182,7 @@ export interface ShopItemIn {
 export async function sendToShoppingList(c: Conn, items: ShopItemIn[]): Promise<string> {
   const lists = await call<Page<{ id: string; name: string }>>(c, '/api/households/shopping/lists?page=1&perPage=-1');
   let list = lists.items[0];
-  if (!list) list = await call(c, '/api/households/shopping/lists', { method: 'POST', body: JSON.stringify({ name: 'Keukenkast' }) });
+  if (!list) list = await call(c, '/api/households/shopping/lists', { method: 'POST', body: JSON.stringify({ name: 'Foodplanner' }) });
   await call(c, '/api/households/shopping/items/create-bulk', {
     method: 'POST',
     body: JSON.stringify(items.map((i) => ({ shoppingListId: list.id, isFood: !!i.foodId, ...i }))),
