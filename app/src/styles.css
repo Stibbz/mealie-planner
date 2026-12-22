@@ -1316,4 +1316,13 @@ button.meal-h > svg { flex: none; color: var(--muted); }
   .w-bars small { display: none; }
   .mp-list .mrow { padding-left: 14px; padding-right: 10px; }
   .mp-list .card-b { gap: 4px 6px; }
+  .card-b { position: relative; }
+  .card-b:has(> svg:last-child) { padding-right: 20px; }
+  .card-b > svg:last-child { position: absolute; right: 0; top: 0; bottom: 0; margin: auto; }
+  .w-bars .wb-n { gap: 5px; font-size: 12px; letter-spacing: -.02em; }
+  .w-bars li { column-gap: 5px; }
+  .t-band { grid-template-columns: 128px minmax(0, 1fr); gap: 12px; }
+  .wheel.compact .w-mid b { font-size: 16px; }
+  .wheel.compact .w-mid small { font-size: 10px; }
+  .compose-page .es-amt input { width: 66px; }
 }
