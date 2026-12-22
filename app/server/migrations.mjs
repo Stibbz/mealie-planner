@@ -135,6 +135,14 @@ export const MIGRATIONS = [
       }
     },
   },
+  {
+    // What one serving of a product weighs ("Portiegrootte" on ah.nl). NULL: not looked up yet, 0: the shop has none.
+    id: '005_serving',
+    run(db) {
+      const cols = new Set(db.prepare('PRAGMA table_info(food_source)').all().map((c) => c.name));
+      if (cols.size && !cols.has('serving_g')) db.exec('ALTER TABLE food_source ADD COLUMN serving_g REAL');
+    },
+  },
 ];
 
 /** The food's name occurs in the product's name, but only in the middle of a word ("ei" in "Pasteitjes"). */

@@ -614,7 +614,7 @@ export function AddToFood({ foodId, name, have, onDone }: { foodId: number; name
           }}
           onOwn={async (v) => {
             await addProduct({ k, label: name, food_id: foodId, kind: v.key.startsWith('n:') ? 'nevo' : v.source === 'ah' ? 'ah' : isOffKey(v.key) && v.gtin ? 'off' : 'manual', nevo: v.key.startsWith('n:') ? v.key.slice(2) : undefined,
-              title: v.name, brand: v.brand, gtin: v.gtin ?? null, kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit, ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined });
+              title: v.name, brand: v.brand, gtin: v.gtin ?? null, kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit, ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined, serving_g: v.source === 'ah' && v.serving != null ? v.serving : undefined });
             say(`${vLabel(v)} staat nu bij ${where}`);
             onDone();
           }} />
@@ -629,19 +629,22 @@ const slug = (x: string) => x.trim().toLowerCase();
  * products), then Albert Heijn and your own database, or make a product of your own. Picking
  * hands back the ingredient and, when the hit was a specific product, its variant.
  */
-export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = true }: {
-  id: string; label: string; onPick: (k: string, label: string, key: string | null) => void; exclude?: string[]; suggest?: boolean;
+export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = true, q, setQ }: {
+  /** `q` and `setQ`: the search is shared with another list, which then also says what this is. */
+  q?: string; setQ?: (v: string) => void; id: string; label?: string; onPick: (k: string, label: string, key: string | null) => void; exclude?: string[]; suggest?: boolean;
 }) {
-  const { foods, say } = useApp();
+  const { foods } = useApp();
   const c = useCounter();
-  const [qp, setQp] = useState('');
+  const [qOwn, setQOwn] = useState('');
+  const qp = q ?? qOwn;
+  const setQp = setQ ?? setQOwn;
   const [draft, setDraft] = useState<Draft | null>(null);
   const recent = Object.keys(c.lastGrams);
   const pool = [...recent.filter((k) => !foods.some((f) => f.k === k)).map((k) => ({ k, label: k.charAt(0).toUpperCase() + k.slice(1) })), ...foods];
   const hits = (qp
     ? pool.map((i) => ({ i, v: fuzzy(qp, i.label) ? null : variants(i.k).find((v) => fuzzy(qp, vLabel(v))) ?? undefined })).filter((x) => x.v !== undefined)
-    : suggest ? pool.filter((i) => recent.includes(i.k)).concat(pool.filter((i) => !recent.includes(i.k))).slice(0, 5).map((i) => ({ i, v: null as Variant | null })) : []
-  ).filter((x) => !exclude.includes(x.i.k)).slice(0, 8);
+    : suggest ? pool.filter((i) => recent.includes(i.k)).concat(pool.filter((i) => !recent.includes(i.k))).slice(0, 12).map((i) => ({ i, v: null as Variant | null })) : []
+  ).filter((x) => !exclude.includes(x.i.k)).slice(0, 12);
   useEffect(() => void ensureInfo(hits.map((x) => ({ k: x.i.k, label: x.i.label }))), [qp, foods.length]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The ingredient a product belongs to: one of yours with that name, else the longest one that it is, else a new one. */
   const ingFor = (title: string) => {
@@ -659,7 +662,7 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
   };
   return (
     <>
-      <h3 className="as-h"><label htmlFor={id}>{lbl}</label></h3>
+      {lbl && <h3 className="as-h"><label htmlFor={id}>{lbl}</label></h3>}
       <ProductSearchField id={id} q={qp} setQ={(v) => (setQp(v), setDraft(null))} onMake={() => setDraft(emptyDraft(qp.trim()))} making={!!draft} />
       {draft ? (
         <ProductForm key={draft.name} heading="Nieuw product" initial={draft} grams={100} submitLabel="Toevoegen" onCancel={() => setDraft(null)}
@@ -667,15 +670,13 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
             const i = ingFor(d.name);
             await ready(i);
             const key = await addProduct({ k: i.k, label: i.label, kind: 'manual', title: d.name.trim(), brand: d.brand.trim() || null, unit: 'g', ...numsOf(d) });
-            say(`${d.name.trim()} staat nu bij ${i.label.toLowerCase()} in je database`);
             pick(i.k, i.label, key);
           }} />
       ) : (
         <>
           <ul className="pick">
             {hits.map(({ i, v }) => {
-              const e = foodEntry(i.k, i.label);
-              if (v) e.variants = { [i.k]: v.key };
+              const e = foodEntry(i.k, i.label, v?.key);
               const shown = v ?? pickVariant(i.k);
               return (
                 <li key={i.k}>
@@ -695,14 +696,12 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
                   const i = ingFor(p.title);
                   await ready(i);
                   const key = await addProduct({ k: i.k, label: i.label, ...offInput(p) });
-                  say(`${p.title} staat nu bij ${i.label.toLowerCase()} in je database`);
                   pick(i.k, i.label, key);
                 }}
                 onAh={async (p) => {
                   const i = ingFor(p.title);
                   await ready(i);
                   const key = await addProduct({ k: i.k, label: i.label, ...ahInput(p) });
-                  say(`${p.title} staat nu bij ${i.label.toLowerCase()} in je database`);
                   pick(i.k, i.label, key);
                 }}
                 onOwn={async (v) => {

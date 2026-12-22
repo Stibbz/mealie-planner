@@ -47,6 +47,8 @@ export interface Variant {
   approved: boolean;
   edited?: boolean;
   gtin?: string | null;
+  /** What one serving weighs (ah.nl's Portiegrootte). Null: not looked up yet, 0: AH has none. */
+  serving?: number | null;
   more?: { sugar: number | null; fiber: number | null; satfat: number | null; unsatfat: number | null };
   food?: string;
 }
@@ -243,8 +245,10 @@ export async function ensureInfo(items: { k: string; label: string }[]) {
   const uniq = [...new Map(todo.map((i) => [i.k, i])).values()];
   uniq.forEach((i) => pending.add(i.k));
   try {
-    const r = await api<Record<string, IngInfo>>('POST', '/api/counter/variants', { items: uniq });
-    set((s) => ({ info: { ...s.info, ...r } }));
+    // The server answers 300 at a time.
+    const parts = Array.from({ length: Math.ceil(uniq.length / 250) }, (_, i) => uniq.slice(i * 250, (i + 1) * 250));
+    const r = await Promise.all(parts.map((items) => api<Record<string, IngInfo>>('POST', '/api/counter/variants', { items })));
+    set((s) => ({ info: Object.assign({ ...s.info }, ...r) }));
   } catch (e) {
     if (e instanceof ApiError && e.status === 503) set({ products: false });
   } finally {
@@ -356,9 +360,14 @@ export function recipeEntry(r: Recipe, fromWeek = false): Entry {
     fromWeek,
   };
 }
-export function foodEntry(k: string, label: string): Entry {
-  const v = pickVariant(k).key;
-  return { id: newId(), k, label, grams: state.lastGrams[k] ?? state.info[k]?.piece ?? 100, variants: v ? { [k]: v } : {} };
+/** A loose product with the grams you used last for it, else one serving. `key`: the product, when one was picked. */
+export function foodEntry(k: string, label: string, key?: string | null): Entry {
+  const v = pickVariant(k, key ?? undefined).key;
+  const serving = servingOf(v);
+  const last = state.lastGrams[k];
+  // 100 g is what was filled in while servings were missing, so it says nothing about how much you eat.
+  const known = last != null && !(last === 100 && serving) && !fresh.has(v) && (!key || state.lastVariant[k] === key);
+  return { id: newId(), k, label, grams: (known ? last : serving) ?? last ?? state.info[k]?.piece ?? 100, variants: v ? { [k]: v } : {} };
 }
 
 // ---------- changes ----------
@@ -368,6 +377,7 @@ const sendEntry = (day: string, meal: MealKey, e: Entry, remember: boolean) =>
 
 /** Saves an entry. Unless told otherwise it also becomes the default for next time. */
 export function putEntry(day: string, meal: MealKey, e: Entry, remember = true) {
+  if (remember) Object.values(e.variants).forEach((v) => fresh.delete(v));
   set((s) => {
     const d = s.days[day] ?? emptyDay();
     const exists = d[meal].some((x) => x.id === e.id);
@@ -467,15 +477,31 @@ export interface NewProduct {
   nevo?: string;
   serving_g?: number | null;
 }
-/** Grams of one serving of a product just taken from ah.nl (one broodje), so picking it counts one. */
-const servings = new Map<string, number>();
-export const servingOf = (key: string | null | undefined) => (key ? servings.get(key) ?? null : null);
+/** Products just taken from ah.nl: picking one counts one serving, whatever you ate of another brand. */
+const fresh = new Set<string>();
+const byKey = (key: string) => Object.values(state.info).flatMap((i) => i.variants).find((v) => v.key === key);
+/** Grams of one serving of a product (one broodje), when AH gives it. */
+export const servingOf = (key: string | null | undefined) => (key && byKey(key)?.serving) || null;
+export const freshServing = (key: string) => (fresh.has(key) ? servingOf(key) : null);
+const asked = new Set<string>();
+/** AH products saved before servings were kept: ask once, the server remembers the answer. */
+export async function ensureServing(key: string | null | undefined): Promise<number | null> {
+  if (!key || !/^\d+:ah:\d+$/.test(key) || asked.has(key) || byKey(key)?.serving != null) return null;
+  asked.add(key);
+  try {
+    const { serving } = await api<{ serving: number }>('GET', `/api/counter/serving?key=${encodeURIComponent(key)}`);
+    set((s) => ({ info: Object.fromEntries(Object.entries(s.info).map(([k, i]) => [k, i.variants.some((v) => v.key === key) ? { ...i, variants: i.variants.map((v) => (v.key === key ? { ...v, serving } : v)) } : i])) }));
+    return serving || null;
+  } catch {
+    asked.delete(key); // AH is not reachable now; next time perhaps
+    return null;
+  }
+}
 /** Adds a product to the database for this ingredient and makes it the pick. Returns its variant key. */
 export async function addProduct(p: NewProduct & { food_id?: number }): Promise<string> {
   const food_id = p.food_id ?? state.info[p.k]?.food?.id;
-  const { serving_g, ...body } = p;
-  const r = await api<IngInfo & { key: string }>('POST', '/api/counter/product', { ...body, food_id });
-  if (serving_g) servings.set(r.key, serving_g);
+  const r = await api<IngInfo & { key: string }>('POST', '/api/counter/product', { ...p, food_id });
+  if (p.serving_g) fresh.add(r.key);
   set((s) => ({
     info: { ...s.info, [p.k]: { food: r.food, piece: r.piece, variants: r.variants } },
     lastVariant: { ...s.lastVariant, [p.k]: r.key },
@@ -499,7 +525,7 @@ export async function adoptVariant(k: string, label: string, v: Variant): Promis
     return addProduct({
       k, label, kind: v.source === 'ah' ? 'ah' : isOffKey(v.key) && v.gtin ? 'off' : 'manual', title: v.name, brand: v.brand, gtin: v.gtin ?? null,
       kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit,
-      ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined,
+      ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined, serving_g: v.source === 'ah' && v.serving != null ? v.serving : undefined,
     });
   }
   return v.key;

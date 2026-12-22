@@ -8,6 +8,10 @@ import type { Entry, MealKey } from './counter';
 export interface Pages {
   day?: string;
   goal?: boolean;
+  /** The page of one meal; adding to it and opening an item lie on top of it. */
+  meal?: MealKey;
+  /** Which list the add page shows; like `day` no step of its own. */
+  list?: 'prod' | 'rec';
   saving?: MealKey;
   adding?: MealKey;
   composing?: string;
@@ -25,7 +29,7 @@ export interface Nav {
 }
 
 const navOf = (s: Nav): Nav => ({ tab: s.tab, open: s.tab === 'suggesties' ? s.open : null, waardes: s.waardes, settings: s.settings, planFor: s.planFor, pg: s.pg });
-const keyOf = ({ pg, ...n }: Nav) => JSON.stringify([n.tab, n.open, n.waardes, n.settings, n.planFor, pg.goal, pg.saving, pg.adding, pg.composing, pg.editing && [pg.editing.meal, pg.editing.e.id], pg.pick, pg.food]);
+const keyOf = ({ pg, ...n }: Nav) => JSON.stringify([n.tab, n.open, n.waardes, n.settings, n.planFor, pg.goal, pg.meal, pg.saving, pg.adding, pg.composing, pg.editing && [pg.editing.meal, pg.editing.e.id], pg.pick, pg.food]);
 const pane = () => document.querySelector<HTMLElement>('.content');
 
 const stack: Record<number, { key: string; tab: Tab }> = {};

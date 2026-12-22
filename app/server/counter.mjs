@@ -226,7 +226,7 @@ export function createCounter(db, nutrition) {
     if (!nutrition) throw new CounterError(503, 'no nutrition database');
   };
   const srcCols = nutrition ? new Set(db.prepare('PRAGMA table_info(food_source)').all().map((c) => c.name)) : new Set();
-  const extra = `${srcCols.has('unsatfat') ? 's.unsatfat' : 'NULL AS unsatfat'}, ${srcCols.has('edited') ? 's.edited' : '0 AS edited'},`;
+  const extra = `${srcCols.has('unsatfat') ? 's.unsatfat' : 'NULL AS unsatfat'}, ${srcCols.has('edited') ? 's.edited' : '0 AS edited'}, ${srcCols.has('serving_g') ? 's.serving_g' : 'NULL AS serving_g'},`;
   const p = nutrition ? {
     roots: db.prepare(`SELECT f.id, f.name, f.brand,
         (SELECT SUM(g.times_logged) FROM food g WHERE g.id = f.id OR g.merged_into = f.id) AS logs
@@ -248,6 +248,8 @@ export function createCounter(db, nutrition) {
         protein = ?, fat = ?, sugar = ?, fiber = ?, satfat = ?, unsatfat = ?, basis_unit = ?, edited = 1, approved = 1
       WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?) AND source = ? AND source_ref IS ?`) : null,
     setUnsat: null,
+    setServing: srcCols.has('serving_g') ? db.prepare(`UPDATE food_source SET serving_g = ?
+      WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?) AND source = 'ah' AND source_ref = ?`) : null,
     byGtin: db.prepare(`SELECT DISTINCT r.root_id AS root FROM food_source s JOIN food_root r ON r.food_id = s.food_id
       WHERE s.gtin IS NOT NULL AND ltrim(s.gtin, '0') = ? AND s.kcal IS NOT NULL`),
     newFood: db.prepare(`INSERT INTO food (slug, name, class, base_unit, review_state) VALUES (?, ?, 'generic', ?, 'confirmed')`),
@@ -283,6 +285,7 @@ export function createCounter(db, nutrition) {
     approved: !!s.approved,
     edited: !!s.edited,
     gtin: s.gtin ?? null,
+    serving: s.serving_g ?? null,
     more: { sugar: s.sugar ?? null, fiber: s.fiber ?? null, satfat: s.satfat ?? null, unsatfat: s.unsatfat ?? null },
   });
   const nevoVariant = (n) => ({
@@ -471,6 +474,7 @@ export function createCounter(db, nutrition) {
           ?? p.sources.all(root).find((s) => s.source === src && (kind === 'ah' ? s.source_ref === String(ahId)
             : kind === 'off' ? s.source_ref === `off-${b.gtin}` : s.source_name === title));
         key = `${root}:${added.source}:${added.source_ref ?? ''}`;
+        if (kind === 'ah' && b.serving_g !== undefined) p.setServing?.run(num(b.serving_g ?? 0, 'serving_g', { max: 2000 }), root, added.source_ref);
         if (unsatfat != null && p.hasUnsat) p.setUnsat.run(unsatfat, root, added.source, added.source_ref);
       }
       q.putVariant.run(userId, k, key);
@@ -516,6 +520,23 @@ export function createCounter(db, nutrition) {
     return { key: `${root}:${m[2]}:${m[3]}`, ...foodVariants(root) };
   }
 
+  /**
+   * What one serving of an AH product weighs. Products from before servings were kept are looked up
+   * at AH once (`lookup`), and the answer is saved, also when AH has none.
+   */
+  async function serving(key, lookup) {
+    need();
+    const m = /^(\d+):ah:(\d+)$/.exec(String(key ?? ''));
+    if (!m) bad('bad key');
+    const root = p.rootOf.get(Number(m[1]))?.root;
+    const s = root && p.sources.all(root).find((x) => x.source === 'ah' && x.source_ref === m[2]);
+    if (!s) throw new CounterError(404, 'no such product');
+    if (s.serving_g != null) return { serving: s.serving_g };
+    const g = (await lookup(Number(m[2]))) ?? 0;
+    p.setServing?.run(g, root, m[2]);
+    return { serving: g };
+  }
+
   /** Products in your database with this barcode (any of its spellings with leading zeros). */
   function byBarcode(ean) {
     need();
@@ -529,5 +550,5 @@ export function createCounter(db, nutrition) {
     return out;
   }
 
-  return { byBarcode, load, putRecipe, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
+  return { byBarcode, serving, load, putRecipe, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
 }

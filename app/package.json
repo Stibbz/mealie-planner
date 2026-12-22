@@ -8,7 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "server": "node server/server.mjs",
-    "test": "node --test server/test/server.test.mjs"
+    "test": "node --test server/test/*.test.mjs"
   },
   "dependencies": {
     "@zxing/browser": "^0.2.1",

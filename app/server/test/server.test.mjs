@@ -9,12 +9,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { insideWordOnly, migrate } from '../migrations.mjs';
+import { servingGrams, weightOf } from '../ah.mjs';
 import { buildFoods } from './fixture.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'kk-'));
 const users = { 'Bearer a': 'aaaaaaaa-0000-0000-0000-000000000001', 'Bearer b': 'bbbbbbbb-0000-0000-0000-000000000002' };
 let mealie, app;
+let ahCalls = 0;
 const offProducts = {
   '8712345678906': { product_name: 'Griekse yoghurt 10%', brands: 'Zuivelhoeve, Foo', quantity: '500 g',
     nutriments: { 'energy-kcal_100g': 121, carbohydrates_100g: 3.5, proteins_100g: 4.3, fat_100g: 10, sugars_100g: 3.5, 'saturated-fat_100g': 6.8 } },
@@ -32,6 +34,20 @@ before(async () => {
       res.writeHead(p ? 200 : 404, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(p ? { status: 1, code: off[1], product: { code: off[1], ...p } } : { status: 0 }));
     }
+    // And Albert Heijn: the serving with the nutrition table only repeats the 100 g.
+    if (req.url.startsWith('/mobile-auth')) return res.end(JSON.stringify({ access_token: 'x', expires_in: 100 }));
+    if (req.url === '/graphql') {
+      let b = '';
+      return req.on('data', (d) => (b += d)).on('end', () => {
+        const { query, variables } = JSON.parse(b);
+        const errors = /\bbrand\b/.test(query) ? [{ message: 'Cannot query field "brand" on type "Product".' }] : undefined;
+        const product = { id: variables.id, title: 'AH Pindakaas', salesUnitSize: '350 g', tradeItem: { gtin: '8718907000001',
+          ...(query.includes('contents') ? { contents: { servingSize: variables.id === 7700 ? null : '25.0 Gram' } } : {}),
+          nutritions: [{ basisQuantity: '100.0 Gram', servingSize: '100.0 Gram', nutrients: [{ type: 'ENER-', value: '2600 kJ (627 kcal)' }, { type: 'PRO-', value: '25 g' }, { type: 'FAT', value: '53 g' }, { type: 'CHOAVL', value: '10 g' }] }] } };
+        ahCalls++;
+        res.end(JSON.stringify(errors ? { errors } : { data: variables.input ? { searchProductsExperimental: { products: [{ id: 7702, title: 'AH Pindakaas' }] } } : { product } }));
+      });
+    }
     const id = users[req.headers.authorization];
     if (!id) return res.writeHead(401).end();
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -39,7 +55,7 @@ before(async () => {
   });
   await new Promise((r) => mealie.listen(0, r));
   app = spawn(process.execPath, [join(here, '..', 'server.mjs')], {
-    env: { ...process.env, MEALIE_URL: `http://127.0.0.1:${mealie.address().port}`, MEALIE_PUBLIC_URL: 'http://x', OFF_URL: `http://127.0.0.1:${mealie.address().port}`, DATA_DIR: dir, PORT: String(PORT), STATIC_DIR: dir },
+    env: { ...process.env, MEALIE_URL: `http://127.0.0.1:${mealie.address().port}`, MEALIE_PUBLIC_URL: 'http://x', OFF_URL: `http://127.0.0.1:${mealie.address().port}`, AH_URL: `http://127.0.0.1:${mealie.address().port}`, DATA_DIR: dir, PORT: String(PORT), STATIC_DIR: dir },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -250,4 +266,25 @@ test('a product filed under an ingredient that is only letters in its name gets 
   assert.equal(e('recipe').variants, JSON.stringify({ melk: '9:ah:3' }));
   assert.deepEqual({ ...db.prepare("SELECT variant, grams FROM counter_ingredient WHERE ing_key = 'ei'").get() }, { variant: null, grams: 50 });
   db.close();
+});
+
+test('serving sizes as ah.nl writes them', () => {
+  for (const [s, g] of [['25.0 Gram', 25], ['1 broodje (60 g)', 60], ['200 Milliliter', 200], ['0.25 Liter', 250], ['20 cl', 200], ['2 stuks', null], [null, null]]) assert.equal(weightOf(s), g, String(s));
+  const table = [{ servingSize: '100.0 Gram' }];
+  assert.equal(servingGrams({ tradeItem: { contents: { servingSize: '30.0 Gram' }, nutritions: table } }), 30);
+  assert.equal(servingGrams({ tradeItem: { contents: { servingSize: null }, nutritions: table } }), null);
+  assert.equal(servingGrams({ tradeItem: { nutritions: [...table, { servingSize: '45 g' }] } }), 45);
+});
+
+test('the serving of an AH product is found, kept, and looked up once for older products', async () => {
+  const hit = (await call('GET', '/api/nutrition/ah?q=pindakaas')).body.items[0];
+  assert.equal(hit.serving_g, 25);
+  const add = await call('POST', '/api/counter/product', { k: 'pindakaas', label: 'Pindakaas', kind: 'ah', title: hit.title, brand: 'AH', ah_id: hit.id, kcal: 627, c: 10, p: 25, f: 53, serving_g: hit.serving_g });
+  assert.equal(add.body.variants.find((v) => v.key === add.body.key).serving, 25);
+  // Magere kwark comes from the import, without a serving.
+  const n = ahCalls;
+  assert.equal((await call('GET', '/api/counter/serving?key=1:ah:7601')).body.serving, 25);
+  assert.equal((await call('GET', '/api/counter/serving?key=1:ah:7601')).body.serving, 25);
+  assert.equal(ahCalls, n + 1);
+  assert.equal((await call('GET', '/api/counter/serving?key=1:yazio:3')).status, 400);
 });

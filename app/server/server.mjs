@@ -5,7 +5,7 @@ import https from 'node:https';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNutrition, NutritionError, openNutrition } from './nutrition.mjs';
-import { AhError, searchAh } from './ah.mjs';
+import { AhError, ahServing, searchAh } from './ah.mjs';
 import { cleanEan, eanKey, lookupOff } from './off.mjs';
 import { CounterError, createCounter } from './counter.mjs';
 import { migrate } from './migrations.mjs';
@@ -325,6 +325,12 @@ async function counterRoute(req, res, pathname, search) {
   if (rest === '/search') {
     only('GET');
     return sendJson(res, 200, counter.search(p.get('q')));
+  }
+  if (rest === '/serving') {
+    only('GET');
+    return sendJson(res, 200, await counter.serving(p.get('key'), (id) => ahServing(id).catch(() => {
+      throw new HttpError(502, 'ah lookup failed');
+    })));
   }
   // A scanned or typed barcode: your own database, Open Food Facts, and AH products
   // whose barcode matches exactly. Each part answers on its own when another is down.

@@ -1,7 +1,8 @@
 // Live product lookup on Albert Heijn, for filling in a hand-made entry.
 // Same anonymous mobile API as nutrition/ah-match.mjs, which did the bulk import.
 
-const GQL = 'https://api.ah.nl/graphql';
+const API = (process.env.AH_URL || 'https://api.ah.nl').replace(/\/+$/, '');
+const GQL = `${API}/graphql`;
 const GS1 = {
   'ENER-': 'kcal', 'PRO-': 'protein', 'FAT': 'fat', 'FASAT': 'satfat',
   'CHOAVL': 'carb', 'SUGAR-': 'sugar', 'FIBTG': 'fiber', 'SALTEQ': 'salt',
@@ -10,8 +11,8 @@ const NOT_FOOD = /huishoud|schoonmaak|was(middel|goed)|drogis|persoonlijke verzo
 
 const SEARCH = `query Search($input: SearchProductsInput!){
   searchProductsExperimental(input:$input){ products{ id title salesUnitSize category } }}`;
-const detailQuery = (withBrand) => `query P($id: Int!){ product(id:$id){ id title salesUnitSize${withBrand ? ' brand' : ''}
-  tradeItem{ gtin nutritions{ basisQuantity servingSize preparationState nutrients{ value type } } } }}`;
+const detailQuery = (x) => `query P($id: Int!){ product(id:$id){ id title salesUnitSize${x.brand ? ' brand' : ''}
+  tradeItem{ gtin${x.contents ? ' contents{ servingSize }' : ''} nutritions{ basisQuantity servingSize preparationState nutrients{ value type } } } }}`;
 
 export class AhError extends Error {
   constructor(status, message) {
@@ -21,12 +22,12 @@ export class AhError extends Error {
 }
 
 let cached = { token: null, until: 0 };
-// The brand field is asked for once; if AH's schema refuses it, titles are used instead.
-let brandField = true;
+// Fields that are nice to have: one that AH's schema refuses is left out from then on.
+const extra = { brand: true, contents: true };
 
 async function token() {
   if (cached.token && Date.now() < cached.until) return cached.token;
-  const r = await fetch('https://api.ah.nl/mobile-auth/v1/auth/token/anonymous', {
+  const r = await fetch(`${API}/mobile-auth/v1/auth/token/anonymous`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clientId: 'appie-android' }),
@@ -89,27 +90,47 @@ function macros(product) {
   return out;
 }
 
-// One serving in grams, from the label's serving size ("1 broodje (60 g)", "60 gram"). Per 100 g
-// values are the basis, so a serving only helps where it is a weight.
+/** "25.0 Gram", "1 broodje (60 g)", "0.25 Liter" in grams (or ml, which count the same here). */
+export function weightOf(text) {
+  const m = /([\d.,]+)\s*(kilogram|kg|gram|gr|g|milliliter|ml|centiliter|cl|deciliter|dl|liter|l)\b/i.exec(String(text ?? ''));
+  const v = m ? num(m[1]) : null;
+  if (v == null) return null;
+  const g = v * ({ k: 1000, l: 1000, c: 10, d: 100 }[m[2][0].toLowerCase()] ?? 1);
+  return g > 0 && g <= 2000 ? Math.round(g * 10) / 10 : null;
+}
+
+/**
+ * One serving in grams. The "Portiegrootte" on ah.nl is the serving size under contents. The one with
+ * the nutrition table usually only repeats the 100 g those values are for, so it counts only when it
+ * says something else.
+ */
 export function servingGrams(product) {
+  const own = weightOf(product?.tradeItem?.contents?.servingSize);
+  if (own != null) return own;
   for (const n of product?.tradeItem?.nutritions ?? []) {
-    const m = String(n.servingSize ?? '').match(/([\d.,]+)\s*(?:g|gr|gram)\b/i);
-    const v = m ? num(m[1]) : null;
-    if (v != null && v > 0 && v <= 2000) return v;
+    const g = weightOf(n.servingSize);
+    if (g != null && g !== 100) return g;
   }
   return null;
 }
 
 async function product(id) {
-  if (brandField) {
+  for (;;) {
     try {
-      return (await gql(detailQuery(true), { id })).product;
+      return (await gql(detailQuery(extra), { id })).product;
     } catch (e) {
-      if (!/brand/i.test(e.message)) throw e;
-      brandField = false;
+      const refused = Object.keys(extra).find((f) => extra[f] && new RegExp(f, 'i').test(e.message));
+      if (!refused) throw e;
+      extra[refused] = false;
     }
   }
-  return (await gql(detailQuery(false), { id })).product;
+}
+
+/** The serving of one product, for products saved before servings were kept. Null when AH has none. */
+export async function ahServing(id) {
+  const p = await product(id);
+  if (!p) return null;
+  return servingGrams(p);
 }
 
 const brandOf = (p) =>

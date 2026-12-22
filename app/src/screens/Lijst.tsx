@@ -1,34 +1,34 @@
 import { useState } from 'react';
 import { useCounter } from '../lib/counter';
 import { sendToShoppingList } from '../lib/mealie';
-import { DAYS_LONG, daysLeftN, inHuis, status, toggleIng } from '../lib/model';
+import { amountOf, DAYS_LONG, daysLeftN, evalR, inHuis, status, toggleIng, type Ing, type Recipe } from '../lib/model';
 import { fuzzy } from '../lib/search';
 import { useShop } from '../lib/shop';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
 import { Btn, HoldButton, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
-import { Empty, Header } from '../ui/parts';
+import { Dot, Empty, Header } from '../ui/parts';
 
 export function Lijst() {
   const { s, set, say, snap, byId, foods, lab, conn, onError } = useApp();
   const { go, desktop } = useUi();
-  const { open: items } = useShop();
+  const { ids, open: items } = useShop();
+  const [full, setFull] = useState<string | null>(null);
   const [add, setAdd] = useState('');
   const bought = Object.keys(s.bought);
   const groups: [string, string, string, typeof items][] = [];
-  const seen = new Set<string>();
-  for (const i of items) {
-    if (seen.has(i.group)) continue;
-    seen.add(i.group);
-    const g = items.filter((x) => x.group === i.group);
-    if (i.group === 'vast') groups.push([i.group, 'Vaste voorraad aanvullen', 'Op uit Meestal in huis', g]);
-    else if (i.group === 'los') groups.push([i.group, 'Zelf toegevoegd', '', g]);
-    else {
-      const d = Object.entries(s.plan).find(([, p]) => p.recipeId === i.group)?.[0];
-      groups.push([i.group, byId.get(i.group)?.t ?? 'Recept', d != null ? DAYS_LONG[+d] : s.picked === i.group ? 'gekozen' : '', g]);
-    }
+  const of = (group: string) => items.filter((x) => x.group === group);
+  const today = (new Date().getDay() + 6) % 7;
+  // Every recipe still to cook is here, also with everything in the house, so you can check it.
+  for (const id of ids) {
+    const days = Object.entries(s.plan).filter(([, p]) => p.recipeId === id).map(([d]) => +d);
+    const d = days.find((x) => x >= today) ?? days[0];
+    if (!of(id).length && s.picked !== id && !(d >= today)) continue;
+    groups.push([id, byId.get(id)?.t ?? 'Recept', d != null ? DAYS_LONG[d] : 'gekozen', of(id)]);
   }
+  if (of('vast').length) groups.push(['vast', 'Vaste voorraad aanvullen', 'Op uit Meestal in huis', of('vast')]);
+  if (of('los').length) groups.push(['los', 'Zelf toegevoegd', '', of('los')]);
 
   // Inline validation for the add field.
   const term = add.trim();
@@ -75,6 +75,20 @@ export function Lijst() {
       return { bought: b, have };
     });
 
+  /** In or out of stock, from a recipe's full list. Out of stock puts it on the list, also when you had taken it off. */
+  const stock = (i: Ing) => {
+    const u = snap();
+    const had = inHuis(s, i.k);
+    set((x) => {
+      const dismissed = { ...x.dismissed };
+      const b = { ...x.bought };
+      delete dismissed[i.k];
+      delete b[i.k];
+      return { ...toggleIng(x, i.k), dismissed, bought: b };
+    });
+    say(had ? `${i.label} staat op je lijst` : `${i.label} staat in je keukenkast`, u);
+  };
+
   const drop = (i: (typeof items)[number]) => {
     const u = snap();
     set((x) => {
@@ -103,17 +117,21 @@ export function Lijst() {
           </div>
         )}
       </form>
-      {items.length === 0 && bought.length === 0 ? (
+      {groups.length === 0 && bought.length === 0 ? (
         <Empty icon="bag" title="Niets te halen" text="Plan een recept in; wat ontbreekt, en wat uit Meestal in huis op is, komt hier vanzelf." action={<Btn variant="ghost" onClick={() => go('week')}>Naar Weekplanner</Btn>} />
       ) : (
         <div className={desktop ? 'lgroups' : 'lgroups lone'}>
           {groups.map(([k, t, sub, g]) => (
             <section key={k} className="lgroup">
-              <h2 className="ghead">
-                <span className="gh-t"><I n={k === 'vast' ? 'infinity' : k === 'los' ? 'plus' : 'koken'} s={15} />{t}</span>
-                {sub && <span>{sub}</span>}
-              </h2>
-              <ul className="llist">
+              {byId.has(k) ? (
+                <RecipeHead r={byId.get(k)!} day={sub} todo={g.length} open={full === k} onToggle={() => setFull(full === k ? null : k)} />
+              ) : (
+                <h2 className="ghead">
+                  <span className="gh-t"><I n={k === 'vast' ? 'infinity' : 'plus'} s={15} />{t}</span>
+                  {sub && <span>{sub}</span>}
+                </h2>
+              )}
+              {full === k && byId.has(k) ? <AllIngs key="all" r={byId.get(k)!} onStock={stock} /> : g.length > 0 && <ul className="llist">
                 {g.map((i) => {
                   const row = (
                     <button type="button" className="lrow-b" onClick={() => {
@@ -132,7 +150,7 @@ export function Lijst() {
                     <li key={i.k}><SwipeRow desktop={false} label={i.label} onRemove={() => drop(i)}>{row}</SwipeRow></li>
                   );
                 })}
-              </ul>
+              </ul>}
             </section>
           ))}
           {bought.length > 0 && (
@@ -163,7 +181,7 @@ export function Lijst() {
           )}
         </div>
       )}
-      {!desktop && items.length > 0 && <p className="help">Tik aan wat je hebt gekocht. Schuif een regel naar links om Weghalen te tonen.</p>}
+      {!desktop && items.length > 0 && <p className="help">Tik aan wat je hebt gekocht. Tik op een recept om alles te zien wat erin gaat en wat je in huis hebt.</p>}
       {desktop && <div className="action-bar sticky">
         <span className="ab-note">{items.length} items naar je Mealie-boodschappenlijst</span>
         <Btn
@@ -188,6 +206,47 @@ export function Lijst() {
         </Btn>
       </div>}
     </div>
+  );
+}
+
+/** A recipe on the list. It unfolds to everything the recipe needs, so you can check what is in the house. */
+function RecipeHead({ r, day, todo, open, onToggle }: { r: Recipe; day: string; todo: number; open: boolean; onToggle: () => void }) {
+  const { s } = useApp();
+  const { req, missing } = evalR(s, r);
+  return (
+    <h2 className="ghead gh-rec">
+      <button type="button" aria-expanded={open} onClick={onToggle}>
+        <span className="gh-t"><I n="koken" s={15} /><span>{r.t}{day && <small>{day}</small>}</span></span>
+        <span className={`gh-n ${missing.length ? '' : 'st-ok'}`}>{missing.length ? `${req.length - missing.length} van ${req.length} in huis` : todo ? '' : 'Alles in huis'}</span>
+        <I n="chevronDown" s={16} w={2.4} />
+      </button>
+    </h2>
+  );
+}
+/** All ingredients of a recipe, missing ones first; tapping one says whether it is in the house. */
+function AllIngs({ r, onStock }: { r: Recipe; onStock: (i: Ing) => void }) {
+  const { s } = useApp();
+  // The order is set when it unfolds, so a row stays under your finger when you change it.
+  const [order] = useState(() => [...new Map(r.ings.map((i) => [i.k, i])).values()].sort((a, b) => Number(inHuis(s, a.k)) - Number(inHuis(s, b.k))).map((i) => i.k));
+  return (
+    <ul className="llist l-all">
+      {order.map((k) => {
+        const i = r.ings.find((x) => x.k === k);
+        if (!i) return null;
+        const ok = inHuis(s, k);
+        const st = status(s, k);
+        const amount = amountOf(i);
+        return (
+          <li key={k}>
+            <button type="button" className="lrow-b" role="checkbox" aria-checked={ok} onClick={() => onStock(i)}>
+              <Dot st={ok && st === 'none' ? 'altijd' : st} />
+              <span className="lrow-l">{i.label}<small className={ok ? 'st-ok' : 'st-miss'}>{ok ? (st === 'have' ? `In huis, nog ${daysLeftN(s, k)} d` : 'Meestal in huis') : `Niet op voorraad${i.opt ? ', optioneel' : ''}`}</small></span>
+              {amount && <span className="lrow-a">{amount}</span>}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

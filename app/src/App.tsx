@@ -122,10 +122,11 @@ function Shell() {
       {!desktop && <nav className="tabbar" aria-label="Hoofdmenu">{nav}</nav>}
       <AhMenu />
       {s.toast && (
-        <div className="toast" role="status" key={s.toastId}>
-          <span>{s.toast}</span>
-          {s.undo && <button type="button" onClick={undo}><I n="undo" s={16} />Ongedaan maken</button>}
-          <button type="button" className="toast-x" aria-label="Melding sluiten" onClick={() => set({ toast: null, undo: null })}><I n="x" s={15} /></button>
+        // What you just did is on the screen already, so only the way back shows; a message without one is news.
+        <div className={s.undo ? 'toast toast-redo' : 'toast'} role="status" key={s.toastId}>
+          <span className={s.undo ? 'sr' : undefined}>{s.toast}</span>
+          {s.undo ? <button type="button" onClick={undo} title={s.toast}><I n="undo" s={15} w={2.4} />Redo</button>
+            : <button type="button" className="toast-x" aria-label="Melding sluiten" onClick={() => set({ toast: null, undo: null })}><I n="x" s={15} /></button>}
         </div>
       )}
     </div>
