@@ -1269,8 +1269,6 @@ button.meal-h > svg { flex: none; color: var(--muted); }
 .ap-tabs .pill { flex: 1; justify-content: center; min-height: 42px; }
 .desk .ap-tabs { max-width: 420px; margin: 4px 28px 14px; }
 .ap-cols .mkey { margin: 14px 0 0; padding: 0; }
-.es-serv { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
-.es-serv .chip { min-height: 36px; padding: 0 12px; font-size: 13px; }
 /* After something you can take back: only that, small, bottom right */
 .toast.toast-redo { left: auto; right: 14px; width: auto; transform: none; padding: 0; border-radius: 12px; animation-name: toastd; }
 .toast-redo button { gap: 6px; min-height: 40px; padding: 0 13px 0 11px; font-size: 13px; }
@@ -1605,14 +1603,19 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .pr-per { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 4px; font-size: 14px; color: var(--muted); }
 .pr-per b, .vnew-per b { color: var(--text); } .vnew-per { margin-top: 4px; font-size: 14px; color: var(--muted); }
 .pr-r { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; min-height: 56px; }
-.pr-r + .pr-r { border-top: 1px solid var(--line); }
+.pr-r + .pr-r, .pr-g + .pr-g, .pr-g .unfold > .pr-r, .pr > .unfold > .pr-r { border-top: 1px solid var(--line); }
+/* Showing and editing are the same lines: only the box around the value comes and goes. */
+.pr .es-amt input { transition: background .2s, border-color .2s, padding .2s var(--ease); }
+.pr .es-amt input:read-only { padding-right: 0; border-color: transparent; background: none; font-weight: 600; pointer-events: none; }
+.pr-r.pr-sub, .pr-r.pr-fib { min-height: 56px; } .pr-r.pr-sub > label { padding-left: 16px; } .pr-r:is(.pr-sub, .pr-fib) > label { font-size: 14px; font-weight: 400; color: var(--text-2); } .pr-sub .es-amt input:read-only, .pr-fib .es-amt input:read-only { font-weight: 400; }
+.pr-r.pr-txt { grid-template-columns: 72px minmax(0, 1fr); } .pr-r.pr-txt .es-amt input { width: 100%; text-align: left; }
+.pr-acts { display: flex; justify-content: space-between; gap: 16px; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.pr-acts .link { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; font-size: 14px; } .pr-acts .icon, .pr-acts svg { transition: transform .25s var(--ease); } .pr-acts [aria-expanded="true"] svg { transform: rotate(180deg); }
 .pr-r > label { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 44px; font-size: 15px; font-weight: 600; }
 .pr-r > label i { width: 8px; height: 8px; border-radius: 50%; }
 .pr-r .field-msg { grid-column: 1 / -1; padding-bottom: 8px; }
 .pr .pr-serv { margin-top: 12px; padding: 4px 0; border-block: 1px solid var(--line); }
-.pr-low { padding: 0 0 8px; } .pr-low .link, .pr-more { font-size: 14px; }
-.pr-more { justify-self: start; color: var(--text-2); }
-.pr-amt { padding-block: 8px; } .pr-amt .es-serv { margin: 4px 0 8px; }
+.pr-low { padding: 0 0 8px; } .pr-low .link { font-size: 14px; }
 .pr-alt, .pr-none { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 56px; padding: 12px 16px; border-radius: 16px; background: var(--btn); color: var(--text-2); font-size: 14px; text-align: left; }
 .pr-alt b { color: var(--text); } .pr-alt svg { flex: none; }
 .pr-none { min-height: 96px; border: 1px dashed var(--ring); background: none; } .pr-none > span:last-child { display: grid; gap: 4px; } .pr-none b { font-size: 16px; color: var(--text); } .pr-none small { font-size: 14px; }

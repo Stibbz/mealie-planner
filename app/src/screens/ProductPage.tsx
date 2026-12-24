@@ -1,7 +1,7 @@
-// A loose product of a meal. The page is about the product: which one it is, what it holds and
-// where that comes from, how much of it you usually eat and its values per 100 g. The amount of this
-// one time comes after that.
-import { useEffect, useMemo, useRef, useState } from 'react';
+// A loose product of a meal. The card shows the product in use and its values as they are; only the
+// serving can be changed right there. "Aanpassen" turns the same rows into fields, in place, so
+// nothing jumps. "Meer waarden" unfolds what is inside the macros.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   adoptVariant, dropEntry, editProduct, ensureInfo, ensureServing, freshServing, pickVariant, putEntry, servingFor, useCounter, variants,
   type Entry, type MealKey, type Variant,
@@ -9,18 +9,24 @@ import {
 import { draft, keepDraft } from '../lib/keep';
 import { useApp } from '../state';
 import { ahIdOf } from '../ui/ahmenu';
-import { Btn } from '../ui/fx';
+import { Btn, reduced } from '../ui/fx';
 import { I } from '../ui/icons';
 import { DraftNote, Unfold } from '../ui/motion';
 import { NestPage, Sum } from '../ui/parts';
 import { COL, MacroSplit, NAME } from '../ui/wheel';
-import { AddVariant, Card, dName, dnum, draftOf, numsOf, ProductForm, SrcTag, usedIn } from './Products';
+import { AddVariant, Card, dName, dnum, SrcTag, usedIn } from './Products';
 
 const fmtQ = (q: number) => (Math.round(q * 10) / 10).toString().replace('.', ',');
 type F = 'kcal' | 'c' | 'p' | 'f';
+/** What is inside a macro, and fibre. */
+type Micro = 'sugar' | 'fiber' | 'satfat' | 'unsatfat';
+type Field = F | Micro | 'serving' | 'name' | 'brand';
 const FS: F[] = ['kcal', 'c', 'p', 'f'];
+const MICRO: Micro[] = ['sugar', 'satfat', 'unsatfat', 'fiber'];
+const UNDER: Partial<Record<F, Micro[]>> = { c: ['sugar'], f: ['satfat', 'unsatfat', 'fiber'] };
+const LABEL: Record<F | Micro, string> = { kcal: 'Calorieën', ...NAME, sugar: 'waarvan suikers', satfat: 'waarvan verzadigd', unsatfat: 'waarvan onverzadigd', fiber: 'Vezels' };
 /** What you typed and is not saved yet: the entry, and the product's own values. */
-type Work = { e: Entry; ed: Partial<Record<F | 'serving', string>>; g?: string };
+type Work = { e: Entry; ed: Partial<Record<Field, string>>; edit?: boolean };
 
 export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: string; meal: MealKey; entry: Entry; back: string; onBack: () => void; onDone: () => void }) {
   const { say } = useApp();
@@ -36,7 +42,7 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
   useEffect(() => keepDraft(dk, JSON.stringify(w) === start.current ? undefined : w), [w]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => void ensureInfo([{ k, label }]), [k, label, c.info[k]]);
   const [search, setSearch] = useState(false);
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState(!!saved?.edit);
   const [busy, setBusy] = useState(false);
   const page = useRef<HTMLDivElement>(null);
 
@@ -44,46 +50,58 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
   const none = v.source === 'none';
   useEffect(() => void ensureServing(v.key), [v.key]);
   const others = variants(k).filter((x) => x.key !== v.key);
-  const was = (f: F | 'serving') => { const n = f === 'serving' ? servingFor(k, v) : v[f]; return n == null ? '' : fmtQ(n); };
-  const val = (f: F | 'serving') => ed[f] ?? was(f);
-  const changed = FS.some((f) => ed[f] != null && dnum(ed[f]!) !== dnum(was(f)));
-  const servingNew = ed.serving != null && ed.serving !== was('serving');
-  const setF = (f: F | 'serving', x: string) => setW((y) => ({ ...y, ed: { ...y.ed, [f]: x } }));
-  const errOf = (f: F) => (val(f).trim() === '' ? 'Vul in, 0 mag' : !(dnum(val(f)) >= 0) ? 'Gebruik een getal, zoals 12,5' : dnum(val(f)) > (f === 'kcal' ? 900 : 100) ? `Kan niet meer zijn dan ${f === 'kcal' ? '900 kcal' : '100 g'} per 100 g` : '');
+  const brandOf = (x: Variant) => x.brand || (x.source === 'ah' ? 'AH' : null);
+  const was = (f: Field) => {
+    if (f === 'name') return v.name || label;
+    if (f === 'brand') return brandOf(v) ?? '';
+    const n = f === 'serving' ? servingFor(k, v) : f === 'kcal' || f === 'c' || f === 'p' || f === 'f' ? v[f] : v.more?.[f];
+    return n == null ? '' : fmtQ(n);
+  };
+  const val = (f: Field) => ed[f] ?? was(f);
+  const dirty = (f: Field) => ed[f] != null && ed[f]!.trim() !== was(f);
+  const changed = [...FS, ...MICRO, 'name' as const, 'brand' as const].some(dirty);
+  const servingNew = dirty('serving');
+  const setF = (f: Field, x: string) => setW((y) => ({ ...y, ed: { ...y.ed, [f]: x } }));
+  const n0 = (f: Micro) => dnum(val(f)) || 0;
+  const errOf = (f: F | Micro) => {
+    const x = val(f), micro = (MICRO as string[]).includes(f);
+    if (x.trim() === '') return micro ? '' : 'Vul in, 0 mag';
+    if (!(dnum(x) >= 0)) return 'Gebruik een getal, zoals 12,5';
+    if (dnum(x) > (f === 'kcal' ? 900 : 100)) return `Kan niet meer zijn dan ${f === 'kcal' ? '900 kcal' : '100 g'} per 100 g`;
+    if (!changed) return '';
+    if (f === 'sugar' && dnum(x) > dnum(val('c'))) return `Hooguit ${val('c')} g, de koolhydraten`;
+    if ((f === 'satfat' || f === 'unsatfat') && n0('satfat') + n0('unsatfat') > dnum(val('f')) + 0.05) return `Samen hooguit ${val('f')} g, het vet`;
+    return '';
+  };
   const servErr = val('serving').trim() === '' ? (servingNew ? 'Vul in hoeveel 1 portie weegt' : '') : dnum(val('serving')) > 0 && dnum(val('serving')) <= 2000 ? '' : 'Gebruik een getal tot 2000';
-  const bad = FS.some(errOf);
+  const nameErr = val('name').trim() ? '' : 'Geef het een naam';
+  const microBad = MICRO.some(errOf);
+  const bad = FS.some(errOf) || microBad || !!nameErr;
   // Energy must cover the macros, with a little slack for label rounding (the server checks the same).
   const least = Math.round(4 * dnum(val('c')) + 4 * dnum(val('p')) + 9 * dnum(val('f')));
   const low = changed && !bad && least > dnum(val('kcal')) + Math.max(5, dnum(val('kcal')) * 0.05);
 
-  const g = w.g ?? fmtQ(e.grams ?? 0);
-  const gErr = g.trim() === '' ? 'Vul een hoeveelheid in, 0 mag' : !(dnum(g) >= 0) ? 'Gebruik een getal, zoals 150' : '';
-  const grams = gErr ? 0 : dnum(g);
-  const setG = (x: string) => setW((y) => ({ ...y, g: x, e: dnum(x) >= 0 ? { ...y.e, grams: dnum(x) } : y.e }));
-  const serving = servErr ? 0 : dnum(val('serving')) || 0;
-  /** You eat the default serving here, so changing it changes this meal too. */
-  const follows = useRef(false);
-  const setServing = (x: string) => {
-    setF('serving', x);
-    if (follows.current && dnum(x) > 0 && dnum(x) <= 2000) setG(x);
-  };
+  const grams = e.grams ?? 0;
+  /** The serving is how much you eat of it, so this meal gets it too. */
+  const setServing = (x: string) => setW((y) => ({ ...y, ed: { ...y.ed, serving: x }, e: dnum(x) > 0 && dnum(x) <= 2000 ? { ...y.e, grams: dnum(x) } : y.e }));
   const per = (f: F) => ((errOf(f) ? 0 : dnum(val(f))) * grams) / 100;
   const m = { kcal: per('kcal'), c: per('c'), p: per('p'), f: per('f') };
+  const edit = !!w.edit;
+  const setEdit = (on: boolean) => {
+    if (on) setMore(true);
+    // Stopping puts the product's own values back; a new serving stays.
+    setW((y) => ({ ...y, edit: on || undefined, ed: on || y.ed.serving == null ? (on ? y.ed : {}) : { serving: y.ed.serving } }));
+  };
+  const openMore = more || microBad;
 
   const pick = (key: string) => {
     const sv = freshServing(key);
     setSearch(false);
     setMore(false);
-    setW((y) => ({ e: { ...y.e, variants: { [k]: key }, ...(sv ? { grams: sv } : {}) }, ed: {}, g: sv ? undefined : y.g }));
-    page.current?.closest('.content')?.scrollTo({ top: 0 });
+    setW((y) => ({ e: { ...y.e, variants: { [k]: key }, ...(sv ? { grams: sv } : {}) }, ed: {} }));
+    page.current?.closest('.content')?.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
   };
   const note2 = useMemo(() => usedIn(k, v.key, e.id, label), [k, v.key, c.days, c.own]); // eslint-disable-line react-hooks/exhaustive-deps
-  const brandOf = (x: Variant, b = x.brand) => b || (x.source === 'ah' ? 'AH' : null);
-  /** Sugars and kinds of fat stay as they were, unless they no longer fit in the new carbs or fat. */
-  const fit = () => {
-    const x = v.more, fatOk = (x?.satfat ?? 0) + (x?.unsatfat ?? 0) <= dnum(val('f')) + 0.05;
-    return { fiber: x?.fiber, sugar: (x?.sugar ?? 0) <= dnum(val('c')) ? x?.sugar : null, satfat: fatOk ? x?.satfat : null, unsatfat: fatOk ? x?.unsatfat : null };
-  };
   /** NEVO entries are shared, so a change goes to a copy of your own database first. */
   const ownKey = async () => (v.key.startsWith('n:') ? adoptVariant(k, label, v) : v.key);
   const save = async () => {
@@ -94,7 +112,7 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
       try {
         key = await ownKey();
         await editProduct(k, key, {
-          ...(changed ? { title: v.name || label, brand: brandOf(v), unit: v.unit, ...fit(), kcal: dnum(val('kcal')), c: dnum(val('c')), p: dnum(val('p')), f: dnum(val('f')) } : {}),
+          ...(changed ? { title: val('name').trim(), brand: val('brand').trim() || null, unit: v.unit, ...Object.fromEntries(MICRO.map((f) => [f, val(f).trim() === '' ? null : dnum(val(f))])), kcal: dnum(val('kcal')), c: dnum(val('c')), p: dnum(val('p')), f: dnum(val('f')) } : {}),
           ...(servingNew ? { serving_g: dnum(ed.serving!) } : {}),
         });
       } catch {
@@ -106,7 +124,7 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
     const prev = c.days[day]?.[meal].find((x) => x.id === e.id);
     putEntry(day, meal, { ...e, variants: { [k]: key } });
     // Undoing puts the meal back, not the product; so with changed values there is no undo to offer.
-    say(changed ? `${dName(v)} aangepast` : 'Opgeslagen; volgende keer gebruiken we dit weer', changed || servingNew ? undefined : { run: () => (prev ? putEntry(day, meal, prev, false) : dropEntry(day, meal, e.id)) });
+    say(changed ? `${val('name').trim()} aangepast` : 'Opgeslagen; volgende keer gebruiken we dit weer', changed || servingNew ? undefined : { run: () => (prev ? putEntry(day, meal, prev, false) : dropEntry(day, meal, e.id)) });
     onDone();
   };
 
@@ -129,19 +147,30 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
     setSearch(!search);
     if (!search) setTimeout(() => page.current?.querySelector<HTMLInputElement>('.pr-find input')?.focus(), 60);
   };
+  /** One line of the card. Not editing, the same field shows as plain text, so the line stays where it is. */
+  const line = (f: Field, name: ReactNode, unit: string, err: string, cls = '') => (
+    <div key={f} className={`pr-r ${cls} ${err ? 'bad' : ''}`}>
+      <label htmlFor={`pr-${f}`}>{name}</label>
+      <span className="es-amt">
+        <input id={`pr-${f}`} inputMode={unit ? 'decimal' : undefined} autoComplete="off" value={val(f)} placeholder={edit || f === 'serving' ? '' : '–'} readOnly={!edit && f !== 'serving'} tabIndex={!edit && f !== 'serving' ? -1 : undefined}
+          aria-invalid={!!err} aria-describedby={err ? `pr-e-${f}` : undefined} onChange={(ev) => (f === 'serving' ? setServing : (x: string) => setF(f, x))(ev.target.value)} />
+        {unit && <span>{unit}</span>}
+      </span>
+      {err && <span id={`pr-e-${f}`} className="field-msg err">{err}</span>}
+    </div>
+  );
   const row = (f: F) => (
-    <div key={f} className={`pr-r ${errOf(f) ? 'bad' : ''}`}>
-      <label htmlFor={`pr-${f}`}>{f !== 'kcal' && <i style={{ background: COL[f] }} />}{f === 'kcal' ? 'Calorieën' : NAME[f]}</label>
-      <span className="es-amt"><input id={`pr-${f}`} inputMode="decimal" autoComplete="off" value={val(f)} aria-invalid={!!errOf(f)} aria-describedby={`pr-e-${f}`} onChange={(ev) => setF(f, ev.target.value)} /><span>{f === 'kcal' ? 'kcal' : 'g'}</span></span>
-      {errOf(f) && <span id={`pr-e-${f}`} className="field-msg err">{errOf(f)}</span>}
+    <div key={f} className="pr-g">
+      {line(f, <>{f !== 'kcal' && <i style={{ background: COL[f] }} />}{LABEL[f]}</>, f === 'kcal' ? 'kcal' : 'g', errOf(f))}
+      {UNDER[f] && <Unfold open={openMore}>{UNDER[f]!.map((x) => line(x, LABEL[x], 'g', errOf(x), x === 'fiber' ? 'pr-fib' : 'pr-sub'))}</Unfold>}
     </div>
   );
   return (
     <NestPage back={back} onBack={onBack} title={label} className="entry-page product-page"
-      top={none ? undefined : <Sum m={m} label={gErr ? '' : `${fmtQ(grams)} g`} />}
+      top={none ? undefined : <Sum m={m} label={`${fmtQ(grams)} g`} />}
       foot={none ? undefined : <>
         <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
-        <Btn variant="primary" icon="check" full disabled={busy || bad || low || !!servErr || !!gErr} onClick={() => void save()}>Wijzigingen bewaren</Btn>
+        <Btn variant="primary" icon="check" full disabled={busy || JSON.stringify(w.e) === JSON.stringify(entry) && !changed && !servingNew || changed && (bad || low) || !!servErr} onClick={() => void save()}>Wijzigingen bewaren</Btn>
       </>}>
       <div className="ep-cols" ref={page}>
         {note && <DraftNote onReset={() => { setNote(false); setW({ e: entry, ed: {} }); }} />}
@@ -150,50 +179,31 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
             <span className="pr-plus"><I n="plus" s={22} w={2.4} /></span>
             <span><b>Nog geen product gekozen of gemaakt</b><small>Zoek een product of maak er zelf een aan</small></span>
           </button>
-        ) : more ? (
-          <ProductForm key={v.key} heading={<>{dName(v)} aanpassen</>} note={note2} initial={{ ...draftOf(v, servingFor(k, v)), ...ed }} grams={grams} submitLabel="Waarden bewaren" editing autoFocus="name" onCancel={() => setMore(false)}
-            onSubmit={async (d) => {
-              const key = await ownKey();
-              await editProduct(k, key, { title: d.name.trim(), brand: brandOf(v, d.brand.trim()), unit: v.unit, ...numsOf(d) });
-              say(`${d.name.trim()} aangepast`);
-              setW((y) => ({ ...y, e: { ...y.e, variants: { [k]: key } }, ed: {} }));
-              setMore(false);
-            }} />
         ) : (
-          <section className="pr" aria-label="Product">
+          <section className={`pr ${edit ? 'is-edit' : ''}`} aria-label="Product">
             <div className="pr-h" data-ah={ahIdOf(v.key) ?? undefined}>
               <h2>{dName(v)}</h2>
               <p><SrcTag src={v.source} edited={v.edited || changed} k={v.key} /></p>
             </div>
-            <div className={`pr-r pr-serv ${servErr ? 'bad' : ''}`}>
-              <label htmlFor="pr-serving">Standaardportie</label>
-              <span className="es-amt"><input id="pr-serving" inputMode="decimal" autoComplete="off" value={val('serving')} placeholder="–" aria-invalid={!!servErr} onFocus={() => (follows.current = serving > 0 && grams === serving)} onChange={(ev) => setServing(ev.target.value)} /><span>g</span></span>
-              {servErr && <span className="field-msg err">{servErr}</span>}
-            </div>
+            {line('serving', 'Standaardportie', 'g', servErr, 'pr-serv')}
             <p className="pr-per"><span><b>Voedingswaarden</b> per 100 {v.unit}</span><MacroSplit c={dnum(val('c')) || 0} p={dnum(val('p')) || 0} f={dnum(val('f')) || 0} /></p>
             {FS.map(row)}
             {low && <p className="field-msg err pr-low" role="alert">Deze macro's zijn samen al {least} kcal. <button type="button" className="link" onClick={() => setF('kcal', String(least))}>Maak er {least} kcal van</button></p>}
             {changed && note2 && <p className="field-msg warn">{note2}</p>}
-            <button type="button" className="link pr-more" onClick={() => setMore(true)}>Naam, suikers en vezels aanpassen</button>
+            <Unfold open={edit}>
+              {line('name', 'Naam', '', nameErr, 'pr-txt')}
+              {line('brand', 'Merk', '', '', 'pr-txt')}
+            </Unfold>
+            <div className="pr-acts">
+              <button type="button" className="link" aria-expanded={openMore} onClick={() => setMore(!more)}><I n="chevronDown" s={16} w={2.4} />{openMore ? 'Minder waarden' : 'Meer waarden'}</button>
+              <button type="button" className="link" aria-pressed={edit} onClick={() => setEdit(!edit)}>{!edit && <I n="pencil" s={16} w={2.2} />}{edit ? 'Niet aanpassen' : 'Aanpassen'}</button>
+            </div>
           </section>
         )}
         {none ? <Unfold open={search}>{find}</Unfold> : (
           <>
             <button type="button" className="pr-alt" aria-expanded={search} onClick={openSearch}><I n="search" s={18} w={2.2} /><span><b>Product niet correct?</b> Zoek een alternatief of maak een nieuw product zelf aan.</span></button>
             <Unfold open={search}>{find}</Unfold>
-            <section className="pr pr-amt">
-              <div className={`pr-r ${gErr ? 'bad' : ''}`}>
-                <label htmlFor="pr-g">Hoeveelheid deze keer</label>
-                <span className="es-amt"><input id="pr-g" inputMode="decimal" autoComplete="off" value={g} aria-invalid={!!gErr} onChange={(ev) => setG(ev.target.value)} /><span>g</span></span>
-                {gErr && <span className="field-msg err">{gErr}</span>}
-              </div>
-              {serving > 0 && (
-                <div className="es-serv" role="group" aria-label="Porties">
-                  <button type="button" className="chip" aria-pressed={grams === serving} onClick={() => setG(fmtQ(serving))}>1 portie · {fmtQ(serving)} g</button>
-                  <button type="button" className="chip" aria-label={`Kwart portie erbij, ${fmtQ(serving / 4)} g`} onClick={() => setG(fmtQ(grams + serving / 4))}>+25%</button>
-                </div>
-              )}
-            </section>
           </>
         )}
       </div>
