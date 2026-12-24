@@ -1165,7 +1165,7 @@ input, .vadd-in input, .vnew input { font-size: 16px; }
 .tl:first-child { margin-left: 0; }
 .tl-row.open .tl:not(.on) { flex-grow: 0; margin-left: 0; opacity: 0; visibility: hidden; transition: flex-grow .36s var(--ease), margin .36s var(--ease), opacity .15s, visibility 0s .2s; }
 .tl-row.open .tl.on { margin-left: 0; background: var(--input); box-shadow: inset 0 0 0 1px var(--border); }
-.tl.on:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent) !important; }
+.tl.on:focus-within { box-shadow: inset 0 0 0 2px var(--accent) !important; }
 .tl-b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 6px; font-size: 13.5px; font-weight: 600; color: var(--text-2); transition: opacity .18s; }
 .tl-b span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-b svg { flex: none; }
@@ -1488,9 +1488,8 @@ button.brand { min-height: 44px; border-radius: 12px; }
 :root .kp-step .icon-btn { padding: 0 10px; }
 :root .src { flex: none; }
 :root .btn-primary:disabled { background: #332b26; color: var(--text-2); opacity: 1; }
-:root .tl.on input:focus-visible, :root .sx.open input:focus-visible { outline: none; }
-:root .tl.on:focus-within { box-shadow: inset 0 0 0 2px var(--text) !important; }
-:root .sx.open:focus-within { outline: 2px solid var(--text); outline-offset: 0; }
+:root .tl.on:focus-within { box-shadow: inset 0 0 0 2px var(--accent) !important; }
+:root .sx.open:focus-within { outline: 2px solid var(--accent); outline-offset: 0; }
 :root .sx.open:focus-within > * { border-color: transparent; }
 :root .sheet .icon-btn.with-l { width: auto; flex: none; }
 .shell:has(.nest-page-wrap) > .mainbar { display: none; }
@@ -1642,3 +1641,8 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .go-on { display: flex; align-items: center; justify-content: center; gap: 8px; width: calc(100% - 16px); min-height: 44px; margin: 10px 8px 8px; padding: 0 14px; border: 1px solid rgba(143,184,240,.45); border-radius: 12px; color: #8fb8f0; font-size: 14px; font-weight: 600; }
 @keyframes online-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .online { animation: none; } }
+/* Typing: only the field's own border turns amber, red when it is wrong. The white outline is for keyboard use of buttons, switches and sliders. */
+:root :is(input:not([type='checkbox'], [type='range']), textarea):is(:focus, :focus-visible) { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+:root :is(input[aria-invalid='true'], .bad input):is(:focus, :focus-visible) { border-color: var(--red); box-shadow: 0 0 0 1px var(--red); }
+:root :is(.vadd-in, .tl, .sx) input:is(:focus, :focus-visible) { box-shadow: none; }
+:root .vadd-in:has(input:focus) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
