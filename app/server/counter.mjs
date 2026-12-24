@@ -255,6 +255,7 @@ export function createCounter(db, nutrition) {
       WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?) AND source = ? AND source_ref IS ?`) : null,
     byGtin: db.prepare(`SELECT DISTINCT r.root_id AS root FROM food_source s JOIN food_root r ON r.food_id = s.food_id
       WHERE s.gtin IS NOT NULL AND ltrim(s.gtin, '0') = ? AND s.kcal IS NOT NULL`),
+    hasAh: db.prepare("SELECT 1 FROM food_source WHERE source = 'ah' AND source_ref = ? AND kcal IS NOT NULL LIMIT 1"),
     newFood: db.prepare(`INSERT INTO food (slug, name, class, base_unit, review_state) VALUES (?, ?, 'generic', ?, 'confirmed')`),
   } : null;
   if (p?.hasUnsat) p.setUnsat = db.prepare(`UPDATE food_source SET unsatfat = ?
@@ -565,5 +566,8 @@ export function createCounter(db, nutrition) {
     return out;
   }
 
-  return { byBarcode, serving, load, putRecipe, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
+  /** AH search results, with `own` on those that are already in the database. */
+  const markOwn = (items) => items.map((i) => (p?.hasAh.get(String(i.id)) ? { ...i, own: true } : i));
+
+  return { markOwn, byBarcode, serving, load, putRecipe, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
 }

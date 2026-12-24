@@ -319,25 +319,36 @@ export const draftOfValues = (x: { name: string; brand: string | null; kcal: num
 export { numsOf };
 
 /** AH and your own database, debounced, for queries of 3+ letters. The own database answers also when AH does not. */
-export function useProductSearch(q: string) {
+export function useProductSearch(q: string, elsewhere: number) {
   const [ah, setAh] = useState<AhHit[] | null>(null);
   const [ahDown, setAhDown] = useState(false);
   const [own, setOwn] = useState<Variant[] | null>(null);
+  /** You asked to look online too; holds until the search is cleared. */
+  const [asked, setAsked] = useState(false);
+  const term = q.trim().length >= 3 ? q.trim() : '';
+  const online = !!term && (asked || (own != null && !own.length && !elsewhere));
   useEffect(() => {
-    const term = q.trim();
-    setAh(null);
     setOwn(null);
-    setAhDown(false);
-    if (term.length < 3) return;
+    if (!term) return setAsked(false);
     let live = true;
-    const t = setTimeout(() => {
-      searchAh(term).then((r) => live && setAh(r.items)).catch(() => live && (setAh([]), setAhDown(true)));
-      searchOwn(term).then((r) => live && setOwn(r.items)).catch(() => live && setOwn([]));
-    }, 300);
+    const t = setTimeout(() => void searchOwn(term).then((r) => live && setOwn(r.items)).catch(() => live && setOwn([])), 200);
     return () => ((live = false), clearTimeout(t));
-  }, [q]);
-  return { ah, ahDown, own, searching: q.trim().length >= 3 && (ah == null || own == null) };
+  }, [term]);
+  useEffect(() => {
+    setAh(null);
+    setAhDown(false);
+    if (!online) return;
+    let live = true;
+    const t = setTimeout(() => void searchAh(term).then((r) => live && setAh(r.items)).catch(() => live && (setAh([]), setAhDown(true))), asked ? 200 : 0);
+    return () => ((live = false), clearTimeout(t));
+  }, [term, online]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ah, ahDown, own, online, ask: () => setAsked(true) };
 }
+
+/** Where results come from: your own database, or a shop or site online. */
+export const FromHead = ({ online, children }: { online?: boolean; children: ReactNode }) => (
+  <p className={`from ${online ? 'from-on' : ''}`}><I n={online ? 'globe' : 'db'} s={15} w={2.2} /><span>{children}</span></p>
+);
 
 /**
  * Search text. On a phone the field scrolls to the top so the results stay above the keyboard, and
@@ -398,7 +409,7 @@ export function ProductSearchField({ id, q, setQ, onMake, making }: { id: string
 export const AhRow = ({ p, grams, busy, disabled, onAdd }: { p: AhHit; grams: number; busy: boolean; disabled?: boolean; onAdd: () => void }) => (
   <button type="button" className="mrow" disabled={!p.has_nutrition || busy || disabled} onClick={onAdd}>
     <Card ah={String(p.id)} title={p.title} icon={p.has_nutrition ? 'plus' : undefined} m={p.has_nutrition ? per({ kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0 }, grams) : null}
-      left={busy ? 'Toevoegen…' : p.has_nutrition ? <><SrcTag src="ah" />{p.serving_g ? `portie ${fmtQ(p.serving_g)} g` : null}</> : 'Geen voedingswaarden op ah.nl'} />
+      left={busy ? 'Toevoegen…' : p.has_nutrition ? <><SrcTag src="ah" />{p.own ? <span className="in-db"><I n="db" s={13} w={2.4} />Al in je database</span> : p.serving_g ? `portie ${fmtQ(p.serving_g)} g` : null}</> : 'Geen voedingswaarden op ah.nl'} />
   </button>
 );
 /** One product from your own database (another food's product, or NEVO). */
@@ -465,11 +476,11 @@ function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft }: { ean
   const off = r.own.length ? null : r.off;
   const down = [r.ahDown && 'Albert Heijn', r.offDown && 'Open Food Facts'].filter(Boolean).join(' en ');
   const nothing = !r.own.length && !off && !ah.length && !like.length;
-  const list = (h: string, rows: ReactNode) => (
-    <>
-      <p className="vdrop-h">{h}{forG(grams)}</p>
+  const list = (h: string, rows: ReactNode, online = true) => (
+    <div className={online ? 'online' : undefined}>
+      <FromHead online={online}>{h}{forG(grams)}</FromHead>
       <ul className="vadd-l">{rows}</ul>
-    </>
+    </div>
   );
   const ahRows = (l: AhHit[], gtin?: string) => l.map((p) => (
     <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={busy != null} onAdd={run(`ah${p.id}`, () => onAh(gtin ? { ...p, gtin } : p))} /></li>
@@ -486,26 +497,30 @@ function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft }: { ean
           <button type="button" className="link" onClick={() => onDraft(emptyDraft(ean))}>Zelf maken</button>; de barcode gaat mee, dan vind je het de volgende keer meteen.
         </span>
       ) : r.ahDown && !ah.length && <span className="field-msg warn">Albert Heijn is nu niet bereikbaar; dit komt uit een andere bron.</span>}
-      {ah.length > 0 && list('Bij Albert Heijn', ahRows(ah, ean))}
-      {like.length > 0 && list('Lijkt erop bij Albert Heijn', ahRows(like, ean))}
-      {own.length > 0 && list('In je database', ownRows(own))}
-      {off && list(like.length ? 'Niet bij AH? Dit zegt Open Food Facts' : 'Bij Open Food Facts', (
+      {ah.length > 0 && list('Online, bij Albert Heijn', ahRows(ah, ean))}
+      {like.length > 0 && list('Lijkt erop, online bij Albert Heijn', ahRows(like, ean))}
+      {own.length > 0 && list('In je database', ownRows(own), false)}
+      {off && list(like.length ? 'Niet bij AH? Dit zegt Open Food Facts online' : 'Online, bij Open Food Facts', (
         <li><OffRow p={off} grams={grams} busy={busy === 'off'} disabled={busy != null}
           onAdd={off.has_nutrition ? run('off', () => onOff(off)) : () => onDraft({ ...emptyDraft(ean), name: off.named ? off.title : '', brand: off.brand ?? '' })} /></li>
       ))}
       {off && !off.has_nutrition && <span className="field-msg">Nog zonder voedingswaarden. Tik erop en vul ze in van het etiket.</span>}
-      {r.dbLike.length > 0 && list('Lijkt erop in je database', ownRows(r.dbLike.filter((v) => !have.includes(v.key))))}
+      {r.dbLike.length > 0 && list('Lijkt erop in je database', ownRows(r.dbLike.filter((v) => !have.includes(v.key))), false)}
     </>
   );
 }
 
-/** Results of a product search: AH, then your own database; a hit is added and handed back. A barcode is looked up as a barcode. */
-function Results(props: { q: string; grams: number; have: string[] } & Handlers) {
+/**
+ * Results of a product search. What is in your own database comes first and by itself; looking online
+ * is a choice (Chad), made with the button below it. Only when you have nothing yourself it looks online
+ * at once. `above`: how many of your own products are listed above this. A barcode is looked up as a barcode.
+ */
+function Results(props: { q: string; grams: number; have: string[]; above?: number } & Handlers) {
   if (isBarcode(props.q)) return <BarcodeResults ean={props.q.trim()} {...props} />;
   return <TextResults {...props} />;
 }
-function TextResults({ q, grams, have, onAh, onOwn }: { q: string; grams: number; have: string[] } & Handlers) {
-  const { ah, ahDown, own, searching } = useProductSearch(q);
+function TextResults({ q, grams, have, above = 0, onAh, onOwn }: { q: string; grams: number; have: string[]; above?: number } & Handlers) {
+  const { ah, ahDown, own, online, ask } = useProductSearch(q, above);
   const [busy, setBusy] = useState<string | null>(null);
   const run = (id: string, f: () => Promise<void>) => async () => {
     setBusy(id);
@@ -515,35 +530,37 @@ function TextResults({ q, grams, have, onAh, onOwn }: { q: string; grams: number
       setBusy(null);
     }
   };
-  const ahList = (ah ?? []).filter((p) => !have.some((h) => h.endsWith(`:ah:${p.id}`)));
-  const ownList = (own ?? []).filter((v) => !have.includes(v.key) && !ahList.some((p) => v.key.endsWith(`:ah:${p.id}`)));
+  const ownList = (own ?? []).filter((v) => !have.includes(v.key));
+  const mine = [...have, ...(own ?? []).map((v) => v.key)];
+  const ahList = (ah ?? []).filter((p) => !mine.some((h) => h.endsWith(`:ah:${p.id}`)));
+  if (q.trim().length < 3) return q.trim() ? <span className="field-msg">Typ minstens 3 letters om te zoeken.</span> : null;
   return (
     <>
-      {q.trim().length > 0 && q.trim().length < 3 && <span className="field-msg">Typ minstens 3 letters om bij AH te zoeken.</span>}
-      {searching && <span className="field-msg">Zoeken bij AH en in je database…</span>}
-      {ahDown && <span className="field-msg warn">Albert Heijn is nu niet bereikbaar; je ziet alleen wat al in je database staat.</span>}
-      {!searching && q.trim().length >= 3 && ahList.length === 0 && ownList.length === 0 && (
-        <span className="field-msg warn">Niets nieuws gevonden voor “{q}”.</span>
-      )}
-      {ahList.length > 0 && (
-        <>
-          <p className="vdrop-h">Bij Albert Heijn{forG(grams)}</p>
-          <ul className="vadd-l">
-            {ahList.map((p) => (
-              <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={busy != null} onAdd={run(`ah${p.id}`, () => onAh(p))} /></li>
-            ))}
-          </ul>
-        </>
-      )}
+      {!own && !above && <span className="field-msg">Zoeken in je database…</span>}
+      {own && !ownList.length && !above && <FromHead>{own.length ? 'Wat je hiervan hebt, staat al in de lijst' : 'Niet in je database'}</FromHead>}
       {ownList.length > 0 && (
         <>
-          <p className="vdrop-h">In je database{forG(grams)}</p>
+          <FromHead>{above ? 'Meer in je database' : 'In je database'}{forG(grams)}</FromHead>
           <ul className="vadd-l">
             {ownList.map((v) => (
               <li key={v.key}><OwnRow v={v} grams={grams} busy={busy === v.key} disabled={busy != null} onAdd={run(v.key, () => onOwn(v))} /></li>
             ))}
           </ul>
         </>
+      )}
+      {own && !online && <button type="button" className="go-on" onClick={ask}><I n="globe" s={16} w={2.2} /> Zoek online bij Albert Heijn</button>}
+      {online && (
+        <div className="online">
+          <FromHead online>Online, bij Albert Heijn{ahList.length > 0 && forG(grams)}</FromHead>
+          {!ah ? <span className="field-msg">Zoeken…</span>
+            : ahDown ? <span className="field-msg warn">Albert Heijn is nu niet bereikbaar.</span>
+            : !ahList.length && <span className="field-msg">{ah.length ? 'Niets dat je nog niet hebt.' : `Niets gevonden voor “${q.trim()}”.`}</span>}
+          <ul className="vadd-l">
+            {ahList.map((p) => (
+              <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={busy != null} onAdd={run(`ah${p.id}`, () => onAh(p))} /></li>
+            ))}
+          </ul>
+        </div>
       )}
     </>
   );
@@ -700,6 +717,7 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
           }} />
       ) : (
         <>
+          {qp.trim() && hits.length > 0 && <FromHead>In je database</FromHead>}
           <ul className="pick">
             {hits.map(({ i, v }) => {
               const e = foodEntry(i.k, i.label, v?.key);
@@ -717,7 +735,7 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
           {qp && qp.trim().length < 3 && !hits.length && <p className="meta">Nog niet in je database.</p>}
           {qp.trim().length >= 3 && (
             <div className="ap-ah">
-              <Results q={qp} grams={100} have={hits.flatMap((x) => variants(x.i.k).map((v) => v.key))} onDraft={setDraft}
+              <Results q={qp} grams={100} above={hits.length} have={hits.flatMap((x) => variants(x.i.k).map((v) => v.key))} onDraft={setDraft}
                 onOff={async (p) => {
                   const i = ingFor(p.title);
                   await ready(i);

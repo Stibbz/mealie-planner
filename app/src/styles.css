@@ -1631,3 +1631,14 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .compose-page .es-l:has(.tgi) + .meta { margin-top: -10px; padding-left: 58px; }
 .sum-sm .sum-h > span:first-child { text-align: right; }
 @media (max-width: 374px) { .compose-page .es-l { gap: 8px; hyphens: auto; overflow-wrap: anywhere; } .compose-page .es-amt input { width: 58px; padding: 0 8px; } .compose-page .es-amt span { width: 12px; } }
+/* Search results: your own database is plain, anything online stands apart in a blue dashed box with a globe. */
+.from { display: flex; align-items: center; gap: 7px; margin: 0; padding: 12px 14px 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.from svg { flex: none; } .from-on { color: #8fb8f0; }
+.ap-cols > .from, .cp-add > .from, [role='tabpanel'] > .from { padding: 12px 0 0; }
+.ap-ah:has(.from, .go-on) { background: none; border-radius: 0; margin-top: 0; } .ap-ah > .from { padding: 12px 0 0; } .ap-ah > .vadd-l .mrow { padding-left: 0; padding-right: 0; } .ap-ah > .online { margin: 12px 0 0; } .ap-ah > .go-on { width: 100%; margin: 12px 0 0; }
+.in-db { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); }
+.online { margin: 10px 8px 8px; border: 1px dashed rgba(143,184,240,.45); border-radius: 14px; background: rgba(143,184,240,.05); overflow: hidden; animation: online-in .2s ease-out; }
+.online .field-msg { display: block; margin: 0; padding: 6px 14px 14px; }
+.go-on { display: flex; align-items: center; justify-content: center; gap: 8px; width: calc(100% - 16px); min-height: 44px; margin: 10px 8px 8px; padding: 0 14px; border: 1px solid rgba(143,184,240,.45); border-radius: 12px; color: #8fb8f0; font-size: 14px; font-weight: 600; }
+@keyframes online-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .online { animation: none; } }

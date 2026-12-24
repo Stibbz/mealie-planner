@@ -231,7 +231,8 @@ async function nutritionRoute(req, res, pathname, search) {
   if (rest === '/ah') {
     if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
     try {
-      return sendJson(res, 200, await searchAh(new URLSearchParams(search).get('q')));
+      const r = await searchAh(new URLSearchParams(search).get('q'));
+      return sendJson(res, 200, { ...r, items: counter ? counter.markOwn(r.items) : r.items });
     } catch (e) {
       if (e instanceof AhError) throw new HttpError(e.status, e.message);
       throw new HttpError(502, 'ah lookup failed');
@@ -338,7 +339,8 @@ async function counterRoute(req, res, pathname, search) {
     only('GET');
     const ean = cleanEan(p.get('ean'));
     if (!ean) throw new HttpError(400, 'bad barcode');
-    return sendJson(res, 200, await lookupBarcode(ean, counter.byBarcode(ean), (q) => counter.search(q).items));
+    const r = await lookupBarcode(ean, counter.byBarcode(ean), (q) => counter.search(q).items);
+    return sendJson(res, 200, { ...r, ah: counter.markOwn(r.ah), ahLike: counter.markOwn(r.ahLike) });
   }
   if (rest === '/product') {
     if (req.method === 'PATCH') return sendJson(res, 200, counter.editProduct(await jsonBody(req)));

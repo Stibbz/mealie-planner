@@ -75,7 +75,7 @@ function Portions({ eaten, made, onEaten, onMade, onBad }: { eaten?: number; mad
   );
   return (
     <div className="por">
-      <div className="por-r"><span>Onderstaande ingrediënten maken</span>{field('por-b', b, setB, onMade, 'Porties in het recept')}<span>{b.trim() === '1' ? 'portie' : 'porties'}</span></div>
+      <div className="por-r"><span>Recept is voor</span>{field('por-b', b, setB, onMade, 'Porties in het recept')}<span>{b.trim() === '1' ? 'portie' : 'porties'}</span></div>
       {onEaten && <div className="por-r"><span>Je eet daarvan</span>{field('por-a', a, setA, onEaten, 'Porties die je eet')}<span>{a.trim() === '1' ? 'portie' : 'porties'}</span></div>}
       {bad ? <span className="field-msg err">Vul een getal in van 0,25 tot 100, zoals 1,33</span> : onEaten && posNum(a)! > posNum(b)! && <span className="field-msg warn">Dat is meer dan het recept maakt.</span>}
     </div>
@@ -680,15 +680,14 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
   const ml = MEAL_LIST.find((x) => x.k === meal)!;
   // What you had filled in when you left this page without saving.
   const dk = `compose-${meal}`;
-  type ComposeDraft = { name: string; made: number; eaten: number; ings: { k: string; label: string; raw: string }[]; vars: Record<string, string> };
+  type ComposeDraft = { name: string; made: number; ings: { k: string; label: string; raw: string }[]; vars: Record<string, string> };
   const [saved] = useState(() => { const x = draft<ComposeDraft>(dk); return x && (!name0 || x.name === name0) ? x : undefined; });
   const [note, setNote] = useState(!!saved);
   const [name, setName] = useState(saved?.name ?? name0);
   const [made, setMade] = useState(saved?.made ?? 1);
-  const [eaten, setEaten] = useState(saved?.eaten ?? 1);
   const [ings, setIngs] = useState<ComposeDraft['ings']>(saved?.ings ?? []);
   const [vars, setVars] = useState<Record<string, string>>(saved?.vars ?? {});
-  useEffect(() => { if (name !== name0 || ings.length) keepDraft(dk, { name, made, eaten, ings, vars } satisfies ComposeDraft); }, [name, made, eaten, ings, vars]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (name !== name0 || ings.length) keepDraft(dk, { name, made, ings, vars } satisfies ComposeDraft); }, [name, made, ings, vars]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => void ensureInfo(saved?.ings ?? []), [saved]);
   const [touched, setTouched] = useState(false);
   const [openK, setOpenK] = useState<string | null>(null);
@@ -707,7 +706,6 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
     const g = (qn(i.raw) ?? 0) / 100;
     return { kcal: acc.kcal + v.kcal * g, c: acc.c + v.c * g, p: acc.p + v.p * g, f: acc.f + v.f * g };
   }, { kcal: 0, c: 0, p: 0, f: 0 }), [ings, vars, c]); // eslint-disable-line react-hooks/exhaustive-deps
-  const share = eaten / made;
   const lower = name.trim().toLowerCase();
   const nameErr = !name.trim() ? 'Geef het recept een naam'
     : taken === lower || [...ownRecipes(), ...s.recipes].some((r) => r.t.toLowerCase() === lower) ? 'Er is al een recept met deze naam' : '';
@@ -739,7 +737,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
       return say('Het recept kon niet worden bewaard');
     }
     const variants = Object.fromEntries(ings.map((i) => [i.k, vars[i.k] ?? pickVariant(i.k).key]).filter(([, v]) => v));
-    const e: Entry = { id: newId(), rid: own.id, made, eaten, amounts: Object.fromEntries(own.ings.map((i) => [i.k, i.q])), variants };
+    const e: Entry = { id: newId(), rid: own.id, made, eaten: 1, amounts: Object.fromEntries(own.ings.map((i) => [i.k, i.q])), variants };
     keepDraft(dk, undefined);
     // Back to adding, where it is picked with the rest.
     const b = draft<Basket>(`add-${day}-${meal}`) ?? { list: [], keep: false, name: '' };
@@ -755,7 +753,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
         <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Recept bewaren</Btn>
       </>}>
       <div className="cp-main">
-        {note && <DraftNote onReset={() => { keepDraft(dk, undefined); setNote(false); setName(name0); setIngs([]); setVars({}); setMade(1); setEaten(1); }} />}
+        {note && <DraftNote onReset={() => { keepDraft(dk, undefined); setNote(false); setName(name0); setIngs([]); setVars({}); setMade(1); }} />}
         <div className={`field cp-name ${showName && nameErr ? 'bad' : ''}`}>
           <label htmlFor="cp-name">Naam</label>
           <input id="cp-name" value={name} placeholder="Bijvoorbeeld Kwark met banaan" aria-invalid={showName && !!nameErr} onBlur={() => setTouched(true)} onChange={(ev) => setName(ev.target.value)} autoFocus={!name0} />
@@ -763,7 +761,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
         </div>
         <section>
           <h3 className="as-h">Porties</h3>
-          <Portions key={String(note)} eaten={eaten} made={made} onEaten={setEaten} onMade={setMade} onBad={setBadPor} />
+          <Portions key={String(note)} made={made} onMade={setMade} onBad={setBadPor} />
         </section>
         <Sum m={m} title="Hele recept" label={portions(made)} />
         <section>
@@ -800,7 +798,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
             <ProductPicker id="cp-add" label={ings.length ? 'Nog een ingrediënt' : 'Eerste ingrediënt'} onPick={add} exclude={ings.map((i) => i.k)} suggest={false} />
           </div>
         </section>
-        {ings.length > 0 && <Sum small m={{ kcal: m.kcal * share, c: m.c * share, p: m.p * share, f: m.f * share }} title={`In ${portions(eaten)}`} />}
+        {ings.length > 0 && <Sum small m={{ kcal: m.kcal / made, c: m.c / made, p: m.p / made, f: m.f / made }} title="In 1 portie" />}
       </div>
     </NestPage>
   );

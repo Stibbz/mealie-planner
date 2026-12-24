@@ -578,6 +578,8 @@ export interface AhHit {
   title: string;
   brand: string | null;
   sales_unit_size: string | null;
+  /** Already in your own database. */
+  own?: boolean;
   gtin?: string | null;
   serving_g?: number | null;
   has_nutrition: boolean;

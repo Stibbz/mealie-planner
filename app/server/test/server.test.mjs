@@ -339,6 +339,8 @@ test('the serving of an AH product is found, kept, and looked up once for older 
   assert.equal(hit.serving_g, 25);
   const add = await call('POST', '/api/counter/product', { k: 'pindakaas', label: 'Pindakaas', kind: 'ah', title: hit.title, brand: 'AH', ah_id: hit.id, kcal: 627, c: 10, p: 25, f: 53, serving_g: hit.serving_g });
   assert.equal(add.body.variants.find((v) => v.key === add.body.key).serving, 25);
+  assert.equal(hit.own, undefined);
+  assert.equal((await call('GET', '/api/nutrition/ah?q=pindakaas')).body.items[0].own, true); // now it is in the database
   // Magere kwark comes from the import, without a serving.
   const n = ahCalls;
   assert.equal((await call('GET', '/api/counter/serving?key=1:ah:7601')).body.serving, 25);
