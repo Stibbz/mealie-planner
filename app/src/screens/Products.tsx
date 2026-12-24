@@ -258,7 +258,7 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
       <label className={`vnew-serv ${(tried || draft.serving) && errOf(draft, 'serving') ? 'bad' : ''}`}>
         <span>Standaardportie</span>
         <span className="vnew-in"><input inputMode="decimal" value={draft.serving} placeholder="60" aria-invalid={tried && !!errOf(draft, 'serving')} onChange={(e) => setDraft({ ...draft, serving: e.target.value })} /><small>g</small></span>
-        <span className="field-msg">{(tried || draft.serving) && errOf(draft, 'serving') ? <span className="err">{errOf(draft, 'serving')}</span> : 'Zoveel eet je er meestal van, zoals 60 g voor een ei'}</span>
+        {(tried || draft.serving) && errOf(draft, 'serving') && <span className="field-msg err">{errOf(draft, 'serving')}</span>}
       </label>
       <p className="vnew-per"><b>Voedingswaarden</b> per 100 g, van het etiket</p>
       <div className="vnew-g">

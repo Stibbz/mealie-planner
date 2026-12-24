@@ -166,7 +166,7 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
               <p><SrcTag src={v.source} edited={v.edited || changed} k={v.key} /></p>
             </div>
             <div className={`pr-r pr-serv ${servErr ? 'bad' : ''}`}>
-              <label htmlFor="pr-serving">Standaardportie<small>Zoveel eet je er meestal van</small></label>
+              <label htmlFor="pr-serving">Standaardportie</label>
               <span className="es-amt"><input id="pr-serving" inputMode="decimal" autoComplete="off" value={val('serving')} placeholder="–" aria-invalid={!!servErr} onFocus={() => (follows.current = serving > 0 && grams === serving)} onChange={(ev) => setServing(ev.target.value)} /><span>g</span></span>
               {servErr && <span className="field-msg err">{servErr}</span>}
             </div>

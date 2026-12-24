@@ -1607,7 +1607,7 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .pr-r { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; min-height: 56px; }
 .pr-r + .pr-r { border-top: 1px solid var(--line); }
 .pr-r > label { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 44px; font-size: 15px; font-weight: 600; }
-.pr-r > label i { width: 8px; height: 8px; border-radius: 50%; } .pr-r > label small { flex-basis: 100%; margin-top: -8px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.pr-r > label i { width: 8px; height: 8px; border-radius: 50%; }
 .pr-r .field-msg { grid-column: 1 / -1; padding-bottom: 8px; }
 .pr .pr-serv { margin-top: 12px; padding: 4px 0; border-block: 1px solid var(--line); }
 .pr-low { padding: 0 0 8px; } .pr-low .link, .pr-more { font-size: 14px; }
