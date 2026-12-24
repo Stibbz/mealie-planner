@@ -1540,20 +1540,22 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .meal-t .st-miss { color: var(--red); }
 .mp-list > .no-val .mrow:hover { background: var(--red-wash); }
 
-/* ── on or off: one slider everywhere, no tick boxes. Green is on, violet is Meestal in huis ── */
+/* ── a state or something done: a round button. In the house, always there, ran out, not there; bought on the shopping list ── */
+.dot { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; transition: background .25s, box-shadow .25s, transform .25s var(--ease); }
+.dot-have { background: var(--green); color: #0d1f10; }
+.dot-altijd { background: var(--violet); color: #1c1530; }
+.dot-op { background: var(--red-wash); color: var(--red); box-shadow: inset 0 0 0 2px var(--red); }
+.dot-none { box-shadow: inset 0 0 0 2px var(--ring); }
+.legend .dot { width: 18px; height: 18px; }
+.legend .dot svg { width: 11px; height: 11px; }
+.ring { flex: none; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ring); display: grid; place-items: center; transition: background .2s; }
+.ring.on { background: var(--green); box-shadow: none; color: #0d1f10; }
+.lrow-b:active .ring { background: var(--green-wash); }
+
+/* ── a setting or choice that is on or off: the slider, no tick boxes ── */
 :root .tg { transition: background .2s; }
 :root .tg.on { background: var(--green); }
 :root .tg.on .tg-knob { background: #14110f; }
-.dot { display: block; }
-:root .dot.tg { width: 46px; height: 28px; border-radius: 14px; }
-:root .dot.tg::after { content: none; }
-:root .dot .tg-knob { right: 22px; display: grid; place-items: center; color: var(--text); }
-:root .dot.on .tg-knob { left: 22px; right: 4px; color: var(--green); }
-:root .dot-altijd.on { background: var(--violet); } :root .dot-altijd.on .tg-knob { color: var(--violet); }
-:root .dot-op { background: var(--red-wash); box-shadow: inset 0 0 0 2px var(--red); } :root .dot-op .tg-knob { background: var(--red); color: #14110f; }
-:root .legend .dot.tg { width: 34px; height: 20px; border-radius: 10px; }
-:root .legend .dot .tg-knob { top: 3px; bottom: 3px; left: 3px; right: 17px; } :root .legend .dot.on .tg-knob { left: 17px; right: 3px; }
-.legend .dot svg { width: 10px; height: 10px; }
 .tgi { -webkit-appearance: none; appearance: none; flex: none; position: relative; width: 46px; height: 28px; margin: 0; border-radius: 14px; background: var(--border); cursor: pointer; transition: background .2s; }
 .tgi::before { content: ''; position: absolute; left: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--text-2); transition: transform .2s var(--ease); }
 .tgi::after { content: ''; position: absolute; inset: -8px 0; }

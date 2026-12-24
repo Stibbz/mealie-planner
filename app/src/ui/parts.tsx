@@ -16,15 +16,13 @@ export function Photo({ r, h, big }: { r: Recipe; h: number; big?: boolean }) {
   );
 }
 
-/** In the house or not, as the same slider as in Instellingen: on is green, or violet for Meestal in huis. The row around it is the button. */
+/** In the house, always in the house, ran out or not there. Round, because it is a state and not something you switch on or off. */
 export function Dot({ st }: { st: St }) {
   return (
-    <span className={`tg dot dot-${st} ${st === 'have' || st === 'altijd' ? 'on' : ''}`} aria-hidden="true">
-      <span className="tg-knob">
-        {st === 'have' && <I n="check" s={13} w={3} />}
-        {st === 'altijd' && <I n="infinity" s={14} w={2} />}
-        {st === 'op' && <I n="x" s={12} w={3} />}
-      </span>
+    <span className={`dot dot-${st}`} aria-hidden="true">
+      {st === 'have' && <I n="check" s={14} w={3} />}
+      {st === 'altijd' && <I n="infinity" s={14} w={1.8} />}
+      {st === 'op' && <I n="x" s={13} w={3} />}
     </span>
   );
 }

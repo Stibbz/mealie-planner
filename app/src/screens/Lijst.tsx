@@ -140,13 +140,13 @@ export function Lijst() {
               {!(full === k && byId.has(k)) && g.length > 0 && <ul className="llist">
                 {g.map((i) => {
                   const row = (
-                    <button type="button" className="lrow-b" role="switch" aria-checked={false} aria-label={`${i.label}${i.amount ? `, ${i.amount}` : ''}: gekocht`} onClick={(ev) => {
+                    <button type="button" className="lrow-b" onClick={(ev) => {
                       const u = snap();
-                      if (foods.some((f) => f.k === i.k)) fly(ev.currentTarget.querySelector('.dot'), desktop ? '[data-k="kast"]' : '.menu-btn');
+                      if (foods.some((f) => f.k === i.k)) fly(ev.currentTarget.querySelector('.ring'), desktop ? '[data-k="kast"]' : '.menu-btn');
                       buy(i.k);
                       say(`${i.label} gekocht${foods.some((f) => f.k === i.k) ? ' en in je keukenkast gezet' : ''}`, u);
                     }}>
-                      <Dot st="none" />
+                      <span className="ring" aria-hidden="true" />
                       <span className="lrow-l">{i.label}</span>
                       {i.amount && <span className="lrow-a">{i.amount}</span>}
                     </button>
@@ -166,8 +166,8 @@ export function Lijst() {
               <ul className="llist">
                 {bought.map((k) => (
                   <li key={k} data-g={k} className="lrow done">
-                    <button type="button" className="lrow-b" role="switch" aria-checked onClick={() => unbuy(k)} aria-label={`${lab(k)}: gekocht`}>
-                      <Dot st="have" />
+                    <button type="button" className="lrow-b" onClick={() => unbuy(k)} aria-label={`${lab(k)}: terugzetten op de lijst`}>
+                      <span className="ring on" aria-hidden="true"><I n="check" s={13} w={3} /></span>
                       <span className="lrow-l">{lab(k)}</span>
                     </button>
                   </li>
@@ -245,7 +245,7 @@ function AllIngs({ r, onStock }: { r: Recipe; onStock: (i: Ing) => void }) {
         const amount = amountOf(i);
         return (
           <li key={k}>
-            <button type="button" className="lrow-b" role="switch" aria-checked={ok} onClick={() => onStock(i)}>
+            <button type="button" className="lrow-b" role="checkbox" aria-checked={ok} onClick={() => onStock(i)}>
               <Dot st={ok && st === 'none' ? 'altijd' : st} />
               <span className="lrow-l">{i.label}<small className={ok ? 'st-ok' : 'st-miss'}>{ok ? (st === 'have' ? `In huis, nog ${daysLeftN(s, k)} d` : 'Meestal in huis') : `Niet op voorraad${i.opt ? ', optioneel' : ''}`}</small></span>
               {amount && <span className="lrow-a">{amount}</span>}

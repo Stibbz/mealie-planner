@@ -104,7 +104,7 @@ function Stock({ items }: { items: { k: string; label: string; ah: string | null
   const row = (i: (typeof items)[number]) => {
     const ok = inHuis(s, i.k);
     return (
-      <button key={i.k} type="button" className="mrow st-row" role="switch" aria-checked={ok} tabIndex={open || single ? 0 : -1} onClick={() => tick(i.k, i.label)}>
+      <button key={i.k} type="button" className="mrow st-row" role="checkbox" aria-checked={ok} tabIndex={open || single ? 0 : -1} onClick={() => tick(i.k, i.label)}>
         <Dot st={ok && status(s, i.k) === 'none' ? 'altijd' : status(s, i.k)} /><Card ah={i.ah} title={i.label} left={<span className={ok ? 'st-ok' : 'st-miss'}>{stockText(s, i.k)}</span>} m={i.m} />
       </button>
     );
