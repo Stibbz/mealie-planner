@@ -1248,7 +1248,9 @@ button.meal-h > svg { flex: none; color: var(--muted); }
 .mp-sum li > i { display: block; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .08); overflow: hidden; }
 .mp-sum li > i > i { display: block; height: 100%; border-radius: 3px; }
 .mp-sum small { font-size: 12px; }
-.mp-list { border: 1px solid var(--line); border-radius: 20px; background: var(--surface); overflow: hidden; }
+/* Each item of a meal is a box of its own, so a product never looks like part of the recipe above it. */
+.mp-list { display: grid; gap: 8px; border: 0; }
+.mp-list > li, .mp-list > li + li { min-width: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; }
 .mp-list .drow { padding: 0; }
 .mp-it { flex: 1; min-width: 0; display: grid; gap: 7px; }
 .mp-part { display: flex; align-items: center; gap: 10px; }
@@ -1353,7 +1355,7 @@ button.meal-h > svg { flex: none; color: var(--muted); }
 :root .shell:not(.desk) .t-band { grid-template-columns: 132px minmax(0, 1fr); padding: 16px 16px 4px; }
 :root .t-goal { padding-top: 0; }
 :root .shell:not(.desk) button.meal-h { min-height: 60px; padding-top: 8px; padding-bottom: 8px; }
-:root :is(.t-band, .meal, .klist, .llist, .rcard, .wday, .stock, .por, .mp-sum, .mp-list, .es-ings > li, .lone, .facts, .nutri, .step, .flist, .vsel, .skel-row, .skel-card) { border-radius: 16px; }
+:root :is(.t-band, .meal, .klist, .llist, .rcard, .wday, .stock, .por, .mp-sum, .es-ings > li, .lone, .facts, .nutri, .step, .flist, .vsel, .skel-row, .skel-card) { border-radius: 16px; }
 :root .lone .llist { border-radius: 0; }
 :root .meal-page .np-body { gap: 16px; padding-top: 8px; }
 :root .dsec { margin-top: 24px; gap: 8px; }
