@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError, dayMacros, dropEntry, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
-  mealMacros, newId, newOwnId, OWN_TAG, ownAsRecipe, ownRecipes, pickVariant, putEntry, recipeEntry, recipeOf, replaceByRecipe, saveOwnRecipe, setTargets, syncWeek, thisWeek, todayIso, unvalued,
+  mealMacros, newId, newOwnId, OWN_TAG, ownAsRecipe, ownRecipes, pickVariant, putEntry, recipeEntry, recipeOf, replaceByRecipe, saveOwnRecipe, servingFor, setTargets, syncWeek, thisWeek, todayIso, unvalued,
   useCounter, type Entry, type M, type MealKey,
 } from '../lib/counter';
 import { DAYS, DAYS_LONG, daysLeftN, evalR, fmtQty, inHuis, status, toggleIng, type Pantry, type Recipe } from '../lib/model';
 import { draft, keepDraft } from '../lib/keep';
+import { pieceLine } from '../lib/piece';
 import { fuzzy } from '../lib/search';
 import { roomFor, suggest } from '../lib/suggest';
 import { useApp } from '../state';
@@ -13,7 +14,7 @@ import { useUi } from '../ui/ctx';
 import { Btn, Nested, PillTabs, reduced, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
 import { DraftNote, fly, MainBar, useGlide } from '../ui/motion';
-import { Dot, Empty, Header, NestPage, Sum } from '../ui/parts';
+import { Dot, Empty, Header, NestPage, Sum, underSum } from '../ui/parts';
 import { COL, HalfWheel, MacroBars, MacroLine, NAME } from '../ui/wheel';
 import { Card, MakeRow, MISSING, ProductPicker, SearchInput, Thumb, VariantPick } from './Products';
 import { ProductPage } from './ProductPage';
@@ -55,7 +56,7 @@ const show = (el: Element | null | undefined, gap: number, atEnd = false) => {
 const goTo = (id: string) => {
   const el = document.getElementById(id);
   el?.focus({ preventScroll: true });
-  show(el, 120);
+  if (el) show(el, underSum(el));
 };
 /** Above the save button, once you tried to save: what is still missing. */
 const Foot = ({ problem }: { problem: string }) => (problem ? <p className="cp-foot err" role="alert"><I n="info" s={16} w={2.4} /> {problem}</p> : null);
@@ -537,6 +538,16 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
   );
 }
 
+/** What a standard portion of this ingredient weighs, in small under its name. */
+function PieceHint({ k, label, v }: { k: string; label: string; v?: string }) {
+  useCounter();
+  const x = pickVariant(k, v);
+  useEffect(() => void ensureServing(x.key), [x.key]);
+  const g = servingFor(k, x);
+  return g ? <span className="meta">{pieceLine(label, g)}</span> : null;
+}
+const portions = (n: number) => `${fmtP(n)} ${n === 1 ? 'portie' : 'porties'}`;
+
 /** Everything in these entries as single products with grams, the ingredients of recipes included, for the portion you eat. */
 function linesOf(es: Entry[]) {
   const acc = new Map<string, { k: string; label: string; g: number; v?: string }>();
@@ -606,7 +617,6 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
   };
   return (
     <NestPage back={back} onBack={onBack} title="Bewaar als recept" sub={`Uit ${ml.label.toLowerCase()} van ${dayName(day, false)}`} className="entry-page compose-page"
-      top={<Sum m={{ kcal: m.kcal / made, c: m.c / made, p: m.p / made, f: m.f / made }} label="Per portie" />}
       foot={<>
         <Foot problem={tried ? problem : ''} />
         <Btn variant="ghost" onClick={onBack}>Annuleren</Btn>
@@ -622,6 +632,7 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
           <h3 className="as-h">Porties</h3>
           <Portions made={made} onMade={setMade} onBad={setBadPor} />
         </section>
+        <Sum m={m} title="Hele recept" label={portions(made)} />
         <section>
           <h3 className="as-h">Welke ingrediënten? <span className="as-n">{chosen.length} van {lines.length}</span></h3>
           {tried && ingErr && <p className="meta cp-empty err">{ingErr}</p>}
@@ -638,6 +649,7 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
                         <input type="checkbox" role="switch" className="tgi" checked={on} onChange={() => setOff((x) => { const y = new Set(x); if (y.has(l.k)) y.delete(l.k); else y.add(l.k); return y; })} aria-label={`${l.label} in het recept`} />
                         {' '}{l.label}
                       </label>
+                      <PieceHint k={l.k} label={l.label} v={l.v} />
                     </span>
                     <div className="es-amt">
                       <input id={`sr-${l.k}`} inputMode="decimal" value={val(l)} disabled={!on} aria-invalid={!!err} onChange={(ev) => setRaw((x) => ({ ...x, [l.k]: ev.target.value }))} />
@@ -650,6 +662,7 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
             })}
           </ul>
         </section>
+        <Sum small m={{ kcal: m.kcal / made, c: m.c / made, p: m.p / made, f: m.f / made }} title="In 1 portie" />
       </div>
     </NestPage>
   );
@@ -691,9 +704,10 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
   };
   const m = useMemo(() => ings.reduce((acc, i) => {
     const v = pickVariant(i.k, vars[i.k]);
-    const g = ((qn(i.raw) ?? 0) * (eaten / made)) / 100;
+    const g = (qn(i.raw) ?? 0) / 100;
     return { kcal: acc.kcal + v.kcal * g, c: acc.c + v.c * g, p: acc.p + v.p * g, f: acc.f + v.f * g };
-  }, { kcal: 0, c: 0, p: 0, f: 0 }), [ings, vars, eaten, made, c]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, { kcal: 0, c: 0, p: 0, f: 0 }), [ings, vars, c]); // eslint-disable-line react-hooks/exhaustive-deps
+  const share = eaten / made;
   const lower = name.trim().toLowerCase();
   const nameErr = !name.trim() ? 'Geef het recept een naam'
     : taken === lower || [...ownRecipes(), ...s.recipes].some((r) => r.t.toLowerCase() === lower) ? 'Er is al een recept met deze naam' : '';
@@ -735,7 +749,6 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
   };
   return (
     <NestPage back={back} onBack={onBack} title={name.trim() || 'Nieuw recept'} sub={`${OWN_TAG} · komt bij ${ml.label.toLowerCase()}`} className="entry-page compose-page"
-      top={ings.length > 0 && <Sum m={m} label={`${fmtP(eaten)} ${eaten === 1 ? 'portie' : 'porties'}`} />}
       foot={<>
         <Foot problem={tried ? problem : ''} />
         <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
@@ -752,6 +765,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
           <h3 className="as-h">Porties</h3>
           <Portions key={String(note)} eaten={eaten} made={made} onEaten={setEaten} onMade={setMade} onBad={setBadPor} />
         </section>
+        <Sum m={m} title="Hele recept" label={portions(made)} />
         <section>
           <h3 className="as-h">Ingrediënten {ings.length > 0 && <span className="as-n">voor {made} {made === 1 ? 'portie' : 'porties'}</span>}</h3>
           {ings.length === 0 && <p className={`meta cp-empty ${tried ? 'err' : ''}`}>{tried ? ingErr : 'Nog leeg. Zoek of scan je eerste ingrediënt.'}</p>}
@@ -766,6 +780,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
                   <div className="es-row">
                     <span className="es-lw">
                       <label htmlFor={`cp-${k}`} className="es-l"><span className="es-n" aria-hidden="true">{idx + 1}</span>{it.label}</label>
+                      <PieceHint k={k} label={it.label} v={vars[k]} />
                     </span>
                     <div className="es-amt">
                       <input id={`cp-${k}`} inputMode="decimal" value={it.raw} aria-invalid={!!err} onChange={(ev) => setIngs((x) => x.map((y) => (y.k === k ? { ...y, raw: ev.target.value } : y)))} />
@@ -785,6 +800,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
             <ProductPicker id="cp-add" label={ings.length ? 'Nog een ingrediënt' : 'Eerste ingrediënt'} onPick={add} exclude={ings.map((i) => i.k)} suggest={false} />
           </div>
         </section>
+        {ings.length > 0 && <Sum small m={{ kcal: m.kcal * share, c: m.c * share, p: m.p * share, f: m.f * share }} title={`In ${portions(eaten)}`} />}
       </div>
     </NestPage>
   );
@@ -887,7 +903,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
                   <div className="es-row">
                     <span className="es-lw">
                       <label htmlFor={`am-${k}`} className="es-l"><span className="es-n" aria-hidden="true">{idx + 1}</span>{label}{ri.opt && <em> · optioneel</em>}</label>
-                      <span className="meta">{hint}</span>
+                      {hint ? <span className="meta">{hint}</span> : <PieceHint k={k} label={label} v={e.variants[k]} />}
                     </span>
                     <div className="es-amt">
                       <input id={`am-${k}`} inputMode="decimal" value={val} aria-invalid={!!err} aria-describedby={`ae-${k}`} onChange={(ev) => setAmt(k, ev.target.value)} />

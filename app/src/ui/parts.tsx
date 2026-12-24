@@ -28,10 +28,14 @@ export function Dot({ st }: { st: St }) {
 }
 
 /** What this counts for, on top of a page where you change amounts. It stays in view while you scroll. */
-export function Sum({ m, label }: { m: { kcal: number; c: number; p: number; f: number }; label: ReactNode }) {
+/** How far from the top something has to stay clear of the total that sticks there. */
+export const underSum = (el: Element) => { const h = el.closest('.nest-page')?.querySelector('.sum:not(.sum-sm)')?.getBoundingClientRect().height; return h ? h + 48 : 80; };
+
+export function Sum({ m, label, title, small }: { m: { kcal: number; c: number; p: number; f: number }; label?: ReactNode; title?: string; small?: boolean }) {
   return (
-    <section className="sum" aria-label="Voedingswaarden">
-      <p className="sum-h"><span><b>{Math.round(m.kcal).toLocaleString('nl-NL')}</b> kcal</span><span>{label}</span></p>
+    <section className={small ? 'sum sum-sm' : 'sum'} aria-label={title ? `Voedingswaarden, ${title.toLowerCase()}` : 'Voedingswaarden'}>
+      {title && <h3 className="sum-t">{title}</h3>}
+      <p className="sum-h"><span><b>{Math.round(m.kcal).toLocaleString('nl-NL')}</b> kcal</span>{label && <span>{label}</span>}</p>
       <MacroBar p={Math.round(m.p)} c={Math.round(m.c)} f={Math.round(m.f)} />
     </section>
   );

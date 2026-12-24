@@ -14,7 +14,7 @@ import { Btn, reduced } from '../ui/fx';
 import { ahIdOf } from '../ui/ahmenu';
 import { I, type IconName } from '../ui/icons';
 import { Kcal, MacroLine } from '../ui/wheel';
-import { Photo } from '../ui/parts';
+import { Photo, underSum } from '../ui/parts';
 import type { Recipe } from '../lib/model';
 import { canScan, Scanner } from '../ui/scanner';
 
@@ -348,7 +348,7 @@ export function SearchInput({ id, q, setQ, onEnter, placeholder }: { id: string;
   const input = useRef<HTMLInputElement>(null);
   const toTop = () => setTimeout(() => {
     const el = input.current, pane = document.querySelector('.content');
-    if (el && pane && document.activeElement === el) pane.scrollTo({ top: pane.scrollTop + el.getBoundingClientRect().top - pane.getBoundingClientRect().top - 80, behavior: reduced() ? 'auto' : 'smooth' });
+    if (el && pane && document.activeElement === el) pane.scrollTo({ top: pane.scrollTop + el.getBoundingClientRect().top - pane.getBoundingClientRect().top - underSum(el), behavior: reduced() ? 'auto' : 'smooth' });
   }, 250);
   return (
     <>

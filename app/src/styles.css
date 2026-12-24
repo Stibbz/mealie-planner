@@ -30,7 +30,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 
 /* ── Shell ── */
 .shell { height: 100%; display: flex; flex-direction: column; max-width: 560px; margin: 0 auto; position: relative; }
-.content { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(var(--tab-h) + 12px); scroll-padding-top: 120px; }
+.content { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(var(--tab-h) + 12px); scroll-padding-top: 148px; }
 .topbar { display: flex; align-items: center; justify-content: space-between; padding: max(10px, env(safe-area-inset-top)) 16px 0; }
 .topbar-a { display: flex; gap: 4px; align-items: center; }
 .brand { display: flex; align-items: center; gap: 9px; font: 600 16px var(--serif); color: var(--text-2); }
@@ -1622,3 +1622,12 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .pr-plus { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
 .pr-find { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; } .pr-find .vadd { border-top: 0; } .pr-find .make { width: calc(100% - 24px); margin: 8px 12px; } .pr-find .vnew { margin: 8px 12px; } .pr-find li + li .mrow { border-top: 1px solid var(--line); }
 .vnew-serv { display: grid; gap: 4px; margin: 8px 0; } .vnew-serv .vnew-in { max-width: 160px; }
+/* A recipe being made: portions, then what the whole recipe holds (stays in view), below the ingredients what 1 portion holds. */
+.compose-page .cp-main { display: flex; flex-direction: column; align-items: stretch; }
+.compose-page .cp-main > .sum { width: auto; max-width: none; margin: 0; }
+.sum-t { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--text-2); }
+.sum.sum-sm { position: static; padding: 10px 16px; background: var(--surface); box-shadow: none; }
+.sum-sm .sum-t { float: left; margin: 0; line-height: 20px; } .sum-sm .sum-h { justify-content: flex-end; margin-bottom: 8px; line-height: 20px; } .sum-sm .sum-h b { font: 700 16px/20px var(--sans, inherit); }
+.compose-page .es-l:has(.tgi) + .meta { margin-top: -10px; padding-left: 58px; }
+.sum-sm .sum-h > span:first-child { text-align: right; }
+@media (max-width: 374px) { .compose-page .es-l { gap: 8px; hyphens: auto; overflow-wrap: anywhere; } .compose-page .es-amt input { width: 58px; padding: 0 8px; } .compose-page .es-amt span { width: 12px; } }
