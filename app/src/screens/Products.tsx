@@ -41,14 +41,15 @@ const per = (x: Mac, g: number): Mac => ({ kcal: (x.kcal * g) / 100, c: (x.c * g
 /**
  * What every product and recipe looks like in a list: the name on a row of its own, under it one
  * short fact on the left and kcal with the macros on the right. `room` keeps space for a button;
+ * `lean` leaves the macros out, where you pick or look back rather than compare;
  * `ah` is the AH product number, which gives it the hold menu (ui/ahmenu.tsx).
  */
-export const Card = ({ title, left, m, icon, room, ah }: { title: ReactNode; left?: ReactNode; m: Mac | null; icon?: IconName; room?: boolean; ah?: string | null }) => (
+export const Card = ({ title, left, m, icon, room, ah, lean }: { title: ReactNode; left?: ReactNode; m: Mac | null; icon?: IconName; room?: boolean; ah?: string | null; lean?: boolean }) => (
   <span className="card" data-ah={ah ?? undefined}>
     <span className="card-t">{title}</span>
     <span className="card-b">
       <span className="card-l">{left}</span>
-      {m ? <MacroLine m={m} /> : <b className="card-0">– kcal</b>}
+      {!m ? <b className="card-0">– kcal</b> : lean ? <span className="mline"><b>{Math.round(m.kcal).toLocaleString('nl-NL')} kcal</b></span> : <MacroLine m={m} />}
       {room && <span className="card-room" />}
       {icon && <I n={icon} s={16} w={2.4} />}
     </span>
@@ -629,7 +630,9 @@ const slug = (x: string) => x.trim().toLowerCase();
  * products), then Albert Heijn and your own database, or make a product of your own. Picking
  * hands back the ingredient and, when the hit was a specific product, its variant.
  */
-export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = true, q, setQ }: {
+export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = true, q, setQ, between, adds }: {
+  /** `between` stands under the search field until you search; `adds`: tapping a product adds it here, no page opens. */
+  between?: ReactNode; adds?: boolean;
   /** `q` and `setQ`: the search is shared with another list, which then also says what this is. */
   q?: string; setQ?: (v: string) => void; id: string; label?: string; onPick: (k: string, label: string, key: string | null) => void; exclude?: string[]; suggest?: boolean;
 }) {
@@ -664,6 +667,7 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
     <>
       {lbl && <h3 className="as-h"><label htmlFor={id}>{lbl}</label></h3>}
       <ProductSearchField id={id} q={qp} setQ={(v) => (setQp(v), setDraft(null))} onMake={() => setDraft(emptyDraft(qp.trim()))} making={!!draft} />
+      {!draft && !qp.trim() && between}
       {draft ? (
         <ProductForm key={draft.name} heading="Nieuw product" initial={draft} grams={100} submitLabel="Product toevoegen" onCancel={() => setDraft(null)}
           onSubmit={async (d) => {
@@ -681,8 +685,8 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
               return (
                 <li key={i.k}>
                   <button type="button" className="pick-r" onClick={() => pick(i.k, i.label, v?.key ?? null)}>
-                    <Card ah={ahIdOf(shown.key)} title={shown.source === 'none' ? i.label : dName(shown)} m={entryMacros(e)} icon="chevronRight"
-                      left={<>{fmtQ(e.grams!)} g{shown.source === 'none' ? ' · nog geen product' : <SrcTag src={shown.source} edited={shown.edited} k={shown.key} />}</>} />
+                    <Card ah={ahIdOf(shown.key)} title={shown.source === 'none' ? i.label : dName(shown)} m={shown.source === 'none' && adds ? null : entryMacros(e)} icon={adds ? 'plus' : 'chevronRight'} lean={adds}
+                      left={<>{fmtQ(e.grams!)} g{shown.source === 'none' ? ' · nog geen product' : (!adds || qp) && <SrcTag src={shown.source} edited={shown.edited} k={shown.key} />}</>} />
                   </button>
                 </li>
               );

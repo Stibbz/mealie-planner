@@ -1526,3 +1526,29 @@ button.brand { min-height: 44px; border-radius: 12px; }
   :root .shell:not(.desk) .wheel.compact .w-mid b { font-size: 14px; }
 }
 :root .desk .nest-page > .hdr { padding-left: 28px; }
+
+/* ── adding to a meal: what you picked, with its amount ── */
+.ap-sel { margin: 8px 0 16px; padding: 4px 0 4px 16px; border-radius: 16px; background: var(--surface); }
+.desk .ap-sel { background: var(--surface-2, rgba(255, 255, 255, .03)); }
+.ap-sel > .as-h { margin: 8px 0 0; }
+.ap-sel li + li { border-top: 1px solid var(--line); }
+.ap-sel li { padding: 8px 0; }
+.ap-row { display: flex; align-items: center; gap: 8px; }
+.ap-row > label { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ap-row b { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.ap-row small { font-size: 13px; color: var(--muted); }
+.ap-row .es-amt { flex: none; }
+.ap-row .es-amt input { width: 72px; }
+.ap-row .es-amt span { width: 46px; }
+.ap-x { flex: none; display: grid; place-items: center; width: 44px; height: 44px; color: var(--muted); border-radius: 12px; }
+.ap-x:hover { color: var(--text); }
+.ap-sel .vpick, .ap-sel .field-msg { margin-right: 16px; }
+.ap-keep { padding: 4px 16px 12px 0; border-top: 1px solid var(--line); }
+.ap-keep > label { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.ap-keep input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--text); }
+.cp-foot > b { color: var(--text); }
+.meal-page .np-body > .btn-wrap { margin-top: 8px; }
+.ap-row b { hyphens: auto; }
+@media (max-width: 600px) { .ap-row { gap: 4px; } .ap-row .es-amt input { width: 60px; padding: 0 8px; } .ap-row .es-amt span { width: 42px; } }
+.compose-page .es-l input[type='checkbox'] { width: 22px; height: 22px; margin: 0 8px 0 0; vertical-align: middle; accent-color: var(--text); }
+.compose-page .es-l:has(input[type='checkbox']) { display: flex; align-items: center; min-height: 44px; }
