@@ -74,8 +74,8 @@ function Portions({ eaten, made, onEaten, onMade, onBad }: { eaten?: number; mad
   );
   return (
     <div className="por">
-      <div className="por-r"><span>Recept bestaat uit</span>{field('por-b', b, setB, onMade, 'Porties in het recept')}<span>{b.trim() === '1' ? 'portie' : 'porties'}</span></div>
-      {onEaten && <div className="por-r"><span>Je eet</span>{field('por-a', a, setA, onEaten, 'Porties die je eet')}<span>{a.trim() === '1' ? 'portie' : 'porties'}</span></div>}
+      <div className="por-r"><span>Onderstaande ingrediënten maken</span>{field('por-b', b, setB, onMade, 'Porties in het recept')}<span>{b.trim() === '1' ? 'portie' : 'porties'}</span></div>
+      {onEaten && <div className="por-r"><span>Je eet daarvan</span>{field('por-a', a, setA, onEaten, 'Porties die je eet')}<span>{a.trim() === '1' ? 'portie' : 'porties'}</span></div>}
       {bad ? <span className="field-msg err">Vul een getal in van 0,25 tot 100, zoals 1,33</span> : onEaten && posNum(a)! > posNum(b)! && <span className="field-msg warn">Dat is meer dan het recept maakt.</span>}
     </div>
   );
@@ -600,8 +600,8 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
       if (err instanceof ApiError && err.status === 409) return setTaken(lower), goTo('sr-name');
       return say('Het recept kon niet worden bewaard');
     }
-    const undo = replaceByRecipe(day, meal, own, chosen.map((l) => ({ k: l.k, g: l.g, v: l.v })));
-    say(`${own.name} is bewaard als recept en staat nu bij ${ml.label.toLowerCase()} in plaats van de losse ingrediënten`, { run: undo });
+    const undo = replaceByRecipe(day, meal, own, chosen.map((l) => ({ k: l.k, v: l.v })));
+    say(`${own.name} is bewaard als recept en staat nu bij ${ml.label.toLowerCase()} in plaats van de losse ingrediënten, 1 portie`, { run: undo });
     onDone();
   };
   return (
@@ -610,7 +610,7 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
       foot={<>
         <Foot problem={tried ? problem : ''} />
         <Btn variant="ghost" onClick={onBack}>Annuleren</Btn>
-        <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Recept bewaren</Btn>
+        <Btn variant="primary" icon="plus" full disabled={busy} onClick={() => void save()}>1 portie toevoegen</Btn>
       </>}>
       <div className="cp-main">
         <div className={`field cp-name ${tried && nameErr ? 'bad' : ''}`}>
@@ -749,6 +749,10 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
           <span className="field-msg err">{showName ? nameErr : ''}</span>
         </div>
         <section>
+          <h3 className="as-h">Porties</h3>
+          <Portions key={String(note)} eaten={eaten} made={made} onEaten={setEaten} onMade={setMade} onBad={setBadPor} />
+        </section>
+        <section>
           <h3 className="as-h">Ingrediënten {ings.length > 0 && <span className="as-n">voor {made} {made === 1 ? 'portie' : 'porties'}</span>}</h3>
           {ings.length === 0 && <p className={`meta cp-empty ${tried ? 'err' : ''}`}>{tried ? ingErr : 'Nog leeg. Zoek of scan je eerste ingrediënt.'}</p>}
           <ul className="es-ings">
@@ -780,10 +784,6 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
           <div className="cp-add" ref={addRef}>
             <ProductPicker id="cp-add" label={ings.length ? 'Nog een ingrediënt' : 'Eerste ingrediënt'} onPick={add} exclude={ings.map((i) => i.k)} suggest={false} />
           </div>
-        </section>
-        <section>
-          <h3 className="as-h">Porties</h3>
-          <Portions key={String(note)} eaten={eaten} made={made} onEaten={setEaten} onMade={setMade} onBad={setBadPor} />
         </section>
       </div>
     </NestPage>

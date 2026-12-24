@@ -1585,7 +1585,7 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .sum-h > span:first-child { flex: none; } .sum-h > span:last-child { text-align: right; }
 @media (max-width: 374px) { .nest-page > .action-bar { padding-left: 12px; padding-right: 12px; } .nest-page > .action-bar .btn { padding: 0 10px; } .sum { padding: 10px 12px; } .sum .mbar-leg { font-size: 12.5px; gap: 4px; } }
 .por { padding: 4px 16px; } .por-r { min-height: 52px; } .por-r + .por-r { border-top: 1px solid var(--line); }
-.por-r > span:first-child { flex: 1; } .por-r > span:last-child { width: 52px; }
+.por-r > span:first-child { flex: 1; min-width: 0; white-space: normal; line-height: 1.3; } .por-r > span:last-child { width: 52px; }
 
 /* ── an ingredient slides left to be taken out ── */
 :root .es-ings > li:has(> .swipe) { padding: 0; overflow: hidden; }

@@ -445,17 +445,15 @@ export function syncWeek(day: string, rid: string | undefined) {
 
 /**
  * What was saved as a recipe goes out of the meal and the recipe comes in its place: loose products
- * that are in it disappear, another recipe keeps what was not taken. What you ate stays the same, so
- * the portions follow from the grams. Returns how to undo it.
+ * that are in it disappear, another recipe keeps what was not taken. You ate 1 portion of it, also when
+ * it makes 16 (Chad). Returns how to undo it.
  */
-export function replaceByRecipe(day: string, meal: MealKey, own: OwnRecipe, picked: { k: string; g: number; v?: string }[]): () => void {
+export function replaceByRecipe(day: string, meal: MealKey, own: OwnRecipe, picked: { k: string; v?: string }[]): () => void {
   const ks = new Set(picked.map((x) => x.k));
   const before = state.days[day]?.[meal] ?? [];
   const hit = before.filter((e) => (e.k ? ks.has(e.k) : ingsOf(e).some((i) => ks.has(i.k))));
-  const perPortion = own.ings.reduce((n, i) => n + i.q, 0) / own.made;
-  const eaten = Math.max(0.25, Math.round((picked.reduce((n, x) => n + x.g, 0) / (perPortion || 1)) * 100) / 100);
   const e: Entry = {
-    ...recipeEntry(ownAsRecipe(own)), eaten, pos: hit[0]?.pos,
+    ...recipeEntry(ownAsRecipe(own)), eaten: 1, pos: hit[0]?.pos,
     variants: Object.fromEntries(picked.map((x) => [x.k, pickVariant(x.k, x.v).key]).filter(([, v]) => v)),
   };
   for (const x of hit) {
