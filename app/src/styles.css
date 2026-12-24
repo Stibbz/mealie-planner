@@ -1567,3 +1567,5 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .mp-low > svg { flex: none; }
 .mp-low > span { flex: 1; min-width: 0; color: var(--text); }
 .mp-low b { color: var(--red); }
+.meal-t .st-miss { color: var(--red); }
+.mp-list > .no-val .mrow:hover { background: var(--red-wash); }
