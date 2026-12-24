@@ -189,7 +189,8 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
               </div>
               {serving > 0 && (
                 <div className="es-serv" role="group" aria-label="Porties">
-                  {[1, 2].map((x) => <button key={x} type="button" className="chip" aria-pressed={grams === serving * x} onClick={() => setG(fmtQ(serving * x))}>{x} {x === 1 ? 'portie' : 'porties'} · {fmtQ(serving * x)} g</button>)}
+                  <button type="button" className="chip" aria-pressed={grams === serving} onClick={() => setG(fmtQ(serving))}>1 portie · {fmtQ(serving)} g</button>
+                  <button type="button" className="chip" aria-label={`Kwart portie erbij, ${fmtQ(serving / 4)} g`} onClick={() => setG(fmtQ(grams + serving / 4))}>+25%</button>
                 </div>
               )}
             </section>
