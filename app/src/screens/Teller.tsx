@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError, dayMacros, dropEntry, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
-  mealMacros, newId, newOwnId, OWN_TAG, ownRecipes, pickVariant, putEntry, recipeEntry, recipeOf, saveOwnRecipe, servingOf, setTargets, syncWeek, thisWeek, todayIso, unvalued,
+  mealMacros, newId, newOwnId, OWN_TAG, ownAsRecipe, ownRecipes, pickVariant, putEntry, recipeEntry, recipeOf, replaceByRecipe, saveOwnRecipe, setTargets, syncWeek, thisWeek, todayIso, unvalued,
   useCounter, type Entry, type M, type MealKey,
 } from '../lib/counter';
 import { DAYS, DAYS_LONG, daysLeftN, evalR, fmtQty, inHuis, status, toggleIng, type Pantry, type Recipe } from '../lib/model';
@@ -15,7 +15,8 @@ import { I } from '../ui/icons';
 import { DraftNote, fly, MainBar, useGlide } from '../ui/motion';
 import { Dot, Empty, Header, NestPage, Sum } from '../ui/parts';
 import { COL, HalfWheel, MacroBars, MacroLine, NAME } from '../ui/wheel';
-import { Card, MakeRow, ProductPicker, SearchInput, VariantPick } from './Products';
+import { Card, MakeRow, MISSING, ProductPicker, SearchInput, Thumb, VariantPick } from './Products';
+import { ProductPage } from './ProductPage';
 import { Voeding } from './Voeding';
 import { ahIdOf } from '../ui/ahmenu';
 
@@ -42,7 +43,7 @@ function nameOf(e: Entry) {
 
 /** Portions keep two decimals: 1,33 is a normal amount. */
 const fmtP = (n: number) => (Math.round(n * 100) / 100).toString().replace('.', ',');
-const portion = (e: Entry) => (e.k ? `${fmtQ(e.grams ?? 0)} g` : `${fmtP(e.eaten ?? 1)} ${(e.eaten ?? 1) === 1 ? 'portie' : 'porties'}`);
+const portion = (e: Entry) => (e.k ? `${fmtQ(e.grams ?? 0)} g` : `Recept · ${fmtP(e.eaten ?? 1)} ${(e.eaten ?? 1) === 1 ? 'portie' : 'porties'}`);
 /** Scrolls a part of a page into view, `gap` px from the top (or from the bottom edge). */
 const show = (el: Element | null | undefined, gap: number, atEnd = false) => {
   const pane = document.querySelector('.content');
@@ -156,6 +157,7 @@ export function Teller() {
   const depth = waardes ? 1 : (meal ? 1 : 0) + (adding ? 1 : 0) + (editing || composing != null || saving ? 1 : 0);
   const page = waardes ? <Voeding onBack={back} />
     : saving ? <SaveAsRecipe day={day} meal={saving} back={under} onBack={back} onDone={() => setPg({ saving: undefined })} />
+    : editing?.e.k ? <ProductPage key={editing.e.id} day={day} meal={editing.meal} entry={editing.e} back={under} onBack={back} onDone={() => setPg({ editing: undefined })} />
     : editing ? <EntryPage day={day} meal={editing.meal} entry={editing.e} back={under} onBack={back} onDone={() => setPg({ editing: undefined })} />
     : composing != null && adding ? <ComposePage day={day} meal={adding} name={composing} back={addLabel} onBack={back} onDone={() => setPg({ composing: undefined })} />
     : adding ? <AddPage day={day} meal={adding} back={under} onBack={back} onCompose={(n) => setPg({ composing: n })} />
@@ -297,7 +299,7 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
                   {(del: ReactNode) => {
                     const open = () => setPg({ editing: { meal, e } });
                     const card = (
-                      <Card lean ah={e.k ? ahIdOf(pickVariant(e.k, e.variants[e.k]).key) : null} title={nameOf(e)} m={no && e.k ? null : m} icon="chevronRight"
+                      <Card ah={e.k ? ahIdOf(pickVariant(e.k, e.variants[e.k]).key) : null} thumb={r && <Thumb r={r} />} title={nameOf(e)} m={no && e.k ? null : m} icon="chevronRight"
                         left={<>{portion(e)}{no > 0 ? <span className="st-miss">{MISSING}</span> : miss > 0 && <span className="st-miss">{e.k ? 'Niet op voorraad' : missText(miss)}</span>}</>} />
                     );
                     return del ? (
@@ -323,8 +325,6 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
     </NestPage>
   );
 }
-/** One wording everywhere for what counts as 0 because its values are unknown. */
-const MISSING = 'Ontbrekende voedingswaarden';
 /** What the missing ingredients of a recipe are called in a list: always in words, never a bare number. */
 const missText = (n: number) => `Mist ${n} ${n === 1 ? 'ingrediënt' : 'ingrediënten'}`;
 
@@ -348,12 +348,12 @@ function Suggestions({ day, meal, skip = [], short, onAdd }: { day: string; meal
   const picks = suggest([
     ...recipes.filter((r) => !planned.has(r.id) && r.ings.filter((i) => pickVariant(i.k).kcal > 0).length >= r.ings.length * 0.6).map((r) => {
       const e = recipeEntry(r);
-      return { item: { id: r.id, name: r.t, e, miss: evalR(s, r).missing.length }, m: entryMacros(e), stock: stockOf(r), fits: true };
+      return { item: { id: r.id, name: r.t, e, r: r as Recipe | undefined, miss: evalR(s, r).missing.length }, m: entryMacros(e), stock: stockOf(r), fits: true };
     }),
     ...loose.filter((x) => !planned.has(x.k)).map((x) => {
       const e = foodEntry(x.k, x.label);
       const have = inHuis(s, x.k);
-      return { item: { id: x.k, name: x.label, e, miss: Number(!have) }, m: entryMacros(e), stock: Number(have), fits: here.has(x.k) };
+      return { item: { id: x.k, name: x.label, e, r: undefined, miss: Number(!have) }, m: entryMacros(e), stock: Number(have), fits: here.has(x.k) };
     }),
   ], room);
   const left = Math.round(room.left.kcal);
@@ -367,7 +367,7 @@ function Suggestions({ day, meal, skip = [], short, onAdd }: { day: string; meal
         {picks.map(({ item, m }) => (
           <li key={item.id}>
             <button type="button" className="pick-r" aria-label={`${item.name} toevoegen`} onClick={(ev) => onAdd({ ...item.e, id: newId() }, ev.currentTarget.querySelector('.card-b > svg'))}>
-              <Card lean ah={item.e.k ? ahIdOf(pickVariant(item.e.k).key) : null} title={item.name} m={m} icon="plus"
+              <Card ah={item.e.k ? ahIdOf(pickVariant(item.e.k).key) : null} thumb={item.r && <Thumb r={item.r} />} title={item.name} m={m} icon="plus"
                 left={<>{portion(item.e)}{item.miss ? <span className="st-miss">{item.e.k ? 'Niet op voorraad' : missText(item.miss)}</span> : <span className="st-ok">In huis</span>}</>} />
             </button>
           </li>
@@ -440,10 +440,11 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
     if (bad) return goTo(`ap-${bad.id}`);
     if (nameErr) return goTo('ap-name');
     if (busy || !list.length) return;
-    if (keep) {
+    const own = keep ? { id: newOwnId(), name: b.name.trim(), made: 1, meal, ings: lines.map((l) => ({ k: l.k, label: l.label, q: l.g })) } : null;
+    if (own) {
       setBusy(true);
       try {
-        await saveOwnRecipe({ id: newOwnId(), name: b.name.trim(), made: 1, meal, ings: lines.map((l) => ({ k: l.k, label: l.label, q: l.g })) });
+        await saveOwnRecipe(own);
       } catch (err) {
         setBusy(false);
         if (err instanceof ApiError && err.status === 409) return setTaken(lower), goTo('ap-name');
@@ -451,8 +452,8 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
       }
     }
     keepDraft(dk, undefined);
-    // Picked last stands on top here; in the meal it goes in the order you picked.
-    const es = [...list].reverse();
+    // Picked last stands on top here; in the meal it goes in the order you picked. Kept as a recipe, it is that recipe.
+    const es = own ? [{ ...recipeEntry(ownAsRecipe(own)), variants: Object.fromEntries(lines.map((l) => [l.k, pickVariant(l.k, l.v).key]).filter(([, v]) => v)) }] : [...list].reverse();
     es.forEach((e) => putEntry(day, meal, e));
     say(`${es.length === 1 ? nameOf(es[0]) : `${es.length} dingen`} bij ${ml.label.toLowerCase()} gezet${keep ? ' en bewaard als recept' : ''}`, { run: () => es.forEach((e) => dropEntry(day, meal, e.id)) });
     onBack();
@@ -469,7 +470,7 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
           return (
             <li key={e.id} data-g={e.id} className={err ? 'bad' : ''}>
               <div className="ap-row">
-                <label htmlFor={`ap-${e.id}`}><b>{nameOf(e)}</b>{!none && <small>{kc(entryMacros(e).kcal)} kcal</small>}</label>
+                <label htmlFor={`ap-${e.id}`}><b>{nameOf(e)}</b>{!none && <small>{!e.k && 'Recept · '}{kc(entryMacros(e).kcal)} kcal</small>}</label>
                 <span className="es-amt">
                   <input id={`ap-${e.id}`} inputMode="decimal" autoComplete="off" value={v} aria-invalid={!!err} onFocus={(ev) => { const t = ev.currentTarget; setTimeout(() => t.select(), 0); }}
                     onChange={(ev) => { const x = ev.target.value; const n = num(e, x); setRaw((r) => ({ ...r, [e.id]: x })); if (n != null) upd(e.id, e.k ? { grams: n } : { eaten: n }); }} />
@@ -525,7 +526,7 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
                 return (
                   <li key={r.id}>
                     <button type="button" className="pick-r" aria-label={`${r.t} kiezen`} onClick={() => put(e)}>
-                      <Card lean title={r.t} left={portion(e)} m={entryMacros(e)} icon="plus" />
+                      <Card thumb={<Thumb r={r} />} title={r.t} left={portion(e)} m={entryMacros(e)} icon="plus" />
                     </button>
                   </li>
                 );
@@ -588,10 +589,10 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
     const g = (qn(val(l)) ?? 0) / 100;
     return { kcal: acc.kcal + v.kcal * g, c: acc.c + v.c * g, p: acc.p + v.p * g, f: acc.f + v.f * g };
   }, { kcal: 0, c: 0, p: 0, f: 0 });
-  const problem = ingErr || (badAmt ? 'Vul bij elk ingrediënt een hoeveelheid in' : '') || nameErr || (badPor ? 'Vul de porties in' : '');
+  const problem = nameErr || (badPor ? 'Vul de porties in' : '') || ingErr || (badAmt ? 'Vul bij elk ingrediënt een hoeveelheid in' : '');
   const save = async () => {
     setTried(true);
-    if (problem) return goTo(ingErr || badAmt ? `sr-${(badAmt ? chosen.find((l) => qn(val(l)) == null)! : lines[0])?.k}` : nameErr ? 'sr-name' : 'por-b');
+    if (problem) return goTo(nameErr ? 'sr-name' : badPor ? 'por-b' : `sr-${(badAmt ? chosen.find((l) => qn(val(l)) == null)! : lines[0])?.k}`);
     if (busy) return;
     setBusy(true);
     const own = { id: newOwnId(), name: name.trim(), made, meal, ings: chosen.map((l) => ({ k: l.k, label: l.label, q: qn(val(l))! })) };
@@ -602,7 +603,8 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
       if (err instanceof ApiError && err.status === 409) return setTaken(lower), goTo('sr-name');
       return say('Het recept kon niet worden bewaard');
     }
-    say(`${own.name} is bewaard als recept · ${kc(m.kcal / made)} kcal per portie`);
+    const undo = replaceByRecipe(day, meal, own, chosen.map((l) => ({ k: l.k, g: l.g, v: l.v })));
+    say(`${own.name} is bewaard als recept en staat nu bij ${ml.label.toLowerCase()} in plaats van de losse ingrediënten`, { run: undo });
     onDone();
   };
   return (
@@ -614,6 +616,15 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
         <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Recept bewaren</Btn>
       </>}>
       <div className="cp-main">
+        <div className={`field cp-name ${tried && nameErr ? 'bad' : ''}`}>
+          <label htmlFor="sr-name">Naam</label>
+          <input id="sr-name" value={name} placeholder="Bijvoorbeeld Ontbijt met kwark" aria-invalid={tried && !!nameErr} onChange={(ev) => setName(ev.target.value)} />
+          <span className="field-msg err">{tried ? nameErr : ''}</span>
+        </div>
+        <section>
+          <h3 className="as-h">Porties</h3>
+          <Portions made={made} onMade={setMade} onBad={setBadPor} />
+        </section>
         <section>
           <h3 className="as-h">Welke ingrediënten? <span className="as-n">{chosen.length} van {lines.length}</span></h3>
           {tried && ingErr && <p className="meta cp-empty err">{ingErr}</p>}
@@ -641,15 +652,6 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
               );
             })}
           </ul>
-        </section>
-        <div className={`field cp-name ${tried && nameErr ? 'bad' : ''}`}>
-          <label htmlFor="sr-name">Naam</label>
-          <input id="sr-name" value={name} placeholder="Bijvoorbeeld Ontbijt met kwark" aria-invalid={tried && !!nameErr} onChange={(ev) => setName(ev.target.value)} />
-          <span className="field-msg err">{tried ? nameErr : ''}</span>
-        </div>
-        <section>
-          <h3 className="as-h">Porties</h3>
-          <Portions made={made} onMade={setMade} onBad={setBadPor} />
         </section>
       </div>
     </NestPage>
@@ -810,26 +812,14 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
   const m = useMemo(() => entryMacros(e), [e, c]);
   const r = e.rid ? recipeOf(e.rid) ?? null : null;
   const [raw, setRaw] = useState<Record<string, string>>({});
-  const rawRef = useRef(raw);
-  rawRef.current = raw;
-  // A product without values opens where you fill them in.
-  const [openK, setOpenK] = useState<string | null>(() => (entry.k && unvalued(entry).length ? entry.k : null));
+  const [openK, setOpenK] = useState<string | null>(null);
   useEffect(() => {
     if (r) void ensureRecipe(r);
-    else if (e.k) void ensureInfo([{ k: e.k, label: e.label ?? e.k }]);
-  }, [r, e.k, e.label]);
-  // One serving, for a loose product. An amount nobody chose becomes one serving as soon as AH answers.
-  const vkey = e.k ? pickVariant(e.k, e.variants[e.k]).key : '';
-  const serving = servingOf(vkey);
-  useEffect(() => {
-    let live = true;
-    void ensureServing(vkey).then((g) => live && g && isNew && setE((x) => (x.k && x.grams === 100 && !Object.keys(rawRef.current).length ? (start.current = { ...x, grams: g }) : x)));
-    return () => void (live = false);
-  }, [vkey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [r]);
   const setAmt = (k: string, v: string) => {
     setRaw((x) => ({ ...x, [k]: v }));
     const n = Number(v.replace(',', '.'));
-    if (v.trim() !== '' && Number.isFinite(n) && n >= 0) setE((x) => (x.k ? { ...x, grams: n } : { ...x, amounts: { ...x.amounts, [k]: n } }));
+    if (v.trim() !== '' && Number.isFinite(n) && n >= 0) setE((x) => ({ ...x, amounts: { ...x.amounts, [k]: n } }));
   };
   const bad = Object.values(raw).some((v) => {
     const n = Number(v.replace(',', '.'));
@@ -839,7 +829,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
   const ml = MEAL_LIST.find((x) => x.k === meal)!;
   const save = () => {
     // The product shown is the one that counts, also where nothing was picked by hand.
-    const keys = r ? ingsOf(e).map((i) => i.k) : [e.k!];
+    const keys = ingsOf(e).map((i) => i.k);
     const variants = { ...e.variants };
     for (const k of keys) {
       const v = pickVariant(k, variants[k]).key;
@@ -862,15 +852,15 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
     say(`${label} is weg uit deze maaltijd`, { run: () => setE((x) => ({ ...x, out: x.out?.filter((y) => y !== k) })) });
   };
   const left = r ? r.ings.filter((i) => e.out?.includes(i.k)) : [];
-  const rows = r ? ingsOf(e).map((i) => ({ k: i.k, label: i.label, ri: i })) : [{ k: e.k!, label: e.label ?? e.k!, ri: undefined }];
+  const rows = ingsOf(e).map((i) => ({ k: i.k, label: i.label, ri: i }));
   // What you need for the amounts filled in here; optional ingredients are not missed.
-  const stock = (e.rid && !r ? [] : rows).filter((x) => !x.ri?.opt).map(({ k, label, ri }) => {
+  const stock = rows.filter((x) => !x.ri.opt).map(({ k, label, ri }) => {
     const v = pickVariant(k, e.variants[k]);
-    const g = (e.k ? e.grams ?? 0 : gramsOf(k, ri?.unit ?? '', e.amounts?.[k] ?? 0)) / 100;
+    const g = gramsOf(k, ri.unit, e.amounts?.[k] ?? 0) / 100;
     return { k, label, ah: ahIdOf(v.key), m: v.source === 'none' ? null : { kcal: v.kcal * g, c: v.c * g, p: v.p * g, f: v.f * g } };
   });
   return (
-    <NestPage back={back} onBack={onBack} title={name} sub={`${ml.label} · ${dayName(day, false)} ${fmtDate(dateOf(day))}${isNew ? ' · nieuw' : ''}`} className="entry-page"
+    <NestPage back={back} onBack={onBack} title={name} sub={`Recept · ${ml.label.toLowerCase()} van ${dayName(day, false)}${isNew ? ' · nieuw' : ''}`} className="entry-page"
       top={<Sum m={m} label={unvalued(e).length ? <span className="st-miss">{MISSING}</span> : portion(e)} />}
       foot={<>
         <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
@@ -883,23 +873,23 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
         )}
         {stock.length > 0 && <Stock items={stock} />}
         <section className="ep-main">
-          <h3 className="as-h">{r ? <>Zoals je het maakte <span className="as-n">{rows.length} ingrediënten</span></> : 'Hoeveel'}</h3>
+          <h3 className="as-h">Zoals je het maakte <span className="as-n">{rows.length} ingrediënten</span></h3>
           {e.rid && !r && <p className="banner warn">Dit recept staat niet meer in Mealie. Weghalen doe je in de maaltijd zelf.</p>}
           <ul className="es-ings">
             {rows.map(({ k, label, ri }, idx) => {
-              const val = raw[k] ?? fmtQ(e.k ? e.grams ?? 0 : e.amounts?.[k] ?? 0);
+              const val = raw[k] ?? fmtQ(e.amounts?.[k] ?? 0);
               const n = Number(val.replace(',', '.'));
               const err = val.trim() === '' ? 'Vul een hoeveelheid in, 0 mag' : !Number.isFinite(n) || n < 0 ? 'Gebruik een getal, zoals 1,5' : '';
-              const u = e.k ? 'g' : ri ? unitText(ri.unit, n, ri.unitPlural) : '';
-              const changed = ri && ri.q != null && ri.q !== (e.amounts?.[k] ?? ri.q);
-              const grams = e.k ? n || 0 : gramsOf(k, ri?.unit ?? '', n || 0);
-              const hint = changed ? `recept: ${fmtQty(ri!.q)}${ri!.unit ? ' ' + ri!.unit : ''}` : !e.k && ri && !isWeightUnit(ri.unit) && n ? `≈ ${kc(grams)} g` : '';
+              const u = unitText(ri.unit, n, ri.unitPlural);
+              const changed = ri.q != null && ri.q !== (e.amounts?.[k] ?? ri.q);
+              const grams = gramsOf(k, ri.unit, n || 0);
+              const hint = changed ? `recept: ${fmtQty(ri.q)}${ri.unit ? ' ' + ri.unit : ''}` : !isWeightUnit(ri.unit) && n ? `≈ ${kc(grams)} g` : '';
               return (
                 <li key={k} className={err ? 'bad' : ''}>
-                  <Removable on={!!r && rows.length > 1} desktop={desktop} label={label} onRemove={() => leaveOut(k, label)}>{(del) => <>
+                  <Removable on={rows.length > 1} desktop={desktop} label={label} onRemove={() => leaveOut(k, label)}>{(del) => <>
                   <div className="es-row">
                     <span className="es-lw">
-                      <label htmlFor={`am-${k}`} className="es-l">{r && <span className="es-n" aria-hidden="true">{idx + 1}</span>}{label}{ri?.opt && <em> · optioneel</em>}</label>
+                      <label htmlFor={`am-${k}`} className="es-l"><span className="es-n" aria-hidden="true">{idx + 1}</span>{label}{ri.opt && <em> · optioneel</em>}</label>
                       <span className="meta">{hint}</span>
                     </span>
                     <div className="es-amt">
@@ -908,19 +898,8 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
                     </div>
                     {del}
                   </div>
-                  {e.k && serving && (
-                    <div className="es-serv" role="group" aria-label="Porties">
-                      {[1, 2].map((x) => (
-                        <button key={x} type="button" className="chip" aria-pressed={n === serving * x} onClick={() => setAmt(k, fmtQ(serving * x))}>{x} {x === 1 ? 'portie' : 'porties'} · {fmtQ(serving * x)} g</button>
-                      ))}
-                    </div>
-                  )}
                   <VariantPick k={k} label={label} entryId={e.id} value={e.variants[k]} grams={grams} open={openK === k} onOpen={(o) => setOpenK(o ? k : null)}
-                    onPick={(key) => {
-                      const sv = e.k ? freshServing(key) : null;
-                      if (sv) setRaw((x) => { const { [k]: _, ...rest } = x; return rest; });
-                      setE((x) => ({ ...x, variants: { ...x.variants, [k]: key }, ...(sv && x.k ? { grams: sv } : {}) }));
-                    }} />
+                    onPick={(key) => setE((x) => ({ ...x, variants: { ...x.variants, [k]: key } }))} />
                   <span id={`ae-${k}`} className="field-msg err">{err}</span>
                   </>}</Removable>
                 </li>
@@ -930,7 +909,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
           {left.length > 0 && (
             <p className="es-out"><span>Weggehaald, alleen in deze maaltijd: {left.map((i) => i.label.toLowerCase()).join(', ')}</span><button type="button" className="link" onClick={() => setE(({ out: _, ...x }) => x)}>Terugzetten</button></p>
           )}
-          <p className="meta es-foot">Wat je kiest, wordt de standaard voor {r ? 'deze ingrediënten' : 'dit product'} in al je recepten.</p>
+          <p className="meta es-foot">Wat je kiest, wordt de standaard voor deze ingrediënten in al je recepten.</p>
         </section>
       </div>
     </NestPage>

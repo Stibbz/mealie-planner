@@ -6,7 +6,8 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNutrition, NutritionError, openNutrition } from './nutrition.mjs';
 import { AhError, ahServing, searchAh } from './ah.mjs';
-import { cleanEan, eanKey, lookupOff } from './off.mjs';
+import { lookupBarcode } from './barcode.mjs';
+import { cleanEan } from './off.mjs';
 import { CounterError, createCounter } from './counter.mjs';
 import { migrate } from './migrations.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -332,18 +333,12 @@ async function counterRoute(req, res, pathname, search) {
       throw new HttpError(502, 'ah lookup failed');
     })));
   }
-  // A scanned or typed barcode: your own database, Open Food Facts, and AH products
-  // whose barcode matches exactly. Each part answers on its own when another is down.
+  // A scanned or typed barcode: ah.nl first, other sources only when AH doesn't have it.
   if (rest === '/barcode') {
     only('GET');
     const ean = cleanEan(p.get('ean'));
     if (!ean) throw new HttpError(400, 'bad barcode');
-    const own = counter.byBarcode(ean);
-    const [off, ah] = await Promise.all([
-      lookupOff(ean).then((x) => ({ x }), () => ({ down: true })),
-      searchAh(ean).then((r) => ({ x: r.items.filter((i) => i.gtin && eanKey(i.gtin) === eanKey(ean)) }), () => ({ down: true })),
-    ]);
-    return sendJson(res, 200, { ean, own, off: off.x ?? null, offDown: !!off.down, ah: ah.x ?? [], ahDown: !!ah.down });
+    return sendJson(res, 200, await lookupBarcode(ean, counter.byBarcode(ean), (q) => counter.search(q).items));
   }
   if (rest === '/product') {
     if (req.method === 'PATCH') return sendJson(res, 200, counter.editProduct(await jsonBody(req)));

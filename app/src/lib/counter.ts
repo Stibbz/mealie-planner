@@ -48,7 +48,7 @@ export interface Variant {
   approved: boolean;
   edited?: boolean;
   gtin?: string | null;
-  /** What one serving weighs (ah.nl's Portiegrootte). Null: not looked up yet, 0: AH has none. */
+  /** What one serving weighs (ah.nl's Portiegrootte, or what you filled in). Null: not known, 0: AH has none. */
   serving?: number | null;
   more?: { sugar: number | null; fiber: number | null; satfat: number | null; unsatfat: number | null };
   food?: string;
@@ -395,7 +395,7 @@ export function putEntry(day: string, meal: MealKey, e: Entry, remember = true) 
     const exists = d[meal].some((x) => x.id === e.id);
     const pos = e.pos ?? (exists ? 0 : Math.max(0, ...d[meal].map((x) => x.pos ?? 0)) + 1);
     const next = { ...e, pos };
-    const list = exists ? d[meal].map((x) => (x.id === e.id ? next : x)) : [...d[meal], next];
+    const list = exists ? d[meal].map((x) => (x.id === e.id ? next : x)) : [...d[meal], next].sort((x, y) => (x.pos ?? 0) - (y.pos ?? 0));
     // Drop the entry from another meal or day it moved out of.
     const days = { ...s.days };
     for (const [iso, dp] of Object.entries(days))
@@ -441,6 +441,33 @@ export function syncWeek(day: string, rid: string | undefined) {
   void api('PUT', '/api/counter/day', { day, weekRid: want })
     .catch(() => undefined)
     .finally(() => syncing.delete(day));
+}
+
+/**
+ * What was saved as a recipe goes out of the meal and the recipe comes in its place: loose products
+ * that are in it disappear, another recipe keeps what was not taken. What you ate stays the same, so
+ * the portions follow from the grams. Returns how to undo it.
+ */
+export function replaceByRecipe(day: string, meal: MealKey, own: OwnRecipe, picked: { k: string; g: number; v?: string }[]): () => void {
+  const ks = new Set(picked.map((x) => x.k));
+  const before = state.days[day]?.[meal] ?? [];
+  const hit = before.filter((e) => (e.k ? ks.has(e.k) : ingsOf(e).some((i) => ks.has(i.k))));
+  const perPortion = own.ings.reduce((n, i) => n + i.q, 0) / own.made;
+  const eaten = Math.max(0.25, Math.round((picked.reduce((n, x) => n + x.g, 0) / (perPortion || 1)) * 100) / 100);
+  const e: Entry = {
+    ...recipeEntry(ownAsRecipe(own)), eaten, pos: hit[0]?.pos,
+    variants: Object.fromEntries(picked.map((x) => [x.k, pickVariant(x.k, x.v).key]).filter(([, v]) => v)),
+  };
+  for (const x of hit) {
+    const rest = x.k ? [] : ingsOf(x).filter((i) => !ks.has(i.k));
+    if (rest.length) putEntry(day, meal, { ...x, out: [...(x.out ?? []), ...ingsOf(x).filter((i) => ks.has(i.k)).map((i) => i.k)] }, false);
+    else dropEntry(day, meal, x.id);
+  }
+  putEntry(day, meal, e);
+  return () => {
+    dropEntry(day, meal, e.id);
+    hit.forEach((x) => putEntry(day, meal, x, false));
+  };
 }
 
 /** Saves a recipe of your own. Throws on a name that is already in use. */
@@ -490,11 +517,13 @@ export interface NewProduct {
   nevo?: string;
   serving_g?: number | null;
 }
-/** Products just taken from ah.nl: picking one counts one serving, whatever you ate of another brand. */
+/** Products just added with a serving: picking one counts one serving, whatever you ate of another brand. */
 const fresh = new Set<string>();
 const byKey = (key: string) => Object.values(state.info).flatMap((i) => i.variants).find((v) => v.key === key);
-/** Grams of one serving of a product (one broodje), when AH gives it. */
+/** Grams of one serving of a product (one broodje), when it is known. */
 export const servingOf = (key: string | null | undefined) => (key && byKey(key)?.serving) || null;
+/** What to propose as the serving of a product: its own, else what one piece of this food weighs. */
+export const servingFor = (k: string, v?: Variant) => v?.serving || state.info[k]?.piece || null;
 export const freshServing = (key: string) => (fresh.has(key) ? servingOf(key) : null);
 const asked = new Set<string>();
 /** AH products saved before servings were kept: ask once, the server remembers the answer. */
@@ -521,7 +550,7 @@ export async function addProduct(p: NewProduct & { food_id?: number }): Promise<
   }));
   return r.key;
 }
-/** Changes a product's values by hand; an AH product stays AH and shows "Aangepast". */
+/** Changes a product's values by hand; an AH product stays AH and shows "Aangepast". With only `serving_g` it stays unmarked. */
 export async function editProduct(k: string, key: string, p: Omit<NewProduct, 'k' | 'label' | 'kind'>) {
   const r = await api<IngInfo & { key: string }>('PATCH', '/api/counter/product', { ...p, key });
   set((s) => ({ info: { ...s.info, [k]: { food: r.food, piece: r.piece, variants: r.variants } } }));
@@ -538,7 +567,7 @@ export async function adoptVariant(k: string, label: string, v: Variant): Promis
     return addProduct({
       k, label, kind: v.source === 'ah' ? 'ah' : isOffKey(v.key) && v.gtin ? 'off' : 'manual', title: v.name, brand: v.brand, gtin: v.gtin ?? null,
       kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit,
-      ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined, serving_g: v.source === 'ah' && v.serving != null ? v.serving : undefined,
+      ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined, serving_g: v.serving ?? undefined,
     });
   }
   return v.key;
@@ -584,10 +613,15 @@ export interface BarcodeHit {
   own: Variant[];
   off: OffHit | null;
   offDown: boolean;
+  /** AH products with exactly this barcode. */
   ah: AhHit[];
+  /** AH products that look like it by name; you say whether it is one of them. */
+  ahLike: AhHit[];
+  /** Your own database (NEVO too) by name, when nobody has values for the barcode. */
+  dbLike: Variant[];
   ahDown: boolean;
 }
-/** A scanned or typed barcode: your own database, Open Food Facts, and AH products with exactly this barcode. */
+/** A scanned or typed barcode: ah.nl first (by the code, then by its name elsewhere), Open Food Facts only when AH doesn't have it. */
 export const lookupBarcode = (ean: string) => api<BarcodeHit>('GET', `/api/counter/barcode?ean=${encodeURIComponent(ean)}`);
 /** Barcodes are 8 to 14 digits (EAN-8, UPC-A, EAN-13, GTIN-14). */
 export const isBarcode = (q: string) => /^\d{8,14}$/.test(q.trim());

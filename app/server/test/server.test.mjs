@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { insideWordOnly, migrate } from '../migrations.mjs';
 import { servingGrams, weightOf } from '../ah.mjs';
+import { likeness } from '../barcode.mjs';
 import { buildFoods } from './fixture.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -22,6 +23,12 @@ const offProducts = {
     nutriments: { 'energy-kcal_100g': 121, carbohydrates_100g: 3.5, proteins_100g: 4.3, fat_100g: 10, sugars_100g: 3.5, 'saturated-fat_100g': 6.8 } },
   '5000000000017': { product_name: 'Cola', quantity: '1,5 l', nutriments: { energy_100g: 180, carbohydrates_100g: 10.6, proteins_100g: 0, fat_100g: 0 } },
 };
+Object.assign(offProducts, {
+  '8718907000045': { product_name: 'Halfvolle melk 1 l', brands: 'Albert Heijn', nutriments: { 'energy-kcal_100g': 47, carbohydrates_100g: 4.8, proteins_100g: 3.6, fat_100g: 1.5 } },
+  '8718907000052': { product_name: 'Halfvolle melk houdbaar', brands: 'Albert Heijn', nutriments: { 'energy-kcal_100g': 47, carbohydrates_100g: 4.8, proteins_100g: 3.6, fat_100g: 1.5 } },
+});
+/** What the fake AH finds: milk by its name, nothing by a barcode, peanut butter for the rest. */
+const MILK = { id: 7720, title: 'AH Halfvolle melk', gtin: '08718907000045', kcal: 47 };
 const PORT = 18000 + Math.floor(Math.random() * 1000);
 
 before(async () => {
@@ -41,11 +48,16 @@ before(async () => {
       return req.on('data', (d) => (b += d)).on('end', () => {
         const { query, variables } = JSON.parse(b);
         const errors = /\bbrand\b/.test(query) ? [{ message: 'Cannot query field "brand" on type "Product".' }] : undefined;
-        const product = { id: variables.id, title: 'AH Pindakaas', salesUnitSize: '350 g', tradeItem: { gtin: '8718907000001',
+        const milk = variables.id === MILK.id;
+        const term = variables.input?.query ?? '';
+        const products = /^\d+$/.test(term) ? [] : /melk/i.test(term) ? [{ id: MILK.id, title: MILK.title }] : [{ id: 7702, title: 'AH Pindakaas' }];
+        const product = milk ? { id: MILK.id, title: MILK.title, salesUnitSize: '1 l', tradeItem: { gtin: MILK.gtin,
+          nutritions: [{ basisQuantity: '100.0 Gram', nutrients: [{ type: 'ENER-', value: '197 kJ (47 kcal)' }, { type: 'PRO-', value: '3.6 g' }, { type: 'FAT', value: '1.5 g' }, { type: 'CHOAVL', value: '4.8 g' }] }] } }
+          : { id: variables.id, title: 'AH Pindakaas', salesUnitSize: '350 g', tradeItem: { gtin: '8718907000001',
           ...(query.includes('contents') ? { contents: { servingSize: variables.id === 7700 ? null : '25.0 Gram' } } : {}),
           nutritions: [{ basisQuantity: '100.0 Gram', servingSize: '100.0 Gram', nutrients: [{ type: 'ENER-', value: '2600 kJ (627 kcal)' }, { type: 'PRO-', value: '25 g' }, { type: 'FAT', value: '53 g' }, { type: 'CHOAVL', value: '10 g' }] }] } };
         ahCalls++;
-        res.end(JSON.stringify(errors ? { errors } : { data: variables.input ? { searchProductsExperimental: { products: [{ id: 7702, title: 'AH Pindakaas' }] } } : { product } }));
+        res.end(JSON.stringify(errors ? { errors } : { data: variables.input ? { searchProductsExperimental: { products } } : { product } }));
       });
     }
     const id = users[req.headers.authorization];
@@ -245,6 +257,39 @@ test('an Open Food Facts product is saved with its barcode and found by it next 
   assert.equal((await call('POST', '/api/counter/product', { k: 'x', label: 'X', kind: 'off', title: 'X', kcal: 1, c: 0, p: 0, f: 0 })).status, 400);
 });
 
+test('a barcode is looked up at ah.nl first, by the name it has elsewhere', async () => {
+  const { body } = await call('GET', '/api/counter/barcode?ean=8718907000045');
+  assert.deepEqual(body.ah.map((p) => p.id), [7720]);
+  assert.equal(body.ah[0].kcal, 47);
+  assert.equal(body.off, null); // AH has it, so no other source
+  assert.deepEqual(body.ahLike, []);
+  // Another barcode with nearly the same name: AH's product is offered as a look-alike, the exact one stays.
+  const like = (await call('GET', '/api/counter/barcode?ean=8718907000052')).body;
+  assert.deepEqual(like.ah, []);
+  assert.deepEqual(like.ahLike.map((p) => p.id), [7720]);
+  assert.equal(like.off.title, 'Halfvolle melk houdbaar');
+  // Picked anyway: it is saved with the code that was scanned, and is the answer from then on.
+  const p = like.ahLike[0];
+  const saved = await call('POST', '/api/counter/product', { k: 'halfvolle melk', label: 'Halfvolle melk', kind: 'ah', ah_id: p.id, gtin: '8718907000052', title: p.title, brand: 'AH', kcal: 47, c: 4.8, p: 3.6, f: 1.5 });
+  assert.equal(saved.status, 200);
+  const before = ahCalls;
+  const again = (await call('GET', '/api/counter/barcode?ean=8718907000052')).body;
+  assert.equal(again.own[0].key, saved.body.key);
+  assert.equal(ahCalls, before);
+});
+
+test('a look-alike has the same brand, percentage and about the same values', () => {
+  const yo = { title: 'Griekse yoghurt 10%', brand: 'Zuivelhoeve', has_nutrition: true, kcal: 121 };
+  const hit = (title, kcal, brand = null) => ({ title, brand, has_nutrition: true, kcal });
+  assert.equal(likeness(yo, hit('Zuivelhoeve Griekse yoghurt 10%', 120)), 1);
+  assert.equal(likeness(yo, hit('Zuivelhoeve Griekse yoghurt 2%', 120)), 0);
+  assert.equal(likeness(yo, hit('AH Griekse yoghurt 10%', 120, 'AH')), 0);
+  assert.equal(likeness(yo, hit('Zuivelhoeve Griekse yoghurt', 60)), 0);
+  assert.equal(likeness({ title: 'Volle melk', brand: 'Campina' }, hit('Campina Halfvolle melk', 46)), 0);
+  assert.equal(likeness({ title: 'Nutella', brand: 'Nutella' }, hit('Nutella Hazelnootpasta', 539)), 1);
+  assert.equal(likeness({ title: 'Cola', brand: null }, hit('AH Pindakaas', 627)), 0);
+});
+
 test('a product you make yourself keeps the scanned barcode', async () => {
   const r = await call('POST', '/api/counter/product', { k: 'hummus', label: 'Hummus', kind: 'manual', gtin: '8700000000000',
     title: 'Hummus naturel', brand: null, kcal: 300, c: 10, p: 8, f: 25 });
@@ -300,4 +345,19 @@ test('the serving of an AH product is found, kept, and looked up once for older 
   assert.equal((await call('GET', '/api/counter/serving?key=1:ah:7601')).body.serving, 25);
   assert.equal(ahCalls, n + 1);
   assert.equal((await call('GET', '/api/counter/serving?key=1:yazio:3')).status, 400);
+});
+
+test('every product keeps the serving you fill in, and only a serving is no edit of its values', async () => {
+  const add = await call('POST', '/api/counter/product', { k: 'scharrelei', label: 'Scharrelei', kind: 'manual', title: 'Scharrelei', kcal: 137, c: 1, p: 12, f: 9, serving_g: 60 });
+  const of = (r) => r.body.variants.find((v) => v.key === add.body.key);
+  assert.equal(of(add).serving, 60);
+  const only = await call('PATCH', '/api/counter/product', { key: add.body.key, serving_g: 55 });
+  assert.equal(of(only).serving, 55);
+  assert.equal(of(only).edited, false);
+  assert.equal(of(only).kcal, 137);
+  const both = await call('PATCH', '/api/counter/product', { key: add.body.key, title: 'Scharrelei', kcal: 140, c: 1, p: 12, f: 9, serving_g: 58 });
+  assert.deepEqual([of(both).serving, of(both).kcal, of(both).edited], [58, 140, true]);
+  // Without a serving in the change it stays.
+  assert.equal(of(await call('PATCH', '/api/counter/product', { key: add.body.key, title: 'Scharrelei', kcal: 141, c: 1, p: 12, f: 9 })).serving, 58);
+  assert.equal((await call('PATCH', '/api/counter/product', { key: add.body.key, serving_g: -1 })).status, 400);
 });

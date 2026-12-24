@@ -5,7 +5,7 @@ import {
 } from '../lib/mealie';
 import { currentToken, editProduct, forgetFood, ingOfFood, pickReason, pickVariant, usesOf } from '../lib/counter';
 import { MacroKey, MacroLine } from '../ui/wheel';
-import { AddToFood, Card, ProductForm, SrcTag, draftOfValues, numsOf } from './Products';
+import { AddToFood, Card, MISSING, ProductForm, SrcTag, draftOfValues, numsOf } from './Products';
 import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
@@ -28,7 +28,7 @@ const n1 = (v: number | null | undefined, d = 0) => (v == null ? '–' : v.toFix
 const pct = (v: number | null | undefined) => (v == null ? '' : `${v > 0 ? '+' : ''}${v.toFixed(0)}%`);
 
 function Badge({ it, short = false }: { it: Pick<QueueItem, 'macro_source' | 'approved'>; short?: boolean }) {
-  if (!it.macro_source) return <span className="badge warn">Ontbrekende voedingswaarden</span>;
+  if (!it.macro_source) return <span className="badge warn">{MISSING}</span>;
   if (short) return it.approved ? <span className="badge ok">Gecheckt</span> : <span className="badge warn">Niet gecheckt</span>;
   return it.approved ? <span className="badge ok"><I n="check" s={12} w={3} />Label gecheckt</span> : <span className="badge warn">Label niet gecheckt</span>;
 }
@@ -227,8 +227,8 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
                     const u = ing ? usesOf(ing, vkey) : { meals: 0, recipes: 0 };
                     const parts = [u.meals && `${u.meals} ${u.meals === 1 ? 'maaltijd' : 'maaltijden'}`, u.recipes && `${u.recipes} ${u.recipes === 1 ? 'recept' : 'recepten'}`].filter(Boolean);
                     return (
-                      <ProductForm heading={<>{src.source_name} aanpassen</>} grams={100} submitLabel="Waarden bewaren" autoFocus="name"
-                        initial={draftOfValues({ name: src.source_name ?? food.name, brand: src.brand ?? null, kcal: src.kcal, c: src.carb, p: src.protein, f: src.fat, sugar: src.sugar, fiber: src.fiber, sat: src.satfat, unsat: src.unsatfat })}
+                      <ProductForm heading={<>{src.source_name} aanpassen</>} grams={100} submitLabel="Waarden bewaren" editing autoFocus="name"
+                        initial={draftOfValues({ name: src.source_name ?? food.name, brand: src.brand ?? null, kcal: src.kcal, c: src.carb, p: src.protein, f: src.fat, sugar: src.sugar, fiber: src.fiber, sat: src.satfat, unsat: src.unsatfat, serving: src.serving_g })}
                         note={parts.length ? <>In gebruik in {parts.join(' en ')}. Nieuwe waarden gelden daar ook; de hoeveelheden blijven per maaltijd.</> : undefined}
                         onCancel={() => setEditing(null)}
                         onSubmit={async (dr) => {
@@ -270,7 +270,7 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
         {ah.length > 0 && (
           <section className="dsec">
             <h3>Andere AH-producten</h3>
-            <p className="meta">Ontbrekende voedingswaarden. Vul ze aan via Variant toevoegen.</p>
+            <p className="meta">{MISSING}. Vul ze aan via Variant toevoegen.</p>
             <ul className="clist">{ah.map((c) => <li key={c.source_ref}><span className="clist-t"><span>{c.title}</span><span className="meta">{c.category}</span></span></li>)}</ul>
           </section>
         )}

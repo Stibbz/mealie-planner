@@ -244,6 +244,7 @@ export interface FoodSourceRow extends Macros {
   favorite?: number;
   brand?: string | null;
   unsatfat?: number | null;
+  serving_g?: number | null;
   edited?: number;
   member_id: number;
   vs_yazio?: { kcal: number | null; protein: number | null; carb: number | null; fat: number | null };

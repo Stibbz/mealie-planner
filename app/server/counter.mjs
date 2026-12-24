@@ -252,7 +252,7 @@ export function createCounter(db, nutrition) {
       WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?) AND source = ? AND source_ref IS ?`) : null,
     setUnsat: null,
     setServing: srcCols.has('serving_g') ? db.prepare(`UPDATE food_source SET serving_g = ?
-      WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?) AND source = 'ah' AND source_ref = ?`) : null,
+      WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?) AND source = ? AND source_ref IS ?`) : null,
     byGtin: db.prepare(`SELECT DISTINCT r.root_id AS root FROM food_source s JOIN food_root r ON r.food_id = s.food_id
       WHERE s.gtin IS NOT NULL AND ltrim(s.gtin, '0') = ? AND s.kcal IS NOT NULL`),
     newFood: db.prepare(`INSERT INTO food (slug, name, class, base_unit, review_state) VALUES (?, ?, 'generic', ?, 'confirmed')`),
@@ -421,6 +421,12 @@ export function createCounter(db, nutrition) {
     return Number(r.lastInsertRowid);
   }
 
+  /** What one serving of a product weighs; you can fill it in for every product, AH's comes along. */
+  function setServing(key, g) {
+    const [, root, source, ref] = /^(\d+):(\w+):(.*)$/.exec(key);
+    p.setServing?.run(num(g, 'serving_g', { max: 2000, nullable: true }), Number(root), source, ref === '' ? null : ref);
+  }
+
   /**
    * Adds a product to the database for an ingredient and makes it the pick:
    * an AH product, a NEVO entry, or one of your own (Zelfgemaakt). Without a
@@ -477,9 +483,9 @@ export function createCounter(db, nutrition) {
           ?? p.sources.all(root).find((s) => s.source === src && (kind === 'ah' ? s.source_ref === String(ahId)
             : kind === 'off' ? s.source_ref === `off-${b.gtin}` : s.source_name === title));
         key = `${root}:${added.source}:${added.source_ref ?? ''}`;
-        if (kind === 'ah' && b.serving_g !== undefined) p.setServing?.run(num(b.serving_g ?? 0, 'serving_g', { max: 2000 }), root, added.source_ref);
         if (unsatfat != null && p.hasUnsat) p.setUnsat.run(unsatfat, root, added.source, added.source_ref);
       }
+      if (b.serving_g !== undefined) setServing(key, kind === 'ah' ? b.serving_g ?? 0 : b.serving_g);
       q.putVariant.run(userId, k, key);
       db.exec('COMMIT');
     } catch (e) {
@@ -493,7 +499,8 @@ export function createCounter(db, nutrition) {
 
   /**
    * Changes a product's values by hand. It keeps its source (an AH product stays
-   * AH) and is marked as edited, so the screens can show "Aangepast".
+   * AH) and is marked as edited, so the screens can show "Aangepast". With only `serving_g` just the
+   * serving changes, which says nothing about its values and so is no edit.
    */
   function editProduct(b) {
     need();
@@ -503,6 +510,12 @@ export function createCounter(db, nutrition) {
     const root = p.rootOf.get(Number(m[1]))?.root;
     if (!root) throw new CounterError(404, 'no such food');
     const ref = m[3] === '' ? null : m[3];
+    const done = () => {
+      if (b.serving_g !== undefined) setServing(`${root}:${m[2]}:${m[3]}`, b.serving_g);
+      invalidate();
+      return { key: `${root}:${m[2]}:${m[3]}`, ...foodVariants(root) };
+    };
+    if (b.kcal === undefined && b.serving_g !== undefined) return done();
     const macros = {
       kcal: num(b.kcal, 'kcal', { max: 1000 }),
       carb: num(b.c, 'c', { max: 1000 }),
@@ -519,8 +532,7 @@ export function createCounter(db, nutrition) {
       macros.protein, macros.fat, macros.sugar, macros.fiber, macros.satfat, macros.unsatfat, b.unit === 'ml' ? 'ml' : 'g',
       root, m[2], ref);
     if (!r.changes) throw new CounterError(404, 'no such product');
-    invalidate();
-    return { key: `${root}:${m[2]}:${m[3]}`, ...foodVariants(root) };
+    return done();
   }
 
   /**
@@ -536,7 +548,7 @@ export function createCounter(db, nutrition) {
     if (!s) throw new CounterError(404, 'no such product');
     if (s.serving_g != null) return { serving: s.serving_g };
     const g = (await lookup(Number(m[2]))) ?? 0;
-    p.setServing?.run(g, root, m[2]);
+    p.setServing?.run(g, root, 'ah', m[2]);
     return { serving: g };
   }
 

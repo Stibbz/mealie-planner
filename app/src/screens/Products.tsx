@@ -3,7 +3,7 @@
 // loose products and recipe ingredients, and the one form for making or changing a product.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, isBarcode, isOffKey, lookupBarcode, noValues, pickVariant, searchAh, searchOwn, useCounter, usesOf, variants, vLabel,
+  addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, isBarcode, isOffKey, lookupBarcode, noValues, pickVariant, searchAh, searchOwn, servingFor, useCounter, usesOf, variants, vLabel,
   type AhHit, type BarcodeHit, type OffHit, type Variant,
 } from '../lib/counter';
 import { isIngredient } from '../lib/ingmatch';
@@ -13,9 +13,13 @@ import { useUi } from '../ui/ctx';
 import { Btn, reduced } from '../ui/fx';
 import { ahIdOf } from '../ui/ahmenu';
 import { I, type IconName } from '../ui/icons';
-import { MacroLine } from '../ui/wheel';
+import { Kcal, MacroLine } from '../ui/wheel';
+import { Photo } from '../ui/parts';
+import type { Recipe } from '../lib/model';
 import { canScan, Scanner } from '../ui/scanner';
 
+/** One wording everywhere for what counts as 0 because its values are unknown; short, so it fits on one row (Chad). */
+export const MISSING = 'Waarden ontbreken';
 const kc = (n: number) => Math.round(n).toLocaleString('nl-NL');
 const fmtQ = (q: number) => (Math.round(q * 10) / 10).toString().replace('.', ',');
 
@@ -39,22 +43,34 @@ type Mac = { kcal: number; c: number; p: number; f: number };
 const per = (x: Mac, g: number): Mac => ({ kcal: (x.kcal * g) / 100, c: (x.c * g) / 100, p: (x.p * g) / 100, f: (x.f * g) / 100 });
 
 /**
- * What every product and recipe looks like in a list: the name on a row of its own, under it one
- * short fact on the left and, against the right edge, kcal with the macros and their bar under it. `room` keeps space for a button;
- * `lean` leaves the grams out (the bar stays), where you pick or look back rather than compare;
+ * What every product and recipe looks like in a list: the name with kcal against the right edge,
+ * under it short facts on the left and the grams of the macros above their bar on the right.
+ * `thumb` is a recipe's picture (`Thumb`); `room` keeps space for a button;
  * `ah` is the AH product number, which gives it the hold menu (ui/ahmenu.tsx).
  */
-export const Card = ({ title, left, m, icon, room, ah, lean }: { title: ReactNode; left?: ReactNode; m: Mac | null; icon?: IconName; room?: boolean; ah?: string | null; lean?: boolean }) => (
+export const Card = ({ title, left, m, icon, room, ah, thumb }: { title: ReactNode; left?: ReactNode; m: Mac | null; icon?: IconName; room?: boolean; ah?: string | null; thumb?: ReactNode }) => (
   <span className="card" data-ah={ah ?? undefined}>
-    <span className="card-t">{title}</span>
-    <span className="card-b">
-      <span className="card-l">{left}</span>
-      {!m ? <b className="card-0">– kcal</b> : <MacroLine m={m} lean={lean} />}
-      {room && <span className="card-room" />}
-      {icon && <I n={icon} s={16} w={2.4} />}
+    {thumb}
+    <span className="card-m">
+      <span className="card-h"><span className="card-t">{title}</span><Kcal n={m?.kcal} /></span>
+      <span className="card-b">
+        <span className="card-l">{left}</span>
+        {m && <MacroLine m={m} noKcal />}
+      </span>
     </span>
+    {room && <span className="card-room" />}
+    {icon && <I n={icon} s={16} w={2.4} />}
   </span>
 );
+/** The drawn or real picture in front of a row: only recipes have one, so they never look like a product. */
+export const Thumb = ({ r }: { r: Recipe }) => <span className="card-p"><Photo r={r} h={44} /></span>;
+
+/** Changing values changes the product itself, so say where else it counts. Amounts stay per meal. */
+export function usedIn(k: string, key: string, entryId: string, label: string) {
+  const u = usesOf(k, key, entryId);
+  const parts = [u.meals && `${u.meals} ${u.meals === 1 ? 'andere maaltijd' : 'andere maaltijden'}`, u.recipes && `${u.recipes} ${u.recipes === 1 ? 'recept' : 'recepten'} met ${label.toLowerCase()}`].filter(Boolean);
+  return parts.length ? <>Ook in gebruik in {parts.join(' en ')}. Nieuwe waarden gelden daar ook; de hoeveelheden blijven per maaltijd.</> : undefined;
+}
 
 export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onPick }: {
   k: string; label: string; entryId: string; value: string | undefined; grams: number; open: boolean; onOpen: (o: boolean) => void; onPick: (key: string) => void;
@@ -73,20 +89,15 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
   const canEdit = (x: Variant) => x.source !== 'none' && (/^\d+:/.test(x.key) || x.key.startsWith('n:'));
   const empty = v.source === 'none' && noValues(k);
   const row = (x: Variant, icon?: IconName) => x.source === 'none' && empty ? (
-    <span className="noval"><I n="info" s={18} w={2.4} /><span><b>Ontbrekende voedingswaarden</b><small>Telt nu als 0 kcal</small></span>{canOpen && <em>{open ? 'Sluiten' : 'Invullen'}</em>}</span>
+    <span className="noval"><I n="info" s={18} w={2.4} /><span><b>{MISSING}</b><small>Telt nu als 0 kcal</small></span>{canOpen && <em>{open ? 'Sluiten' : 'Invullen'}</em>}</span>
   ) : (
     <Card ah={ahIdOf(x.key)} title={x.source === 'none' ? 'Nog geen product' : <>{dName(x)}{x.fav && <I n="heart" s={13} w={2.4} />}</>} icon={icon} room={open && canEdit(x)}
       left={x.source === 'none' ? 'Telt als 0. Zoek of maak een product.' : <SrcTag src={x.source} edited={x.edited} k={x.key} />} m={x.kcal > 0 ? per(x, grams) : null} />
   );
   const id = `vp-${k.replace(/[^\w-]/g, '_')}`;
-  // Changing values changes the product itself, so say where else it counts. Amounts stay per meal.
-  const usedNote = (x: Variant) => {
-    const u = usesOf(k, x.key, entryId);
-    const parts = [u.meals && `${u.meals} ${u.meals === 1 ? 'andere maaltijd' : 'andere maaltijden'}`, u.recipes && `${u.recipes} ${u.recipes === 1 ? 'recept' : 'recepten'} met ${label.toLowerCase()}`].filter(Boolean);
-    return parts.length ? <>Ook in gebruik in {parts.join(' en ')}. Nieuwe waarden gelden daar ook; de hoeveelheden blijven per maaltijd.</> : undefined;
-  };
+  const usedNote = (x: Variant) => usedIn(k, x.key, entryId, label);
   const editForm = (x: Variant) => (
-    <ProductForm key={x.key} heading={<>{dName(x)} aanpassen</>} note={usedNote(x)} initial={draftOf(x)} grams={grams} submitLabel="Waarden bewaren" autoFocus="name"
+    <ProductForm key={x.key} heading={<>{dName(x)} aanpassen</>} note={usedNote(x)} initial={draftOf(x, servingFor(k, x))} grams={grams} submitLabel="Waarden bewaren" editing autoFocus="name"
       onCancel={() => setEditing(null)}
       onSubmit={async (d) => {
         const key = x.key.startsWith('n:') ? await adoptVariant(k, label, x) : x.key;
@@ -105,7 +116,7 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
     <div className={`vpick ${open ? 'open' : ''} ${empty ? 'is-empty' : ''}`}>
       <div className="vcur-wrap">
         <button type="button" className="mrow vcur" disabled={!canOpen} aria-expanded={open} aria-controls={id}
-          aria-label={empty ? `${label} heeft ontbrekende voedingswaarden en telt als 0. ${open ? 'Inklappen' : 'Waarden invullen'}` : `Gekozen voor ${label.toLowerCase()}: ${vLabel(v)}. ${open ? 'Inklappen' : 'Alternatief kiezen'}`} onClick={() => onOpen(!open)}>
+          aria-label={empty ? `${label} heeft nog geen voedingswaarden en telt als 0. ${open ? 'Inklappen' : 'Waarden invullen'}` : `Gekozen voor ${label.toLowerCase()}: ${vLabel(v)}. ${open ? 'Inklappen' : 'Alternatief kiezen'}`} onClick={() => onOpen(!open)}>
           {row(v, canOpen ? 'chevronDown' : undefined)}
         </button>
         {editing !== v.key && editBtn(v)}
@@ -143,15 +154,15 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
 
 type NumF = 'kcal' | 'c' | 'p' | 'f' | 'sugar' | 'fiber' | 'sat' | 'unsat';
 /** gtin: the barcode the product was scanned with, saved along so the next scan finds it. */
-export type Draft = { name: string; brand: string; gtin?: string } & Record<NumF, string>;
+export type Draft = { name: string; brand: string; serving: string; gtin?: string } & Record<NumF, string>;
 const FIELD_L: Record<NumF, string> = { kcal: 'kcal', c: 'Koolhydraten', p: 'Eiwitten', f: 'Vetten', sugar: 'waarvan suikers', fiber: 'Vezels', sat: 'waarvan verzadigd', unsat: 'waarvan onverzadigd' };
 /** Columns of the form: each macro with the values that belong to it right underneath. */
 const COLS: NumF[][] = [['kcal', 'fiber'], ['c', 'sugar'], ['p'], ['f', 'sat', 'unsat']];
 export const dnum = (v: string) => (v.trim() === '' ? NaN : Number(v.replace(',', '.')));
 const s1 = (n: number | null | undefined) => (n == null ? '' : fmtQ(n));
 /** An empty form; a barcode typed or scanned in the search goes along as the barcode, not as the name. */
-export const emptyDraft = (q: string): Draft => ({
-  name: isBarcode(q) ? '' : q, brand: '', ...(isBarcode(q) ? { gtin: q.trim() } : {}), kcal: '', c: '', p: '', f: '', sugar: '', fiber: '', sat: '', unsat: '',
+export const emptyDraft = (q: string, serving?: number | null): Draft => ({
+  name: isBarcode(q) ? '' : q, brand: '', serving: serving ? fmtQ(serving) : '', ...(isBarcode(q) ? { gtin: q.trim() } : {}), kcal: '', c: '', p: '', f: '', sugar: '', fiber: '', sat: '', unsat: '',
 });
 
 /**
@@ -160,7 +171,9 @@ export const emptyDraft = (q: string): Draft => ({
  * never overwrite what you typed. kcal must fit the macros: carbs and protein give
  * 4 kcal per gram, fat 9.
  */
-export function ProductForm({ heading, note, initial, grams, submitLabel, onSubmit, onCancel, autoFocus = 'kcal' }: {
+export function ProductForm({ heading, note, initial, grams, submitLabel, onSubmit, onCancel, autoFocus = 'kcal', editing = false }: {
+  /** Changing an existing product: its serving may stay unknown. */
+  editing?: boolean;
   heading: React.ReactNode; note?: React.ReactNode; initial: Draft; grams: number; submitLabel: string; onSubmit: (d: Draft) => Promise<void>; onCancel: () => void; autoFocus?: 'kcal' | 'name';
 }) {
   const [draft, setDraft] = useState<Draft>(initial);
@@ -201,6 +214,8 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
   const errOf = (d: Draft, f: keyof Draft) => {
     if (f === 'name') return d.name.trim() ? '' : 'Geef het een naam';
     if (f === 'brand' || f === 'gtin') return '';
+    if (f === 'serving' && d.serving.trim() === '') return editing ? '' : 'Vul in hoeveel 1 portie weegt';
+    if (f === 'serving') return dnum(d.serving) > 0 && dnum(d.serving) <= 2000 ? '' : 'Gebruik een getal tot 2000';
     const n = dnum(d[f]);
     const optional = f === 'sugar' || f === 'fiber' || f === 'sat' || f === 'unsat';
     if (d[f].trim() === '') return optional ? '' : 'Vul in, 0 mag';
@@ -213,7 +228,7 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
   // Energy must cover the macros, with a little slack for label rounding (the server checks the same).
   const fromMacros = 4 * dnum(draft.c) + 4 * dnum(draft.p) + 9 * dnum(draft.f);
   const kcalLow = Number.isFinite(fromMacros) && Number.isFinite(dnum(draft.kcal)) && fromMacros > dnum(draft.kcal) + Math.max(5, dnum(draft.kcal) * 0.05);
-  const bad = (['name', 'kcal', 'c', 'p', 'f', 'sugar', 'fiber', 'sat', 'unsat'] as const).some((f) => errOf(draft, f)) || kcalLow;
+  const bad = (['name', 'serving', 'kcal', 'c', 'p', 'f', 'sugar', 'fiber', 'sat', 'unsat'] as const).some((f) => errOf(draft, f)) || kcalLow;
   const submit = async () => {
     setTried(true);
     if (bad || busy) return;
@@ -240,6 +255,11 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
           <input value={draft.brand} placeholder="optioneel" onChange={(e) => setDraft({ ...draft, brand: e.target.value })} />
         </label>
       </div>
+      <label className={`vnew-serv ${(tried || draft.serving) && errOf(draft, 'serving') ? 'bad' : ''}`}>
+        <span>Standaardportie</span>
+        <span className="vnew-in"><input inputMode="decimal" value={draft.serving} placeholder="60" aria-invalid={tried && !!errOf(draft, 'serving')} onChange={(e) => setDraft({ ...draft, serving: e.target.value })} /><small>g</small></span>
+        <span className="field-msg">{(tried || draft.serving) && errOf(draft, 'serving') ? <span className="err">{errOf(draft, 'serving')}</span> : 'Zoveel telt als 1 portie, zoals 60 g voor een ei'}</span>
+      </label>
       <div className="vnew-g">
         {COLS.map((col) => (
           <div key={col[0]} className="vnew-col">
@@ -283,16 +303,16 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
 
 const numsOf = (d: Draft) => {
   const opt = (v: string) => (v.trim() === '' ? null : dnum(v));
-  return { kcal: dnum(d.kcal), c: dnum(d.c), p: dnum(d.p), f: dnum(d.f), sugar: opt(d.sugar), fiber: opt(d.fiber), satfat: opt(d.sat), unsatfat: opt(d.unsat), gtin: d.gtin || null };
+  return { kcal: dnum(d.kcal), c: dnum(d.c), p: dnum(d.p), f: dnum(d.f), sugar: opt(d.sugar), fiber: opt(d.fiber), satfat: opt(d.sat), unsatfat: opt(d.unsat), gtin: d.gtin || null, ...(d.serving.trim() ? { serving_g: dnum(d.serving) } : {}) };
 };
 /** Draft filled with a product's current values, for changing it. */
-export const draftOf = (v: Variant): Draft => ({
-  name: v.name, brand: v.brand && v.brand !== 'Eigen' ? v.brand : '', kcal: s1(v.kcal), c: s1(v.c), p: s1(v.p), f: s1(v.f),
+export const draftOf = (v: Variant, serving = v.serving): Draft => ({
+  name: v.name, serving: s1(serving || null), brand: v.brand && v.brand !== 'Eigen' ? v.brand : '', kcal: s1(v.kcal), c: s1(v.c), p: s1(v.p), f: s1(v.f),
   sugar: s1(v.more?.sugar), fiber: s1(v.more?.fiber), sat: s1(v.more?.satfat), unsat: s1(v.more?.unsatfat),
 });
 /** Draft of a database row as Voedingswaardes shows it. */
-export const draftOfValues = (x: { name: string; brand: string | null; kcal: number | null; c: number | null; p: number | null; f: number | null; sugar?: number | null; fiber?: number | null; sat?: number | null; unsat?: number | null }): Draft => ({
-  name: x.name, brand: x.brand && x.brand !== 'Eigen' ? x.brand : '', kcal: s1(x.kcal), c: s1(x.c), p: s1(x.p), f: s1(x.f),
+export const draftOfValues = (x: { name: string; brand: string | null; kcal: number | null; c: number | null; p: number | null; f: number | null; sugar?: number | null; fiber?: number | null; sat?: number | null; unsat?: number | null; serving?: number | null }): Draft => ({
+  name: x.name, serving: s1(x.serving || null), brand: x.brand && x.brand !== 'Eigen' ? x.brand : '', kcal: s1(x.kcal), c: s1(x.c), p: s1(x.p), f: s1(x.f),
   sugar: s1(x.sugar), fiber: s1(x.fiber), sat: s1(x.sat), unsat: s1(x.unsat),
 });
 export { numsOf };
@@ -411,9 +431,9 @@ const forG = (g: number) => (g > 0 ? `, per ${fmtQ(Math.round(g))} g` : '');
 type Handlers = { onAh: (p: AhHit) => Promise<void>; onOwn: (v: Variant) => Promise<void>; onOff: (p: OffHit) => Promise<void>; onDraft: (d: Draft) => void };
 
 /**
- * Results for a barcode: your own database first (a product you scanned before), then Open Food
- * Facts, then AH products with exactly this barcode. Found nowhere: make it yourself, and the
- * barcode is saved with it.
+ * Results for a barcode. ah.nl is the most trusted source, so an AH product with this barcode is the
+ * answer. Without one: AH products that look like it, then what other sources have. Found nowhere: make
+ * it yourself. The barcode is saved with whatever you pick, so the next scan finds it at once.
  */
 function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft }: { ean: string; grams: number; have: string[] } & Handlers) {
   const [r, setR] = useState<BarcodeHit | null>(null);
@@ -435,48 +455,45 @@ function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft }: { ean
     }
   };
   if (fail) return <span className="field-msg warn">Opzoeken lukte niet. <button type="button" className="link" onClick={() => onDraft(emptyDraft(ean))}>Zelf maken</button></span>;
-  if (!r) return <span className="field-msg">Barcode {ean} opzoeken in je database, bij Open Food Facts en AH…</span>;
+  if (!r) return <span className="field-msg">Barcode {ean} opzoeken bij Albert Heijn…</span>;
   const already = r.own.filter((v) => have.includes(v.key));
   const own = r.own.filter((v) => !have.includes(v.key));
-  // A product you saved before wins: the same barcode elsewhere would only add a copy.
+  const fresh = (l: AhHit[]) => l.filter((p) => !have.some((h) => h.endsWith(`:ah:${p.id}`)));
+  const [ah, like] = [fresh(r.ah), fresh(r.ahLike)];
+  // Saved from Open Food Facts before: the same product there would only add a copy.
   const off = r.own.length ? null : r.off;
-  const ah = r.own.length ? [] : r.ah.filter((p) => !have.some((h) => h.endsWith(`:ah:${p.id}`)));
-  const nothing = !r.own.length && !off && !ah.length;
+  const down = [r.ahDown && 'Albert Heijn', r.offDown && 'Open Food Facts'].filter(Boolean).join(' en ');
+  const nothing = !r.own.length && !off && !ah.length && !like.length;
+  const list = (h: string, rows: ReactNode) => (
+    <>
+      <p className="vdrop-h">{h}{forG(grams)}</p>
+      <ul className="vadd-l">{rows}</ul>
+    </>
+  );
+  const ahRows = (l: AhHit[], gtin?: string) => l.map((p) => (
+    <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={busy != null} onAdd={run(`ah${p.id}`, () => onAh(gtin ? { ...p, gtin } : p))} /></li>
+  ));
+  const ownRows = (l: Variant[]) => l.map((v) => (
+    <li key={v.key}><OwnRow v={v} grams={grams} busy={busy === v.key} disabled={busy != null} onAdd={run(v.key, () => onOwn(v))} /></li>
+  ));
   return (
     <>
       {already.length > 0 && !own.length && <span className="field-msg">{vLabel(already[0])} met deze barcode staat hier al.</span>}
-      {nothing && (
+      {nothing ? (
         <span className="field-msg warn">
-          Barcode {ean} is {r.offDown || r.ahDown ? `niet gevonden (${[r.offDown && 'Open Food Facts', r.ahDown && 'AH'].filter(Boolean).join(' en ')} niet bereikbaar)` : 'nergens gevonden'}.{' '}
+          Barcode {ean} is {down ? `niet gevonden (${down} niet bereikbaar)` : 'nergens gevonden'}.{' '}
           <button type="button" className="link" onClick={() => onDraft(emptyDraft(ean))}>Zelf maken</button>; de barcode gaat mee, dan vind je het de volgende keer meteen.
         </span>
-      )}
-      {own.length > 0 && (
-        <>
-          <p className="vdrop-h">In je database{forG(grams)}</p>
-          <ul className="vadd-l">
-            {own.map((v) => <li key={v.key}><OwnRow v={v} grams={grams} busy={busy === v.key} disabled={busy != null} onAdd={run(v.key, () => onOwn(v))} /></li>)}
-          </ul>
-        </>
-      )}
-      {off && (
-        <>
-          <p className="vdrop-h">Bij Open Food Facts{forG(grams)}</p>
-          <ul className="vadd-l">
-            <li><OffRow p={off} grams={grams} busy={busy === 'off'} disabled={busy != null}
-              onAdd={off.has_nutrition ? run('off', () => onOff(off)) : () => onDraft({ ...emptyDraft(ean), name: off.named ? off.title : '', brand: off.brand ?? '' })} /></li>
-          </ul>
-          {!off.has_nutrition && <span className="field-msg">Nog zonder voedingswaarden. Tik erop en vul ze in van het etiket.</span>}
-        </>
-      )}
-      {ah.length > 0 && (
-        <>
-          <p className="vdrop-h">Bij Albert Heijn{forG(grams)}</p>
-          <ul className="vadd-l">
-            {ah.map((p) => <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={busy != null} onAdd={run(`ah${p.id}`, () => onAh(p))} /></li>)}
-          </ul>
-        </>
-      )}
+      ) : r.ahDown && !ah.length && <span className="field-msg warn">Albert Heijn is nu niet bereikbaar; dit komt uit een andere bron.</span>}
+      {ah.length > 0 && list('Bij Albert Heijn', ahRows(ah, ean))}
+      {like.length > 0 && list('Lijkt erop bij Albert Heijn', ahRows(like, ean))}
+      {own.length > 0 && list('In je database', ownRows(own))}
+      {off && list(like.length ? 'Niet bij AH? Dit zegt Open Food Facts' : 'Bij Open Food Facts', (
+        <li><OffRow p={off} grams={grams} busy={busy === 'off'} disabled={busy != null}
+          onAdd={off.has_nutrition ? run('off', () => onOff(off)) : () => onDraft({ ...emptyDraft(ean), name: off.named ? off.title : '', brand: off.brand ?? '' })} /></li>
+      ))}
+      {off && !off.has_nutrition && <span className="field-msg">Nog zonder voedingswaarden. Tik erop en vul ze in van het etiket.</span>}
+      {r.dbLike.length > 0 && list('Lijkt erop in je database', ownRows(r.dbLike.filter((v) => !have.includes(v.key))))}
     </>
   );
 }
@@ -535,7 +552,7 @@ function TextResults({ q, grams, have, onAh, onOwn }: { q: string; grams: number
  * Search for another product, or make one of your own. Your own product needs its values per 100 g
  * before it can count, so that unfolds the form with the name filled in.
  */
-function AddVariant({ k, label, have, grams, onAdded }: { k: string; label: string; have: string[]; grams: number; onAdded: (key: string) => void }) {
+export function AddVariant({ k, label, have, grams, onAdded }: { k: string; label: string; have: string[]; grams: number; onAdded: (key: string) => void }) {
   const { say } = useApp();
   // Without any product yet its own name is the best first search.
   const [q, setQ] = useState(have.length ? '' : label);
@@ -545,7 +562,7 @@ function AddVariant({ k, label, have, grams, onAdded }: { k: string; label: stri
   return (
     <div className="vadd">
       <label className="vdrop-h" htmlFor={hid}>{have.length ? 'Zoek een ander product' : 'Zoek het product of maak het zelf'}</label>
-      <ProductSearchField id={hid} q={q} setQ={(v) => (setQ(v), setDraft(null))} onMake={() => setDraft(emptyDraft(q.trim()))} making={!!draft} />
+      <ProductSearchField id={hid} q={q} setQ={(v) => (setQ(v), setDraft(null))} onMake={() => setDraft(emptyDraft(q.trim(), servingFor(k)))} making={!!draft} />
       {draft ? (
         <ProductForm heading={<>Nieuw product bij {where}</>} initial={draft} grams={grams} submitLabel="Product toevoegen" onCancel={() => setDraft(null)}
           onSubmit={async (d) => {
@@ -554,7 +571,7 @@ function AddVariant({ k, label, have, grams, onAdded }: { k: string; label: stri
             onAdded(key);
           }} />
       ) : (
-        <Results q={q} grams={grams} have={have} onDraft={setDraft}
+        <Results q={q} grams={grams} have={have} onDraft={(d) => setDraft({ ...d, serving: d.serving || s1(servingFor(k)) })}
           onOff={async (p) => {
             try {
               const key = await addProduct({ k, label, ...offInput(p) });
@@ -619,7 +636,7 @@ export function AddToFood({ foodId, name, have, onDone }: { foodId: number; name
           }}
           onOwn={async (v) => {
             await addProduct({ k, label: name, food_id: foodId, kind: v.key.startsWith('n:') ? 'nevo' : v.source === 'ah' ? 'ah' : isOffKey(v.key) && v.gtin ? 'off' : 'manual', nevo: v.key.startsWith('n:') ? v.key.slice(2) : undefined,
-              title: v.name, brand: v.brand, gtin: v.gtin ?? null, kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit, ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined, serving_g: v.source === 'ah' && v.serving != null ? v.serving : undefined });
+              title: v.name, brand: v.brand, gtin: v.gtin ?? null, kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit, ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined, serving_g: v.serving ?? undefined });
             say(`${vLabel(v)} staat nu bij ${where}`);
             onDone();
           }} />
@@ -689,8 +706,8 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
               return (
                 <li key={i.k}>
                   <button type="button" className="pick-r" onClick={() => pick(i.k, i.label, v?.key ?? null)}>
-                    <Card ah={ahIdOf(shown.key)} title={shown.source === 'none' ? i.label : dName(shown)} m={shown.source === 'none' && adds ? null : entryMacros(e)} icon={adds ? 'plus' : 'chevronRight'} lean={adds}
-                      left={<>{fmtQ(e.grams!)} g{shown.source === 'none' ? ' · ontbrekende voedingswaarden' : (!adds || qp) && <SrcTag src={shown.source} edited={shown.edited} k={shown.key} />}</>} />
+                    <Card ah={ahIdOf(shown.key)} title={shown.source === 'none' ? i.label : dName(shown)} m={shown.source === 'none' && adds ? null : entryMacros(e)} icon={adds ? 'plus' : 'chevronRight'}
+                      left={<>{fmtQ(e.grams!)} g{shown.source === 'none' ? ` · ${MISSING.toLowerCase()}` : (!adds || qp) && <SrcTag src={shown.source} edited={shown.edited} k={shown.key} />}</>} />
                   </button>
                 </li>
               );

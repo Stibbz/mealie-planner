@@ -208,14 +208,15 @@ export function MacroSplit({ c, p, f }: { c: number; p: number; f: number }) {
     </span>
   );
 }
+export const Kcal = ({ n }: { n: number | null | undefined }) => <span className="kcal"><b>{n == null ? '–' : Math.round(n).toLocaleString('nl-NL')}</b> kcal</span>;
 /**
  * kcal, under it the macros and under that the bar, all against the right edge: the one way a
- * product, recipe or meal shows its values in a list. `lean` leaves the grams out.
+ * product, recipe or meal shows its values in a list. `noKcal`: kcal stands beside the name already.
  */
-export const MacroLine = ({ m, lean, suffix }: { m: { kcal: number; c: number; p: number; f: number }; lean?: boolean; suffix?: string }) => (
+export const MacroLine = ({ m, noKcal, suffix }: { m: { kcal: number; c: number; p: number; f: number }; noKcal?: boolean; suffix?: string }) => (
   <span className="mline-r">
-    <span><b>{Math.round(m.kcal).toLocaleString('nl-NL')}</b> kcal{suffix && <em> {suffix}</em>}</span>
-    {!lean && <MacroChips c={m.c} p={m.p} f={m.f} />}
+    {!noKcal && <span><b>{Math.round(m.kcal).toLocaleString('nl-NL')}</b> kcal{suffix && <em> {suffix}</em>}</span>}
+    <MacroChips c={m.c} p={m.p} f={m.f} />
     <MacroSplit c={m.c} p={m.p} f={m.f} />
   </span>
 );
