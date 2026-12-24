@@ -40,8 +40,8 @@ const per = (x: Mac, g: number): Mac => ({ kcal: (x.kcal * g) / 100, c: (x.c * g
 
 /**
  * What every product and recipe looks like in a list: the name on a row of its own, under it one
- * short fact on the left and kcal with the macros on the right. `room` keeps space for a button;
- * `lean` leaves the macros out, where you pick or look back rather than compare;
+ * short fact on the left and, against the right edge, kcal with the macros and their bar under it. `room` keeps space for a button;
+ * `lean` leaves the grams out (the bar stays), where you pick or look back rather than compare;
  * `ah` is the AH product number, which gives it the hold menu (ui/ahmenu.tsx).
  */
 export const Card = ({ title, left, m, icon, room, ah, lean }: { title: ReactNode; left?: ReactNode; m: Mac | null; icon?: IconName; room?: boolean; ah?: string | null; lean?: boolean }) => (
@@ -49,7 +49,7 @@ export const Card = ({ title, left, m, icon, room, ah, lean }: { title: ReactNod
     <span className="card-t">{title}</span>
     <span className="card-b">
       <span className="card-l">{left}</span>
-      {!m ? <b className="card-0">– kcal</b> : lean ? <span className="mline"><b>{Math.round(m.kcal).toLocaleString('nl-NL')} kcal</b></span> : <MacroLine m={m} />}
+      {!m ? <b className="card-0">– kcal</b> : <MacroLine m={m} lean={lean} />}
       {room && <span className="card-room" />}
       {icon && <I n={icon} s={16} w={2.4} />}
     </span>
@@ -73,7 +73,7 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
   const canEdit = (x: Variant) => x.source !== 'none' && (/^\d+:/.test(x.key) || x.key.startsWith('n:'));
   const empty = v.source === 'none' && noValues(k);
   const row = (x: Variant, icon?: IconName) => x.source === 'none' && empty ? (
-    <span className="noval"><I n="info" s={18} w={2.4} /><span><b>Nog geen waarden</b><small>Telt nu als 0 kcal</small></span>{canOpen && <em>{open ? 'Sluiten' : 'Invullen'}</em>}</span>
+    <span className="noval"><I n="info" s={18} w={2.4} /><span><b>Ontbrekende voedingswaarden</b><small>Telt nu als 0 kcal</small></span>{canOpen && <em>{open ? 'Sluiten' : 'Invullen'}</em>}</span>
   ) : (
     <Card ah={ahIdOf(x.key)} title={x.source === 'none' ? 'Nog geen product' : <>{dName(x)}{x.fav && <I n="heart" s={13} w={2.4} />}</>} icon={icon} room={open && canEdit(x)}
       left={x.source === 'none' ? 'Telt als 0. Zoek of maak een product.' : <SrcTag src={x.source} edited={x.edited} k={x.key} />} m={x.kcal > 0 ? per(x, grams) : null} />
@@ -105,7 +105,7 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
     <div className={`vpick ${open ? 'open' : ''} ${empty ? 'is-empty' : ''}`}>
       <div className="vcur-wrap">
         <button type="button" className="mrow vcur" disabled={!canOpen} aria-expanded={open} aria-controls={id}
-          aria-label={empty ? `${label} heeft nog geen waarden en telt als 0. ${open ? 'Inklappen' : 'Waarden invullen'}` : `Gekozen voor ${label.toLowerCase()}: ${vLabel(v)}. ${open ? 'Inklappen' : 'Alternatief kiezen'}`} onClick={() => onOpen(!open)}>
+          aria-label={empty ? `${label} heeft ontbrekende voedingswaarden en telt als 0. ${open ? 'Inklappen' : 'Waarden invullen'}` : `Gekozen voor ${label.toLowerCase()}: ${vLabel(v)}. ${open ? 'Inklappen' : 'Alternatief kiezen'}`} onClick={() => onOpen(!open)}>
           {row(v, canOpen ? 'chevronDown' : undefined)}
         </button>
         {editing !== v.key && editBtn(v)}
@@ -690,7 +690,7 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
                 <li key={i.k}>
                   <button type="button" className="pick-r" onClick={() => pick(i.k, i.label, v?.key ?? null)}>
                     <Card ah={ahIdOf(shown.key)} title={shown.source === 'none' ? i.label : dName(shown)} m={shown.source === 'none' && adds ? null : entryMacros(e)} icon={adds ? 'plus' : 'chevronRight'} lean={adds}
-                      left={<>{fmtQ(e.grams!)} g{shown.source === 'none' ? ' · nog geen waarden' : (!adds || qp) && <SrcTag src={shown.source} edited={shown.edited} k={shown.key} />}</>} />
+                      left={<>{fmtQ(e.grams!)} g{shown.source === 'none' ? ' · ontbrekende voedingswaarden' : (!adds || qp) && <SrcTag src={shown.source} edited={shown.edited} k={shown.key} />}</>} />
                   </button>
                 </li>
               );

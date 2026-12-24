@@ -102,6 +102,19 @@ test('an entry is saved and becomes the default', async () => {
   assert.equal(r.body.lastGrams.banaan, 130);
 });
 
+test('an ingredient left out counts for that meal only', async () => {
+  const e = { id: 'e-out', day: '2026-12-19', meal: 'lunch', rid: 'r-soep', made: 2, eaten: 1, amounts: { ui: 1, prei: 2 }, variants: {}, out: ['ui'] };
+  assert.equal((await call('PUT', '/api/counter/entry', e)).status, 200);
+  let r = await call('GET', '/api/counter?from=2026-12-19&to=2026-12-19');
+  assert.deepEqual(r.body.entries[0].out, ['ui']);
+  assert.equal(r.body.lastUse['r-soep'].out, undefined);
+  await call('PUT', '/api/counter/entry', { ...e, out: [] });
+  r = await call('GET', '/api/counter?from=2026-12-19&to=2026-12-19');
+  assert.equal(r.body.entries[0].out, undefined);
+  assert.equal((await call('PUT', '/api/counter/entry', { ...e, out: 'ui' })).status, 400);
+  await call('DELETE', '/api/counter/entry/e-out');
+});
+
 test('another user cannot see or overwrite it', async () => {
   const r = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18', null, 'Bearer b');
   assert.equal(r.body.entries.length, 0);

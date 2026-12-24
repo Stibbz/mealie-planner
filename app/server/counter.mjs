@@ -87,12 +87,12 @@ export function createCounter(db, nutrition) {
     ings: db.prepare('SELECT ing_key, variant, grams FROM counter_ingredient WHERE user_id = ?'),
     entryOwner: db.prepare('SELECT user_id FROM counter_entry WHERE id = ?'),
     putEntry: db.prepare(`INSERT INTO counter_entry
-      (id, user_id, day, meal, pos, recipe_id, food_key, food_label, made, eaten, grams, amounts, variants, from_week)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      (id, user_id, day, meal, pos, recipe_id, food_key, food_label, made, eaten, grams, amounts, variants, from_week, left_out)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET day = excluded.day, meal = excluded.meal, pos = excluded.pos,
         recipe_id = excluded.recipe_id, food_key = excluded.food_key, food_label = excluded.food_label,
         made = excluded.made, eaten = excluded.eaten, grams = excluded.grams, amounts = excluded.amounts,
-        variants = excluded.variants, from_week = excluded.from_week, updated_at = datetime('now')
+        variants = excluded.variants, from_week = excluded.from_week, left_out = excluded.left_out, updated_at = datetime('now')
       WHERE counter_entry.user_id = excluded.user_id`),
     dropEntry: db.prepare('DELETE FROM counter_entry WHERE id = ? AND user_id = ?'),
     putDay: db.prepare(`INSERT INTO counter_day (user_id, day, week_recipe) VALUES (?,?,?)
@@ -119,7 +119,7 @@ export function createCounter(db, nutrition) {
     meal: r.meal,
     pos: r.pos,
     ...(r.recipe_id
-      ? { rid: r.recipe_id, made: r.made ?? 1, eaten: r.eaten ?? 1, amounts: json(r.amounts, {}) }
+      ? { rid: r.recipe_id, made: r.made ?? 1, eaten: r.eaten ?? 1, amounts: json(r.amounts, {}), ...(r.left_out ? { out: json(r.left_out, []) } : {}) }
       : { k: r.food_key, label: r.food_label ?? r.food_key, grams: r.grams ?? 100 }),
     variants: json(r.variants, {}),
     fromWeek: !!r.from_week,
@@ -192,12 +192,15 @@ export function createCounter(db, nutrition) {
     const amounts = rid ? numMap(b.amounts, 'amounts') : null;
     const made = rid ? num(b.made ?? 1, 'made', { min: 0.25, max: 100 }) : null;
     const eaten = rid ? num(b.eaten ?? 1, 'eaten', { min: 0, max: 100 }) : null;
+    if (b.out != null && (!Array.isArray(b.out) || b.out.length > 200)) bad('bad out');
+    const out = rid && b.out?.length ? b.out.map((x) => text(x, 'out', 200)) : null;
     const grams = rid ? null : num(b.grams, 'grams', { max: 10000 });
     db.exec('BEGIN');
     try {
       q.putEntry.run(id, userId, day, b.meal, num(b.pos ?? 0, 'pos', { min: -1e9, max: 1e12 }), rid, k,
         rid ? null : text(b.label, 'label', 200, true), made, eaten, grams,
-        amounts ? JSON.stringify(amounts) : null, JSON.stringify(variants), b.fromWeek ? 1 : 0);
+        amounts ? JSON.stringify(amounts) : null, JSON.stringify(variants), b.fromWeek ? 1 : 0,
+        out ? JSON.stringify(out) : null);
       if (b.remember !== false) {
         for (const [ing, v] of Object.entries(variants)) q.putVariant.run(userId, ing, v);
         if (rid) q.putUse.run(userId, rid, JSON.stringify(amounts), made, eaten);

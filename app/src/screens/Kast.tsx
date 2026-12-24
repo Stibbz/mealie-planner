@@ -127,7 +127,7 @@ export function Kast() {
           ]}
         />
       </div>
-      <ul className="legend" aria-label="Wat de bolletjes betekenen">
+      <ul className="legend" aria-label="Wat de schuifjes betekenen">
         <li><Dot st="have" /> In huis, gaat vanzelf uit</li>
         <li><Dot st="altijd" /> Meestal in huis</li>
         <li><Dot st="op" /> Op, staat op je lijst</li>
@@ -138,7 +138,7 @@ export function Kast() {
           <Empty
             icon="kast"
             title={q ? `Niets gevonden voor “${q}”` : foods.length ? 'Niets in deze weergave' : 'Nog geen ingrediënten'}
-            text={!foods.length ? 'De lijst komt uit de ingrediënten van je recepten in Mealie.' : other ? 'Het staat wel in je keukenkast, maar niet in deze weergave.' : typo ? 'Misschien een tikfout?' : q ? 'Dit zit niet in een van je recepten. Je kunt het wel op je lijst zetten.' : 'Vink iets aan bij Alles, dan verschijnt het hier.'}
+            text={!foods.length ? 'De lijst komt uit de ingrediënten van je recepten in Mealie.' : other ? 'Het staat wel in je keukenkast, maar niet in deze weergave.' : typo ? 'Misschien een tikfout?' : q ? 'Dit zit niet in een van je recepten. Je kunt het wel op je lijst zetten.' : 'Zet iets aan bij Alles, dan verschijnt het hier.'}
             action={!foods.length ? undefined
               : other || !q ? <Btn variant="ghost" onClick={() => setView('alles')}>Toon alles</Btn>
               : typo ? <Btn variant="ghost" icon="search" onClick={() => setQ(typo)}>Zoek op {typo}</Btn>
@@ -176,7 +176,7 @@ export function Kast() {
           </div>
         )}
       </Reveal>
-      <p className="help">Tik een ingrediënt om het aan of uit te vinken. Met de knop rechts kies je hoe lang het meestal in huis blijft, of zet je het bij Meestal in huis.</p>
+      <p className="help">Tik een ingrediënt om het aan of uit te zetten. Met de knop rechts kies je hoe lang het meestal in huis blijft, of zet je het bij Meestal in huis.</p>
     </div>
   );
 }
@@ -198,7 +198,7 @@ function KRow({ k, label, st, left, n, open, onOpen, onTap, onLife, onStaple }: 
   return (
     <li data-g={k} className={`krow ${open ? 'open' : ''} st-${st}`}>
       <div className="krow-main">
-        <button type="button" className="krow-tap" aria-pressed={st === 'have' || st === 'altijd'} onClick={(e) => onTap(e.currentTarget.querySelector('.dot'))}>
+        <button type="button" className="krow-tap" role="switch" aria-checked={st === 'have' || st === 'altijd'} onClick={(e) => onTap(e.currentTarget.querySelector('.dot'))}>
           <Dot st={st} />
           <span className="krow-t">
             <span className="krow-l">{label}</span>
@@ -229,7 +229,7 @@ function KRow({ k, label, st, left, n, open, onOpen, onTap, onLife, onStaple }: 
                 <button type="button" className="icon-btn with-l" onClick={() => onLife(Math.min(60, days + 1))}><I n="plus" s={16} /><span className="ib-l">Dag langer</span></button>
               </div>
               <p className="kp-preview" aria-live="polite">
-                {st === 'have' ? 'Gaat vanzelf uit op ' : 'Aangevinkt staat het in huis tot '}
+                {st === 'have' ? 'Gaat vanzelf uit op ' : 'Zet je het aan, dan staat het in huis tot '}
                 <b>{weekday(st === 'have' ? new Date(s.have[k] + days * DAY_MS) : until)}</b>. Geen houdbaarheidsdatum, wel een schatting zodat je keukenkast klopt.
               </p>
             </>

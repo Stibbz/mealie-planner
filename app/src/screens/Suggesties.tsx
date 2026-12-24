@@ -365,7 +365,7 @@ export function Detail({ r }: { r: Recipe }) {
                 const amt = i.q != null ? `${fmtQty(i.q, f)}${(i.q * f > 1 ? i.unitPlural : i.unit) ? ` ${i.q * f > 1 ? i.unitPlural : i.unit}` : ''}` : '';
                 return (
                   <li key={i.k}>
-                    <button type="button" className={`iline ${!inHuis(s, i.k) && !i.opt ? 'miss' : ''}`} aria-pressed={inHuis(s, i.k)} onClick={() => set((st2) => toggleIng(st2, i.k))}>
+                    <button type="button" className={`iline ${!inHuis(s, i.k) && !i.opt ? 'miss' : ''}`} role="switch" aria-checked={inHuis(s, i.k)} onClick={() => set((st2) => toggleIng(st2, i.k))}>
                       <Dot st={st} />
                       <span>
                         {amt && <b>{amt}</b>} {i.label.toLowerCase()}

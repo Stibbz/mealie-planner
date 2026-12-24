@@ -143,6 +143,11 @@ export const MIGRATIONS = [
       if (cols.size && !cols.has('serving_g')) db.exec('ALTER TABLE food_source ADD COLUMN serving_g REAL');
     },
   },
+  {
+    // Ingredients of a recipe left out of one meal: a JSON list of ingredient keys.
+    id: '006_left_out',
+    sql: 'ALTER TABLE counter_entry ADD COLUMN left_out TEXT',
+  },
 ];
 
 /** The food's name occurs in the product's name, but only in the middle of a word ("ei" in "Pasteitjes"). */

@@ -16,13 +16,26 @@ export function Photo({ r, h, big }: { r: Recipe; h: number; big?: boolean }) {
   );
 }
 
+/** In the house or not, as the same slider as in Instellingen: on is green, or violet for Meestal in huis. The row around it is the button. */
 export function Dot({ st }: { st: St }) {
   return (
-    <span className={`dot dot-${st}`} aria-hidden="true">
-      {st === 'have' && <I n="check" s={14} w={3} />}
-      {st === 'altijd' && <I n="infinity" s={14} w={1.8} />}
-      {st === 'op' && <I n="x" s={13} w={3} />}
+    <span className={`tg dot dot-${st} ${st === 'have' || st === 'altijd' ? 'on' : ''}`} aria-hidden="true">
+      <span className="tg-knob">
+        {st === 'have' && <I n="check" s={13} w={3} />}
+        {st === 'altijd' && <I n="infinity" s={14} w={2} />}
+        {st === 'op' && <I n="x" s={12} w={3} />}
+      </span>
     </span>
+  );
+}
+
+/** What this counts for, on top of a page where you change amounts. It stays in view while you scroll. */
+export function Sum({ m, label }: { m: { kcal: number; c: number; p: number; f: number }; label: ReactNode }) {
+  return (
+    <section className="sum" aria-label="Voedingswaarden">
+      <p className="sum-h"><span><b>{Math.round(m.kcal).toLocaleString('nl-NL')}</b> kcal</span><span>{label}</span></p>
+      <MacroBar p={Math.round(m.p)} c={Math.round(m.c)} f={Math.round(m.f)} />
+    </section>
   );
 }
 
@@ -55,8 +68,8 @@ export function MacroBar({ p, c, f, kcal }: { p: number; c: number; f: number; k
   const e = [p * 4, c * 4, f * 9];
   const sum = e[0] + e[1] + e[2] || 1;
   const parts = [
-    ['Eiwitten', p, e[0], 'm-p'],
     ['Koolh.', c, e[1], 'm-c'],
+    ['Eiwitten', p, e[0], 'm-p'],
     ['Vetten', f, e[2], 'm-f'],
   ] as const;
   return (
@@ -75,8 +88,8 @@ export function MacroBar({ p, c, f, kcal }: { p: number; c: number; f: number; k
 }
 
 /** The page shell for every nested page: back link to where you came from, title, body, sticky action bar. */
-export function NestPage({ back, onBack, title, sub, actions, foot, className = '', children }: {
-  back: string; onBack: () => void; title: string; sub?: ReactNode; actions?: ReactNode; foot?: ReactNode; className?: string; children: ReactNode;
+export function NestPage({ back, onBack, title, sub, top, actions, foot, className = '', children }: {
+  back: string; onBack: () => void; title: string; sub?: ReactNode; top?: ReactNode; actions?: ReactNode; foot?: ReactNode; className?: string; children: ReactNode;
 }) {
   return (
     <div className={`screen fill nest-page ${className}`}>
@@ -86,6 +99,7 @@ export function NestPage({ back, onBack, title, sub, actions, foot, className = 
         </div>
       )}
       <Header title={title} sub={sub}>{actions}</Header>
+      {top}
       <div className="np-body">{children}</div>
       {foot && <div className="action-bar sticky">{foot}</div>}
     </div>

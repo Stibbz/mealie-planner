@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ApiError, dayMacros, dropEntry, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
+  ApiError, dayMacros, dropEntry, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
   mealMacros, newId, newOwnId, OWN_TAG, ownRecipes, pickVariant, putEntry, recipeEntry, recipeOf, saveOwnRecipe, servingOf, setTargets, syncWeek, thisWeek, todayIso, unvalued,
   useCounter, type Entry, type M, type MealKey,
 } from '../lib/counter';
@@ -10,10 +10,10 @@ import { fuzzy } from '../lib/search';
 import { roomFor, suggest } from '../lib/suggest';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
-import { Btn, HoldButton, Nested, PillTabs, reduced, SwipeRow } from '../ui/fx';
+import { Btn, Nested, PillTabs, reduced, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
 import { DraftNote, fly, MainBar, useGlide } from '../ui/motion';
-import { Dot, Empty, Header, NestPage } from '../ui/parts';
+import { Dot, Empty, Header, NestPage, Sum } from '../ui/parts';
 import { COL, HalfWheel, MacroBars, MacroLine, NAME } from '../ui/wheel';
 import { Card, MakeRow, ProductPicker, SearchInput, VariantPick } from './Products';
 import { Voeding } from './Voeding';
@@ -56,16 +56,12 @@ const goTo = (id: string) => {
   el?.focus({ preventScroll: true });
   show(el, 120);
 };
-/** What stands above the save button: what is missing, or else what this counts for. */
-const Foot = ({ problem, label, m }: { problem?: string; label: string; m?: Parameters<typeof MacroLine>[0]['m'] }) => (
-  <p className={`cp-foot ${problem ? 'err' : ''}`} aria-live="polite">
-    {problem ? <><I n="info" s={16} w={2.4} /> {problem}</> : <><span>{label}</span>{m && <MacroLine m={m} />}</>}
-  </p>
-);
-const itemsOf = (es: Entry[]) => es.flatMap((e) => (e.k ? [{ k: e.k, label: e.label ?? e.k }] : recipeOf(e.rid)?.ings.map((i) => ({ k: i.k, label: i.label })) ?? []));
+/** Above the save button, once you tried to save: what is still missing. */
+const Foot = ({ problem }: { problem: string }) => (problem ? <p className="cp-foot err" role="alert"><I n="info" s={16} w={2.4} /> {problem}</p> : null);
+const itemsOf = (es: Entry[]) => es.flatMap((e) => (e.k ? [{ k: e.k, label: e.label ?? e.k }] : ingsOf(e).map((i) => ({ k: i.k, label: i.label }))));
 
 const posNum = (v: string) => { const n = Number(v.replace(',', '.')); return v.trim() !== '' && n >= 0.25 && n <= 100 ? n : null; };
-/** "Je eet 1 van 2 porties": two numbers you type, both free to be 1,33. Without `eaten` only what the recipe makes. */
+/** What the recipe makes and what you eat of it: two numbers you type, both free to be 1,33. Without `eaten` only what it makes. */
 function Portions({ eaten, made, onEaten, onMade, onBad }: { eaten?: number; made: number; onEaten?: (n: number) => void; onMade: (n: number) => void; onBad: (b: boolean) => void }) {
   const [a, setA] = useState(fmtP(eaten ?? 1));
   const [b, setB] = useState(fmtP(made));
@@ -77,10 +73,8 @@ function Portions({ eaten, made, onEaten, onMade, onBad }: { eaten?: number; mad
   );
   return (
     <div className="por">
-      <div className="por-r">
-        {onEaten ? <><span>Je eet</span>{field('por-a', a, setA, onEaten, 'Porties die je eet')}<span>van</span></> : <span>Recept voor</span>}
-        {field('por-b', b, setB, onMade, 'Porties in het recept')}<span>{b.trim() === '1' ? 'portie' : 'porties'}</span>
-      </div>
+      <div className="por-r"><span>Recept bestaat uit</span>{field('por-b', b, setB, onMade, 'Porties in het recept')}<span>{b.trim() === '1' ? 'portie' : 'porties'}</span></div>
+      {onEaten && <div className="por-r"><span>Je eet</span>{field('por-a', a, setA, onEaten, 'Porties die je eet')}<span>{a.trim() === '1' ? 'portie' : 'porties'}</span></div>}
       {bad ? <span className="field-msg err">Vul een getal in van 0,25 tot 100, zoals 1,33</span> : onEaten && posNum(a)! > posNum(b)! && <span className="field-msg warn">Dat is meer dan het recept maakt.</span>}
     </div>
   );
@@ -97,8 +91,8 @@ function useTick() {
     say(was === 'altijd' ? `${label} is op en staat op je lijst` : was === 'have' ? `${label} is niet meer in huis` : `${label} staat in je keukenkast`, u);
   };
 }
-/** What you still miss for this. Unfolds to every ingredient, missing ones first; tapping one ticks it. */
-function Stock({ items }: { items: { k: string; label: string; ah: string | null; m: ReturnType<typeof entryMacros> }[] }) {
+/** What you still miss for this. Unfolds to every ingredient, missing ones first; tapping one switches it. */
+function Stock({ items }: { items: { k: string; label: string; ah: string | null; m: M | null }[] }) {
   const { s } = useApp();
   const tick = useTick();
   const miss = items.filter((i) => !inHuis(s, i.k)).length;
@@ -110,7 +104,7 @@ function Stock({ items }: { items: { k: string; label: string; ah: string | null
   const row = (i: (typeof items)[number]) => {
     const ok = inHuis(s, i.k);
     return (
-      <button key={i.k} type="button" className="mrow st-row" role="checkbox" aria-checked={ok} tabIndex={open || single ? 0 : -1} onClick={() => tick(i.k, i.label)}>
+      <button key={i.k} type="button" className="mrow st-row" role="switch" aria-checked={ok} tabIndex={open || single ? 0 : -1} onClick={() => tick(i.k, i.label)}>
         <Dot st={ok && status(s, i.k) === 'none' ? 'altijd' : status(s, i.k)} /><Card ah={i.ah} title={i.label} left={<span className={ok ? 'st-ok' : 'st-miss'}>{stockText(s, i.k)}</span>} m={i.m} />
       </button>
     );
@@ -135,13 +129,13 @@ export function Teller() {
   const { s, say } = useApp();
   const c = useCounter();
   const { setQ, waardes, setWaardes, desktop, pg, setPg } = useUi();
-  const { adding, composing, saving, goal, meal } = pg;
+  const { adding, composing, saving, meal } = pg;
   const days = useMemo(() => thisWeek(), []);
   const isos = days.map(isoOf);
   const day = pg.day ?? todayIso();
   const setDay = (d: string) => setPg({ day: d });
   useEffect(() => void loadCounter(isos[0], isos[6]), [s.token]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => syncWeek(day, s.dinner[day]), [day, s.dinner, c.loaded, s.recipes]);
+  useEffect(() => { if (s.dinner) syncWeek(day, s.dinner[day]); }, [day, s.dinner, c.loaded, s.recipes]);
   const d = c.days[day] ?? emptyDay();
   // Reached again through the history, an entry shows as it is now, not as it was when it was opened.
   const editing = pg.editing && { meal: pg.editing.meal, e: d[pg.editing.meal].find((x) => x.id === pg.editing!.e.id) ?? pg.editing.e };
@@ -157,12 +151,10 @@ export function Teller() {
 
   const mealLabel = (k: MealKey) => MEAL_LIST.find((x) => x.k === k)!.label;
   const under = meal ? mealLabel(meal) : 'Caloriënteller';
-  const back = () => (goal ? setPg({ goal: undefined }) : saving ? setPg({ saving: undefined }) : composing != null ? setPg({ composing: undefined }) : editing ? setPg({ editing: undefined }) : adding ? setPg({ adding: undefined }) : waardes ? (setWaardes(false), setQ('')) : setPg({ meal: undefined }));
-  const pageKey = goal ? 'doel' : waardes ? 'waardes' : saving ? `save-${saving}` : composing != null ? `compose-${adding}` : editing ? `edit-${editing.e.id}` : adding ? `add-${adding}` : meal ? `meal-${meal}` : null;
-  const depth = goal || waardes ? 1 : (meal ? 1 : 0) + (adding ? 1 : 0) + (editing || composing != null || saving ? 1 : 0);
-  const page = goal ? (
-      <NestPage back="Caloriënteller" onBack={back} title="Dagdoel" sub="Geldt voor elke dag" className="goal-page"><div className="sp-body"><Targets key={c.loaded ? 'l' : 'd'} /></div></NestPage>
-    ) : waardes ? <Voeding onBack={back} />
+  const back = () => (saving ? setPg({ saving: undefined }) : composing != null ? setPg({ composing: undefined }) : editing ? setPg({ editing: undefined }) : adding ? setPg({ adding: undefined }) : waardes ? (setWaardes(false), setQ('')) : setPg({ meal: undefined }));
+  const pageKey = waardes ? 'waardes' : saving ? `save-${saving}` : composing != null ? `compose-${adding}` : editing ? `edit-${editing.e.id}` : adding ? `add-${adding}` : meal ? `meal-${meal}` : null;
+  const depth = waardes ? 1 : (meal ? 1 : 0) + (adding ? 1 : 0) + (editing || composing != null || saving ? 1 : 0);
+  const page = waardes ? <Voeding onBack={back} />
     : saving ? <SaveAsRecipe day={day} meal={saving} back={under} onBack={back} onDone={() => setPg({ saving: undefined })} />
     : editing ? <EntryPage day={day} meal={editing.meal} entry={editing.e} back={under} onBack={back} onDone={() => setPg({ editing: undefined })} />
     : composing != null && adding ? <ComposePage day={day} meal={adding} name={composing} back={addLabel} onBack={back} onDone={() => setPg({ composing: undefined })} />
@@ -206,10 +198,7 @@ export function Teller() {
         <section className="t-band" aria-label="Samenvatting van de dag">
           <HalfWheel key={day} m={total} t={tg} kcalTarget={tg.kcal} compact />
           <MacroBars m={total} t={tg} />
-          <p className="t-goal">
-            <span>Dagdoel <b>{kc(tg.kcal)} kcal</b> · {[tg.c * 4, tg.p * 4, tg.f * 9].map((x) => Math.round((x / (tg.kcal || 1)) * 100)).join(' / ')}</span>
-            <button type="button" className="link" onClick={() => setPg({ goal: true })}><I n="pencil" s={13} w={2.4} /> Aanpassen</button>
-          </p>
+          <p className="t-goal">Dagdoel <b>{kc(tg.kcal)} kcal</b></p>
         </section>
         <div className="t-meals">
           {MEAL_LIST.map((ml) => {
@@ -229,10 +218,10 @@ export function Teller() {
                 <button type="button" className="meal-h" onClick={() => setPg({ meal: ml.k })}>
                   <span className="meal-t">
                     <h2>{ml.label}</h2>
-                    {empty.length ? <span className="st-miss">{empty.length === 1 ? `${empty[0]} heeft geen waarden` : `${empty.length} dingen zonder waarden`}</span>
+                    {empty.length ? <span className="st-miss">{MISSING}</span>
                       : <span>{list.length ? `${Math.round((mm.kcal / (tg.kcal || 1)) * 100)}% van je dag` : 'Nog niets gepland'}</span>}
                   </span>
-                  {list.length > 0 && <MacroLine m={mm} right />}
+                  {list.length > 0 && <MacroLine m={mm} />}
                   <I n="chevronRight" s={17} w={2.4} />
                 </button>
                 {list.length === 0 && prev.length > 0 && (
@@ -289,7 +278,7 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
           </ul>
           {empty.length > 0 && (
             <button type="button" className="mp-low" onClick={() => setPg({ editing: { meal, e: holes[0] } })}>
-              <I n="info" s={18} w={2.4} /><span><b>Dit totaal is te laag.</b> {empty.length === 1 ? `${empty[0]} heeft` : `${empty.length} dingen hebben`} nog geen waarden.</span><em>Invullen</em>
+              <I n="info" s={18} w={2.4} /><span><b>Dit totaal is te laag.</b> {MISSING}: {[...new Set(empty)].join(', ')}.</span><em>Invullen</em>
             </button>
           )}
         </section>
@@ -301,7 +290,7 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
             const r = e.rid ? recipeOf(e.rid) : undefined;
             const no = unvalued(e).length;
             // Days that have passed don't need groceries any more.
-            const miss = !future ? 0 : e.k ? Number(!inHuis(s, e.k)) : r ? evalR(s, r).missing.length : 0;
+            const miss = !future ? 0 : e.k ? Number(!inHuis(s, e.k)) : r ? evalR(s, r).missing.filter((i) => !e.out?.includes(i.k)).length : 0;
             return (
               <li key={e.id} data-g={e.id} className={no && e.k ? 'no-val' : ''}>
                 <SwipeRow desktop={desktop} label={nameOf(e)} onRemove={() => remove(e)} right={e.k && miss ? { label: 'In huis', icon: 'kast', run: () => tick(e.k!, nameOf(e)) } : undefined}>
@@ -309,7 +298,7 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
                     const open = () => setPg({ editing: { meal, e } });
                     const card = (
                       <Card lean ah={e.k ? ahIdOf(pickVariant(e.k, e.variants[e.k]).key) : null} title={nameOf(e)} m={no && e.k ? null : m} icon="chevronRight"
-                        left={<>{portion(e)}{no > 0 ? <span className="st-miss">{e.k ? 'Nog geen waarden' : `${no} zonder waarden`}</span> : miss > 0 && <span className="st-miss">{e.k ? 'Niet op voorraad' : missText(miss)}</span>}</>} />
+                        left={<>{portion(e)}{no > 0 ? <span className="st-miss">{MISSING}</span> : miss > 0 && <span className="st-miss">{e.k ? 'Niet op voorraad' : missText(miss)}</span>}</>} />
                     );
                     return del ? (
                       <div className="mrow drow">
@@ -334,6 +323,8 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
     </NestPage>
   );
 }
+/** One wording everywhere for what counts as 0 because its values are unknown. */
+const MISSING = 'Ontbrekende voedingswaarden';
 /** What the missing ingredients of a recipe are called in a list: always in words, never a bare number. */
 const missText = (n: number) => `Mist ${n} ${n === 1 ? 'ingrediënt' : 'ingrediënten'}`;
 
@@ -495,7 +486,7 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
       </ul>
       {canKeep && (
         <div className="ap-keep">
-          <label><input type="checkbox" checked={b.keep} onChange={(ev) => { const on = ev.target.checked; setB((x) => ({ ...x, keep: on })); if (on) setTimeout(() => document.getElementById('ap-name')?.focus(), 30); }} />Bewaar dit ook als recept</label>
+          <Toggle id="ap-keep" on={b.keep} label="Bewaar dit ook als recept" onChange={(on) => { setB((x) => ({ ...x, keep: on })); if (on) setTimeout(() => document.getElementById('ap-name')?.focus(), 30); }} />
           {keep && (
             <div className={`field ${tried && nameErr ? 'bad' : ''}`}>
               <label htmlFor="ap-name">Naam van het recept</label>
@@ -510,8 +501,9 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
   const idle = <>{chosen}{day >= todayIso() && <Suggestions short day={day} meal={meal} skip={[...has] as string[]} onAdd={put} />}</>;
   return (
     <NestPage back={back} onBack={onBack} title={`${ml.label} aanvullen`} sub={`${dayName(day)} ${fmtDate(dateOf(day))}`} className="add-page"
+      top={list.length > 0 && <Sum m={m} label={empty ? <span className="st-miss">{MISSING}</span> : `${list.length} gekozen`} />}
       foot={<>
-        <p className="cp-foot" aria-live="polite">{list.length ? <><span>{list.length} gekozen{empty > 0 && <span className="st-miss"> · {empty} zonder waarden</span>}</span><b>{kc(m.kcal)} kcal</b></> : <span>Kies een of meer producten of recepten</span>}</p>
+        {!list.length && <p className="cp-foot">Kies een of meer producten of recepten</p>}
         {list.length > 0 && <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>}
         <Btn variant="primary" icon="plus" full disabled={!list.length || busy} onClick={() => void save()}>Toevoegen</Btn>
       </>}>
@@ -559,7 +551,7 @@ function linesOf(es: Entry[]) {
     if (e.k) put(e.k, e.label ?? e.k, e.grams ?? 0, e.variants[e.k]);
     else {
       const share = (e.eaten ?? 1) / (e.made ?? 1);
-      recipeOf(e.rid)?.ings.forEach((i) => put(i.k, i.label, gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0) * share, e.variants[i.k]));
+      ingsOf(e).forEach((i) => put(i.k, i.label, gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0) * share, e.variants[i.k]));
     }
   }
   return [...acc.values()].map((x) => ({ ...x, g: Math.round(x.g * 10) / 10 }));
@@ -567,7 +559,7 @@ function linesOf(es: Entry[]) {
 
 /**
  * Keeps what is in a meal as a recipe of your own. Every product (also the ingredients of a recipe
- * in the meal) is a line you can tick off, with the amount as it is now; the recipe is for what you
+ * in the meal) is a line you can switch off, with the amount as it is now; the recipe is for what you
  * ate, so the portions you ate are already worked in.
  */
 function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: MealKey; back: string; onBack: () => void; onDone: () => void }) {
@@ -615,8 +607,9 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
   };
   return (
     <NestPage back={back} onBack={onBack} title="Bewaar als recept" sub={`Uit ${ml.label.toLowerCase()} van ${dayName(day, false)}`} className="entry-page compose-page"
+      top={<Sum m={{ kcal: m.kcal / made, c: m.c / made, p: m.p / made, f: m.f / made }} label="Per portie" />}
       foot={<>
-        <Foot problem={tried ? problem : ''} label={chosen.length ? 'Per portie' : 'Nog geen ingrediënten'} m={chosen.length ? { kcal: m.kcal / made, c: m.c / made, p: m.p / made, f: m.f / made } : undefined} />
+        <Foot problem={tried ? problem : ''} />
         <Btn variant="ghost" onClick={onBack}>Annuleren</Btn>
         <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Recept bewaren</Btn>
       </>}>
@@ -634,7 +627,7 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
                   <div className="es-row">
                     <span className="es-lw">
                       <label htmlFor={`sr-${l.k}`} className="es-l">
-                        <input type="checkbox" checked={on} onChange={() => setOff((x) => { const y = new Set(x); if (y.has(l.k)) y.delete(l.k); else y.add(l.k); return y; })} aria-label={`${l.label} in het recept`} />
+                        <input type="checkbox" role="switch" className="tgi" checked={on} onChange={() => setOff((x) => { const y = new Set(x); if (y.has(l.k)) y.delete(l.k); else y.add(l.k); return y; })} aria-label={`${l.label} in het recept`} />
                         {' '}{l.label}
                       </label>
                     </span>
@@ -670,6 +663,7 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
  */
 function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: string; meal: MealKey; name: string; back: string; onBack: () => void; onDone: () => void }) {
   const { s, say } = useApp();
+  const { desktop } = useUi();
   const c = useCounter();
   const ml = MEAL_LIST.find((x) => x.k === meal)!;
   // What you had filled in when you left this page without saving.
@@ -714,6 +708,10 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
     if (ings.length > count.current) show(addRef.current?.querySelector('.vadd-in'), 150, true);
     count.current = ings.length;
   }, [ings.length]);
+  const remove = (it: (typeof ings)[number], at: number) => {
+    setIngs((x) => x.filter((y) => y.k !== it.k));
+    say(`${it.label} is uit het recept`, { run: () => setIngs((x) => (x.some((y) => y.k === it.k) ? x : [...x.slice(0, at), it, ...x.slice(at)])) });
+  };
   const save = async () => {
     setTried(true);
     if (problem) return goTo(nameErr ? 'cp-name' : ingErr ? 'cp-add' : badAmt ? `cp-${ings.find((i) => qn(i.raw) == null)!.k}` : 'por-b');
@@ -738,8 +736,9 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
   };
   return (
     <NestPage back={back} onBack={onBack} title={name.trim() || 'Nieuw recept'} sub={`${OWN_TAG} · komt bij ${ml.label.toLowerCase()}`} className="entry-page compose-page"
+      top={ings.length > 0 && <Sum m={m} label={`${fmtP(eaten)} ${eaten === 1 ? 'portie' : 'porties'}`} />}
       foot={<>
-        <Foot problem={tried ? problem : ''} label={ings.length ? `${fmtP(eaten)} ${eaten === 1 ? 'portie' : 'porties'} bij ${ml.label.toLowerCase()}` : 'Nog geen ingrediënten'} m={ings.length ? m : undefined} />
+        <Foot problem={tried ? problem : ''} />
         <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
         <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Recept bewaren</Btn>
       </>}>
@@ -760,6 +759,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
               const err = n == null ? (it.raw.trim() === '' ? 'Vul een hoeveelheid in, 0 mag' : 'Gebruik een getal, zoals 1,5') : '';
               return (
                 <li key={k} className={err ? 'bad' : ''}>
+                  <SwipeRow desktop={desktop} label={it.label} onRemove={() => remove(it, idx)}>{(del: ReactNode) => <>
                   <div className="es-row">
                     <span className="es-lw">
                       <label htmlFor={`cp-${k}`} className="es-l"><span className="es-n" aria-hidden="true">{idx + 1}</span>{it.label}</label>
@@ -768,11 +768,12 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
                       <input id={`cp-${k}`} inputMode="decimal" value={it.raw} aria-invalid={!!err} onChange={(ev) => setIngs((x) => x.map((y) => (y.k === k ? { ...y, raw: ev.target.value } : y)))} />
                       <span>g</span>
                     </div>
-                    <HoldButton compact className="row-del cp-del" label="Weghalen" aria={`${it.label} weghalen`} onConfirm={() => (setIngs((x) => x.filter((y) => y.k !== k)), say(`${it.label} is uit het recept`))} />
+                    {del}
                   </div>
                   <VariantPick k={k} label={it.label} entryId="" value={vars[k]} grams={n || 0} open={openK === k} onOpen={(o) => setOpenK(o ? k : null)}
                     onPick={(key) => (setVars((v) => ({ ...v, [k]: key })), freshServing(key) && setIngs((x) => x.map((y) => (y.k === k ? { ...y, raw: fmtQ(freshServing(key)!) } : y))))} />
                   <span className="field-msg err">{err}</span>
+                  </>}</SwipeRow>
                 </li>
               );
             })}
@@ -790,8 +791,13 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
   );
 }
 
+/** A row that can be taken out, or, for the last one, a plain row. */
+const Removable = ({ on, desktop, label, onRemove, children }: { on: boolean; desktop: boolean; label: string; onRemove: () => void; children: (del: ReactNode) => ReactNode }) =>
+  on ? <SwipeRow desktop={desktop} label={label} onRemove={onRemove}>{children}</SwipeRow> : <div className="swipe"><div className="swipe-fg">{children(null)}</div></div>;
+
 function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; meal: MealKey; entry: Entry; back: string; onBack: () => void; onDone: () => void }) {
   const { say } = useApp();
+  const { desktop } = useUi();
   const c = useCounter();
   const isNew = !(c.days[day]?.[meal] ?? []).some((x) => x.id === entry.id);
   const dk = isNew ? `new-${day}-${meal}-${entry.k ?? entry.rid}` : `edit-${entry.id}`;
@@ -833,7 +839,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
   const ml = MEAL_LIST.find((x) => x.k === meal)!;
   const save = () => {
     // The product shown is the one that counts, also where nothing was picked by hand.
-    const keys = r ? r.ings.map((i) => i.k) : [e.k!];
+    const keys = r ? ingsOf(e).map((i) => i.k) : [e.k!];
     const variants = { ...e.variants };
     for (const k of keys) {
       const v = pickVariant(k, variants[k]).key;
@@ -848,17 +854,25 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
     onDone();
   };
   const [badPor, setBadPor] = useState(false);
-  const rows = r ? r.ings.map((i) => ({ k: i.k, label: i.label, ri: i })) : [{ k: e.k!, label: e.label ?? e.k!, ri: undefined }];
+  /** Takes an ingredient out of the recipe for this meal; the recipe itself and next time stay whole. */
+  const leaveOut = (k: string, label: string) => {
+    if (openK === k) setOpenK(null);
+    setRaw(({ [k]: _, ...x }) => x);
+    setE((x) => ({ ...x, out: [...(x.out ?? []), k] }));
+    say(`${label} is weg uit deze maaltijd`, { run: () => setE((x) => ({ ...x, out: x.out?.filter((y) => y !== k) })) });
+  };
+  const left = r ? r.ings.filter((i) => e.out?.includes(i.k)) : [];
+  const rows = r ? ingsOf(e).map((i) => ({ k: i.k, label: i.label, ri: i })) : [{ k: e.k!, label: e.label ?? e.k!, ri: undefined }];
   // What you need for the amounts filled in here; optional ingredients are not missed.
   const stock = (e.rid && !r ? [] : rows).filter((x) => !x.ri?.opt).map(({ k, label, ri }) => {
     const v = pickVariant(k, e.variants[k]);
     const g = (e.k ? e.grams ?? 0 : gramsOf(k, ri?.unit ?? '', e.amounts?.[k] ?? 0)) / 100;
-    return { k, label, ah: ahIdOf(v.key), m: { kcal: v.kcal * g, c: v.c * g, p: v.p * g, f: v.f * g } };
+    return { k, label, ah: ahIdOf(v.key), m: v.source === 'none' ? null : { kcal: v.kcal * g, c: v.c * g, p: v.p * g, f: v.f * g } };
   });
   return (
     <NestPage back={back} onBack={onBack} title={name} sub={`${ml.label} · ${dayName(day, false)} ${fmtDate(dateOf(day))}${isNew ? ' · nieuw' : ''}`} className="entry-page"
+      top={<Sum m={m} label={unvalued(e).length ? <span className="st-miss">{MISSING}</span> : portion(e)} />}
       foot={<>
-        <Foot label={portion(e)} m={m} />
         <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
         <Btn variant="primary" icon="check" full disabled={bad || badPor} onClick={save}>{isNew ? `Bij ${ml.label.toLowerCase()} zetten` : 'Wijzigingen bewaren'}</Btn>
       </>}>
@@ -869,8 +883,8 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
         )}
         {stock.length > 0 && <Stock items={stock} />}
         <section className="ep-main">
-          <h3 className="as-h">{r ? <>Zoals je het maakte <span className="as-n">{r.ings.length} ingrediënten</span></> : 'Hoeveel'}</h3>
-          {e.rid && !r && <p className="banner warn">Dit recept staat niet meer in Mealie. Je kunt het hier alleen weghalen.</p>}
+          <h3 className="as-h">{r ? <>Zoals je het maakte <span className="as-n">{rows.length} ingrediënten</span></> : 'Hoeveel'}</h3>
+          {e.rid && !r && <p className="banner warn">Dit recept staat niet meer in Mealie. Weghalen doe je in de maaltijd zelf.</p>}
           <ul className="es-ings">
             {rows.map(({ k, label, ri }, idx) => {
               const val = raw[k] ?? fmtQ(e.k ? e.grams ?? 0 : e.amounts?.[k] ?? 0);
@@ -882,6 +896,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
               const hint = changed ? `recept: ${fmtQty(ri!.q)}${ri!.unit ? ' ' + ri!.unit : ''}` : !e.k && ri && !isWeightUnit(ri.unit) && n ? `≈ ${kc(grams)} g` : '';
               return (
                 <li key={k} className={err ? 'bad' : ''}>
+                  <Removable on={!!r && rows.length > 1} desktop={desktop} label={label} onRemove={() => leaveOut(k, label)}>{(del) => <>
                   <div className="es-row">
                     <span className="es-lw">
                       <label htmlFor={`am-${k}`} className="es-l">{r && <span className="es-n" aria-hidden="true">{idx + 1}</span>}{label}{ri?.opt && <em> · optioneel</em>}</label>
@@ -891,6 +906,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
                       <input id={`am-${k}`} inputMode="decimal" value={val} aria-invalid={!!err} aria-describedby={`ae-${k}`} onChange={(ev) => setAmt(k, ev.target.value)} />
                       <span>{u}</span>
                     </div>
+                    {del}
                   </div>
                   {e.k && serving && (
                     <div className="es-serv" role="group" aria-label="Porties">
@@ -906,27 +922,15 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
                       setE((x) => ({ ...x, variants: { ...x.variants, [k]: key }, ...(sv && x.k ? { grams: sv } : {}) }));
                     }} />
                   <span id={`ae-${k}`} className="field-msg err">{err}</span>
+                  </>}</Removable>
                 </li>
               );
             })}
           </ul>
-          <p className="meta es-foot">Wat je kiest, wordt de standaard voor {r ? 'deze ingrediënten' : 'dit product'} in al je recepten.</p>
-          {!isNew && (
-            <div className="es-drop">
-              <span className="es-drop-t">
-                <b>{r || e.rid ? 'Hele recept uit deze maaltijd' : 'Uit deze maaltijd'}</b>
-                <span className="meta">Haalt {name} weg uit {ml.label.toLowerCase()} van {dayName(day, false)}.</span>
-              </span>
-              <HoldButton
-                label={r || e.rid ? 'Recept weghalen' : 'Weghalen'}
-                onConfirm={() => {
-                  dropEntry(day, meal, e.id);
-                  say(`${name} is weg uit ${ml.label.toLowerCase()}`, { run: () => putEntry(day, meal, entry, false) });
-                  onDone();
-                }}
-              />
-            </div>
+          {left.length > 0 && (
+            <p className="es-out"><span>Weggehaald, alleen in deze maaltijd: {left.map((i) => i.label.toLowerCase()).join(', ')}</span><button type="button" className="link" onClick={() => setE(({ out: _, ...x }) => x)}>Terugzetten</button></p>
           )}
+          <p className="meta es-foot">Wat je kiest, wordt de standaard voor {r ? 'deze ingrediënten' : 'dit product'} in al je recepten.</p>
         </section>
       </div>
     </NestPage>
@@ -946,7 +950,14 @@ const num = (v: string) => (v.trim() === '' ? NaN : Number(v.replace(',', '.')))
  * live check that they add up to 100%, and the grams follow (carbs and protein 4 kcal
  * per gram, fat 9). Typing grams moves that macro's slider.
  */
-export function Targets() {
+export function DayTarget() {
+  const { s } = useApp();
+  const { loaded } = useCounter();
+  // Instellingen opens from every screen, so the counter may not have been loaded yet.
+  useEffect(() => { if (!loaded) { const d = thisWeek().map(isoOf); void loadCounter(d[0], d[6]); } }, [s.token]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <Targets key={loaded ? 'l' : 'd'} />;
+}
+function Targets() {
   const tg = useCounter().targets;
   const [kcal, setKcal] = useState(String(tg.kcal));
   const [pct, setPct] = useState<Record<MK, number>>(() => {

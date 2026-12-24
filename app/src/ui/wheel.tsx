@@ -196,16 +196,29 @@ export const MacroChips = ({ c, p, f }: { c: number; p: number; f: number }) => 
     <i style={{ color: COL.f }} data-tip={`${g0(f)} g vetten`}>{g0(f)}g</i>
   </span>
 );
-/**
- * kcal with its macros nested beside it (in running text), or, where kcal sits on the right
- * of a row, the kcal as it was with the macros nested underneath.
- */
-export const MacroLine = ({ m, right = false, suffix }: { m: { kcal: number; c: number; p: number; f: number }; right?: boolean; suffix?: string }) =>
-  right ? (
-    <span className="mline-r"><span><b>{Math.round(m.kcal).toLocaleString('nl-NL')}</b> kcal</span><MacroChips c={m.c} p={m.p} f={m.f} />{suffix && <em>{suffix}</em>}</span>
-  ) : (
-    <span className="mline"><b>{Math.round(m.kcal).toLocaleString('nl-NL')} kcal</b><MacroChips c={m.c} p={m.p} f={m.f} />{suffix && <em>{suffix}</em>}</span>
+/** Where the energy comes from, as one small bar: mostly carbs, protein or fat shows at a glance. */
+export function MacroSplit({ c, p, f }: { c: number; p: number; f: number }) {
+  const e = { c: c * 4, p: p * 4, f: f * 9 };
+  const sum = e.c + e.p + e.f;
+  if (!(sum > 0)) return null;
+  const pct = (k: K) => Math.round((e[k] / sum) * 100);
+  return (
+    <span className="msplit" role="img" aria-label={`Energie: ${pct('c')}% koolhydraten, ${pct('p')}% eiwitten, ${pct('f')}% vetten`}>
+      {(['c', 'p', 'f'] as const).map((k) => e[k] > 0 && <i key={k} style={{ flexGrow: e[k], background: COL[k] }} />)}
+    </span>
   );
+}
+/**
+ * kcal, under it the macros and under that the bar, all against the right edge: the one way a
+ * product, recipe or meal shows its values in a list. `lean` leaves the grams out.
+ */
+export const MacroLine = ({ m, lean, suffix }: { m: { kcal: number; c: number; p: number; f: number }; lean?: boolean; suffix?: string }) => (
+  <span className="mline-r">
+    <span><b>{Math.round(m.kcal).toLocaleString('nl-NL')}</b> kcal{suffix && <em> {suffix}</em>}</span>
+    {!lean && <MacroChips c={m.c} p={m.p} f={m.f} />}
+    <MacroSplit c={m.c} p={m.p} f={m.f} />
+  </span>
+);
 
 /** What the three colours mean, for screens without the day summary (tooltips don't work on touch). */
 export const MacroKey = ({ className = '', note = 'in gram' }: { className?: string; note?: string }) => (

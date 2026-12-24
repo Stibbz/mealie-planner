@@ -1,6 +1,6 @@
 import { useApp } from '../state';
 import { Btn } from '../ui/fx';
-import { I } from '../ui/icons';
+import { Dot } from '../ui/parts';
 
 /** Step 2 of 2: what is nearly always in the house (Meestal in huis). */
 export function Staples() {
@@ -28,12 +28,12 @@ export function Staples() {
       <div className="onb-card onb-wide">
         <p className="eyebrow">Stap 2 van 2</p>
         <h1 className="onb-h">Wat heb je meestal in huis?</h1>
-        <p className="meta">De meest gebruikte ingrediënten uit je recepten. Wat je hier aanvinkt telt altijd mee, tot je het in de Keukenkast als op markeert.</p>
+        <p className="meta">De meest gebruikte ingrediënten uit je recepten. Wat je hier aanzet telt altijd mee, tot je het in de Keukenkast als op markeert.</p>
         <ul className="llist onb-list">
           {foods.slice(0, 24).map((f) => (
             <li key={f.k} className={`lrow ${s.onb[f.k] ? '' : ''}`}>
-              <button type="button" className="lrow-b" aria-pressed={!!s.onb[f.k]} onClick={() => flip(f.k)}>
-                <span className={`ring ${s.onb[f.k] ? 'on' : ''}`}>{s.onb[f.k] && <I n="check" s={14} w={3} />}</span>
+              <button type="button" className="lrow-b" role="switch" aria-checked={!!s.onb[f.k]} onClick={() => flip(f.k)}>
+                <Dot st={s.onb[f.k] ? 'altijd' : 'none'} />
                 <span className="lrow-l">{f.label}</span>
                 <span className="lrow-a">in {f.n} {f.n === 1 ? 'recept' : 'recepten'}</span>
               </button>

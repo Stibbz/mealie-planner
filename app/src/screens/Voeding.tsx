@@ -28,7 +28,7 @@ const n1 = (v: number | null | undefined, d = 0) => (v == null ? '–' : v.toFix
 const pct = (v: number | null | undefined) => (v == null ? '' : `${v > 0 ? '+' : ''}${v.toFixed(0)}%`);
 
 function Badge({ it, short = false }: { it: Pick<QueueItem, 'macro_source' | 'approved'>; short?: boolean }) {
-  if (!it.macro_source) return <span className="badge warn">Geen waarden</span>;
+  if (!it.macro_source) return <span className="badge warn">Ontbrekende voedingswaarden</span>;
   if (short) return it.approved ? <span className="badge ok">Gecheckt</span> : <span className="badge warn">Niet gecheckt</span>;
   return it.approved ? <span className="badge ok"><I n="check" s={12} w={3} />Label gecheckt</span> : <span className="badge warn">Label niet gecheckt</span>;
 }
@@ -270,7 +270,7 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
         {ah.length > 0 && (
           <section className="dsec">
             <h3>Andere AH-producten</h3>
-            <p className="meta">Nog zonder waarden. Haal ze op via Variant toevoegen.</p>
+            <p className="meta">Ontbrekende voedingswaarden. Vul ze aan via Variant toevoegen.</p>
             <ul className="clist">{ah.map((c) => <li key={c.source_ref}><span className="clist-t"><span>{c.title}</span><span className="meta">{c.category}</span></span></li>)}</ul>
           </section>
         )}
@@ -339,7 +339,7 @@ function MergeView({ data, act }: { data: MergeSuggestions | null; act: (b: Food
         <Empty icon="merge" title="Geen dubbele producten" text="Staat er toch iets dubbel, open dan het product en gebruik Samenvoegen met." />
       ) : (
         <div className="mgrid">
-          <p className="meta mintro">Deze lijken hetzelfde product. Samenvoegen zet ze onder één product met alle varianten. Vink uit wat er niet bij hoort.</p>
+          <p className="meta mintro">Deze lijken hetzelfde product. Samenvoegen zet ze onder één product met alle varianten. Zet uit wat er niet bij hoort.</p>
           {data?.groups.map((g) => {
             const ids = g.members.filter((m) => m.id !== g.rootId && !(skip[g.rootId] ?? []).includes(m.id)).map((m) => m.id);
             return (
@@ -352,7 +352,7 @@ function MergeView({ data, act }: { data: MergeSuggestions | null; act: (b: Food
                     return (
                       <li key={m.id} className={offm ? 'dim' : ''}>
                         <label>
-                          <input type="checkbox" checked={!offm} disabled={m.id === g.rootId} onChange={() => setSkip((x) => {
+                          <input type="checkbox" role="switch" className="tgi" checked={!offm} disabled={m.id === g.rootId} onChange={() => setSkip((x) => {
                             const cur = x[g.rootId] ?? [];
                             return { ...x, [g.rootId]: offm ? cur.filter((i) => i !== m.id) : [...cur, m.id] };
                           })} />

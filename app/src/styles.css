@@ -170,15 +170,8 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 @keyframes wave { from { transform: translateX(0); } to { transform: translateX(-12px); } }
 
 /* ── Status dots ── */
-.dot { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; transition: background .25s, box-shadow .25s, transform .25s var(--ease); }
-.dot-have { background: var(--green); color: #0d1f10; }
-.dot-altijd { background: var(--violet); color: #1c1530; }
-.dot-op { background: var(--red-wash); color: var(--red); box-shadow: inset 0 0 0 2px var(--red); }
-.dot-none { box-shadow: inset 0 0 0 2px var(--ring); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 2px 20px 14px; color: var(--muted); font-size: 12.5px; }
 .legend li { display: flex; align-items: center; gap: 6px; }
-.legend .dot { width: 18px; height: 18px; }
-.legend .dot svg { width: 11px; height: 11px; }
 
 /* ── Kast ── */
 .ghead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 14px 20px 8px; font-size: 13px; font-weight: 700; color: var(--text-2); }
@@ -435,7 +428,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .mlist li { display: grid; grid-template-columns: 1fr auto 40px; gap: 10px; align-items: center; min-height: 44px; font-size: 14px; }
 .mlist li + li { border-top: 1px solid var(--line); }
 .mlist label { display: flex; gap: 10px; align-items: center; }
-.mlist input { width: 20px; height: 20px; accent-color: var(--accent); }
 .mlist em { color: var(--faint); font-style: normal; }
 
 /* ── Empty, toast, settings, search hint ── */
@@ -827,11 +819,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .vadd .mrow:disabled { opacity: .5; }
 
 /* Entry page: removing the whole entry sits apart from the ingredient edits */
-.es-drop { display: flex; align-items: center; gap: 14px; margin-top: 22px; padding: 14px 16px; border-radius: 14px; border: 1px solid rgba(229,115,98,.28); background: rgba(229,115,98,.06); }
-.es-drop-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.es-drop-t b { font-size: 14px; }
-.es-drop .hold { flex: none; }
-@media (max-width: 600px) { .es-drop { flex-direction: column; align-items: stretch; gap: 10px; } .es-drop .hold { width: 100%; justify-content: center; } }
 
 /* Brand search: Enter makes a product of your own */
 .vnew { display: grid; gap: 10px; margin: 2px 12px 0; padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: rgba(255,255,255,.02); }
@@ -928,8 +915,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .drow-k { padding-left: 6px; }
 .drow .row-del { margin: 0; align-self: center; height: 34px; }
 /* kcal with its macros nested under it, on one line */
-.mline { display: inline-flex; align-items: center; gap: 0; margin-top: 3px; font-size: 12.5px; }
-.mline b { color: var(--text-2); font-weight: 700; padding-right: 8px; }
 .mline-sub { display: inline-flex; gap: 8px; padding: 1px 8px; border-left: 2px solid var(--border); border-radius: 0 6px 6px 0; background: rgba(255,255,255,.035); }
 .mline-sub i { font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; }
 /* Hover tooltip that writes a macro out in full */
@@ -938,9 +923,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 /* Right-aligned kcal stays as it was; its macros hang underneath */
 .mline-r { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .mline-r .mline-sub { border-left: 0; border-right: 2px solid var(--border); border-radius: 6px 0 0 6px; font-size: 11.5px; }
-.mline em { font-style: normal; color: var(--faint); padding-left: 8px; font-size: 12px; }
-.frow-t .mline, .clist-t .mline { display: flex; }
-.vnums .mline { margin-top: 0; }
 /* Rows with kcal+macros on the right and an Aanpassen link below: keep them apart */
 .vcur-wrap > .vcur, .valt > .mrow { padding-bottom: 36px; }
 
@@ -977,8 +959,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .src-tag + .src-tag { margin-left: 4px; }
 /* Dagdoel line in the day summary. */
 .t-goal { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 9px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-.t-goal b { color: var(--text-2); }
-.t-goal .link { display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; white-space: nowrap; }
 .goal-page .sp-body { padding: 0 16px; }
 /* Meal ring with its share of the day. */
 /* kcal with an energy bar; tap for grams. */
@@ -1055,8 +1035,7 @@ input, .vadd-in input, .vnew input { font-size: 16px; }
 .card-t .icon { display: inline; margin-left: 6px; color: var(--red); vertical-align: -1px; }
 .card-b { display: flex; align-items: center; gap: 4px 8px; min-height: 22px; font-size: 13px; font-weight: 400; color: var(--muted); }
 .card-l { flex: 1 1 0; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
-.card-b .mline { margin: 0; font-size: 13px; }
-.card-b .mline b, .card-0 { font-weight: 700; color: var(--text-2); white-space: nowrap; }
+.card-b .mline-r b, .card-0 { font-weight: 700; color: var(--text-2); white-space: nowrap; }
 .card-b .src-tag + .src-tag { margin-left: 0; }
 .card-b > svg { flex: none; }
 .card-room { width: 30px; }
@@ -1093,7 +1072,6 @@ input, .vadd-in input, .vnew input { font-size: 16px; }
 .nest-page > .action-bar .btn-ghost { min-height: 48px; }
 .cp-foot { flex: 1 1 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 24px; font-size: 14px; color: var(--muted); }
 .cp-foot.err { color: var(--red); font-weight: 600; justify-content: flex-start; }
-.cp-foot .mline { flex: none; margin: 0; font-size: 14px; white-space: nowrap; }
 .new-top { margin: 12px 0 8px; }
 .pick-r.pick-card { padding: 12px 14px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border); text-align: left; }
 .cp-main { display: grid; gap: 22px; padding: 0 16px; }
@@ -1544,14 +1522,9 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .ap-x:hover { color: var(--text); }
 .ap-sel .vpick, .ap-sel .field-msg { margin-right: 16px; }
 .ap-keep { padding: 4px 16px 12px 0; border-top: 1px solid var(--line); }
-.ap-keep > label { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 14px; font-weight: 600; cursor: pointer; }
-.ap-keep input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--text); }
-.cp-foot > b { color: var(--text); }
 .meal-page .np-body > .btn-wrap { margin-top: 8px; }
 .ap-row b { hyphens: auto; }
 @media (max-width: 600px) { .ap-row { gap: 4px; } .ap-row .es-amt input { width: 60px; padding: 0 8px; } .ap-row .es-amt span { width: 42px; } }
-.compose-page .es-l input[type='checkbox'] { width: 22px; height: 22px; margin: 0 8px 0 0; vertical-align: middle; accent-color: var(--text); }
-.compose-page .es-l:has(input[type='checkbox']) { display: flex; align-items: center; min-height: 44px; }
 
 /* ── entered without values: counts as 0, so it asks for attention ── */
 .noval { display: flex; align-items: center; gap: 12px; width: 100%; color: var(--red); }
@@ -1569,3 +1542,56 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .mp-low b { color: var(--red); }
 .meal-t .st-miss { color: var(--red); }
 .mp-list > .no-val .mrow:hover { background: var(--red-wash); }
+
+/* ── on or off: one slider everywhere, no tick boxes. Green is on, violet is Meestal in huis ── */
+:root .tg { transition: background .2s; }
+:root .tg.on { background: var(--green); }
+:root .tg.on .tg-knob { background: #14110f; }
+.dot { display: block; }
+:root .dot.tg { width: 46px; height: 28px; border-radius: 14px; }
+:root .dot.tg::after { content: none; }
+:root .dot .tg-knob { right: 22px; display: grid; place-items: center; color: var(--text); }
+:root .dot.on .tg-knob { left: 22px; right: 4px; color: var(--green); }
+:root .dot-altijd.on { background: var(--violet); } :root .dot-altijd.on .tg-knob { color: var(--violet); }
+:root .dot-op { background: var(--red-wash); box-shadow: inset 0 0 0 2px var(--red); } :root .dot-op .tg-knob { background: var(--red); color: #14110f; }
+:root .legend .dot.tg { width: 34px; height: 20px; border-radius: 10px; }
+:root .legend .dot .tg-knob { top: 3px; bottom: 3px; left: 3px; right: 17px; } :root .legend .dot.on .tg-knob { left: 17px; right: 3px; }
+.legend .dot svg { width: 10px; height: 10px; }
+.tgi { -webkit-appearance: none; appearance: none; flex: none; position: relative; width: 46px; height: 28px; margin: 0; border-radius: 14px; background: var(--border); cursor: pointer; transition: background .2s; }
+.tgi::before { content: ''; position: absolute; left: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--text-2); transition: transform .2s var(--ease); }
+.tgi::after { content: ''; position: absolute; inset: -8px 0; }
+.tgi:checked { background: var(--green); } .tgi:checked::before { background: #14110f; transform: translateX(18px); }
+.tgi:disabled { opacity: .5; cursor: default; }
+.ap-keep .tg-switch { display: flex; min-height: 44px; padding: 8px 0 0; }
+.ap-keep .tg-label { font-size: 14px; }
+.compose-page .es-l:has(.tgi) { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+
+/* ── values: kcal, the macros and their bar, against the right edge ── */
+.mline-r { flex: none; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.mline-r b { font-weight: 700; color: var(--text); }
+:root .mline-r .mline-sub { padding: 0; border: 0; background: none; }
+.msplit { display: flex; gap: 2px; width: 88px; height: 5px; margin: 2px 0 1px; border-radius: 3px; overflow: hidden; }
+.msplit i { min-width: 2px; }
+.vnums .mline-r { margin-left: auto; }
+.card-b:has(.mline-r) { align-items: flex-end; }
+.card-b:has(.mline-r) > .card-l { align-self: flex-start; }
+
+/* ── the total on top of a page where you change amounts; it stays in view ── */
+.sum { position: sticky; top: calc(var(--safe-top) + 12px); z-index: 7; margin: 4px 16px 12px; padding: 12px 16px; border-radius: 16px; background: var(--raised); box-shadow: 0 0 0 8px var(--bg); }
+.desk .sum { top: 8px; width: calc(100% - 56px); max-width: 764px; margin: 4px 28px 16px; }
+.sum-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: 14px; color: var(--text-2); }
+.sum-h b { font: 600 26px/1 var(--serif); color: var(--text); font-variant-numeric: tabular-nums; }
+.sum .mbar-leg { justify-content: space-between; gap: 4px 8px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.sum-h > span:first-child { flex: none; } .sum-h > span:last-child { text-align: right; }
+@media (max-width: 374px) { .card-b > .mline-r { margin-left: auto; } .nest-page > .action-bar { padding-left: 12px; padding-right: 12px; } .nest-page > .action-bar .btn { padding: 0 10px; } .sum { padding: 10px 12px; } .sum .mbar-leg { font-size: 12.5px; gap: 4px; } }
+.por { padding: 4px 16px; } .por-r { min-height: 52px; } .por-r + .por-r { border-top: 1px solid var(--line); }
+.por-r > span:first-child { flex: 1; } .por-r > span:last-child { width: 52px; }
+
+/* ── an ingredient slides left to be taken out ── */
+:root .es-ings > li:has(> .swipe) { padding: 0; overflow: hidden; }
+.es-ings > li > .swipe > .swipe-fg { padding: 12px 12px 10px; background: #1f1a17; }
+.shell:not(.desk) .es-ings .swipe-fg { -webkit-user-select: none; user-select: none; } .es-ings .swipe-fg input { -webkit-user-select: text; user-select: text; }
+.es-ings > li > .swipe.desk-row { display: block; padding: 12px 12px 10px; }
+.es-out { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; margin-top: 8px; font-size: 14px; color: var(--muted); }
+.es-out .link { flex: none; }
+.es-row > .es-lw { flex: 1; min-width: 0; }

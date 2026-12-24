@@ -42,7 +42,7 @@ export interface State extends Saved {
   offline: boolean;
   plan: Plan;
   // Dinner per date from Mealie, for the Caloriënteller (its week can differ from the planner's).
-  dinner: Record<string, string>;
+  dinner: Record<string, string> | null;
   // Recipe opened in Suggesties. Lives in the URL, so every browser tab can show its own.
   open: string | null;
   origin: Tab | null; // the screen that recipe was opened from, if not Suggesties
@@ -105,7 +105,7 @@ function initial(): State {
     loading: !!token && !cache,
     offline: false,
     plan: {},
-    dinner: {},
+    dinner: null, // not known until Mealie has answered
     open: route.id,
     origin: null,
     qs: {},

@@ -245,7 +245,7 @@ function AllIngs({ r, onStock }: { r: Recipe; onStock: (i: Ing) => void }) {
         const amount = amountOf(i);
         return (
           <li key={k}>
-            <button type="button" className="lrow-b" role="checkbox" aria-checked={ok} onClick={() => onStock(i)}>
+            <button type="button" className="lrow-b" role="switch" aria-checked={ok} onClick={() => onStock(i)}>
               <Dot st={ok && st === 'none' ? 'altijd' : st} />
               <span className="lrow-l">{i.label}<small className={ok ? 'st-ok' : 'st-miss'}>{ok ? (st === 'have' ? `In huis, nog ${daysLeftN(s, k)} d` : 'Meestal in huis') : `Niet op voorraad${i.opt ? ', optioneel' : ''}`}</small></span>
               {amount && <span className="lrow-a">{amount}</span>}
@@ -259,7 +259,8 @@ function AllIngs({ r, onStock }: { r: Recipe; onStock: (i: Ing) => void }) {
 
 export function Settings() {
   const { s, set, logout, refresh, go } = useApp();
-  const { products } = useCounter();
+  const { products, targets } = useCounter();
+  const { setPg } = useUi();
   const pref = (k: keyof typeof s.prefs) => (v: boolean) => set((x) => ({ prefs: { ...x.prefs, [k]: v } }));
   const host = (() => {
     try {
@@ -276,6 +277,7 @@ export function Settings() {
       {products && (
         <>
           <p className="set-h">Caloriënteller</p>
+          <button type="button" className="set-go" onClick={() => setPg({ goal: true })}><I n="pencil" s={20} /><span><b>Dagdoel</b><small>{targets.kcal.toLocaleString('nl-NL')} kcal per dag</small></span><I n="chevronRight" s={16} w={2.4} /></button>
           <button type="button" className="set-go" onClick={() => go('teller', '', true)}><I n="voeding" s={20} /><span><b>Voedingswaardes</b><small>Je producten met hun waarden en merken</small></span><I n="chevronRight" s={16} w={2.4} /></button>
         </>
       )}

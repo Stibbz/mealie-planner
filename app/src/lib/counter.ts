@@ -20,6 +20,7 @@ export interface Entry {
   made?: number; // portions the amounts are for
   eaten?: number; // portions eaten
   amounts?: Record<string, number>; // ingredient key -> amount in recipe units
+  out?: string[]; // ingredients left out of the recipe, this time only
   k?: string; // …or a loose product
   label?: string;
   grams?: number;
@@ -280,12 +281,14 @@ export function pickVariant(k: string, chosen?: string): Variant {
 }
 /** No product with values: it counts as 0, so every total it is in is too low. False while its products still load. */
 export const noValues = (k: string) => !!state.info[k] && !state.info[k].variants.length;
+/** The ingredients of a recipe that are in this meal: all but the ones you took out. */
+export const ingsOf = (e: Entry) => recipeOf(e.rid)?.ings.filter((i) => !e.out?.includes(i.k)) ?? [];
 /** The things in this entry that count as 0 for want of values. Pinches in a recipe (under 5 g) don't matter. */
 export function unvalued(e: Entry): string[] {
   if (e.k) return noValues(e.k) ? [e.label ?? e.k] : [];
   const r = recipeOf(e.rid);
   const share = (e.eaten ?? 1) / (e.made || r?.srv || 1);
-  return r?.ings.filter((i) => noValues(i.k) && gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0) * share >= 5).map((i) => i.label) ?? [];
+  return ingsOf(e).filter((i) => noValues(i.k) && gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0) * share >= 5).map((i) => i.label);
 }
 export function pickReason(k: string): 'laatst' | 'voorkeur' | 'beste' {
   const vs = variants(k);
@@ -335,7 +338,7 @@ export function entryMacros(e: Entry): M {
   const r = recipeOf(e.rid);
   if (!r) return ZERO;
   const share = (e.eaten ?? 1) / (e.made || r.srv || 1);
-  return r.ings.reduce((m, i) => add(m, of(i.k, gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0) * share, e.variants[i.k])), ZERO);
+  return ingsOf(e).reduce((m, i) => add(m, of(i.k, gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0) * share, e.variants[i.k])), ZERO);
 }
 export const mealMacros = (es: Entry[]) => es.reduce((m, e) => add(m, entryMacros(e)), ZERO);
 export const dayMacros = (d: DayPlan) => MEAL_LIST.reduce((m, x) => add(m, mealMacros(d[x.k])), ZERO);
@@ -355,7 +358,7 @@ export function recipeMacros(r: Recipe): { m: M; known: number; total: number } 
 let eid = 0;
 export const newId = () => `e${Date.now().toString(36)}${(++eid).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-/** A recipe as you made it last time, or as written. */
+/** A recipe as you made it last time, or as written. Always one portion: who eats more says so. */
 export function recipeEntry(r: Recipe, fromWeek = false): Entry {
   const last = state.lastUse[r.id];
   const amounts = { ...Object.fromEntries(r.ings.map((i) => [i.k, i.q ?? 0])), ...(last?.amounts ?? {}) };
@@ -363,7 +366,7 @@ export function recipeEntry(r: Recipe, fromWeek = false): Entry {
     id: newId(),
     rid: r.id,
     made: last?.made ?? r.srv ?? 1,
-    eaten: last?.eaten ?? 1,
+    eaten: 1,
     amounts,
     variants: Object.fromEntries(r.ings.map((i) => [i.k, pickVariant(i.k).key]).filter(([, v]) => v)),
     fromWeek,
@@ -426,6 +429,7 @@ export function setTargets(t: Targets) {
 const syncing = new Set<string>();
 export function syncWeek(day: string, rid: string | undefined) {
   if (!state.loaded || state.error || syncing.has(day)) return;
+  if (rid && !recipes.size) return; // recipes still loading: that is no reason to take the dinner out
   const want = rid && recipes.has(rid) ? rid : '';
   if ((state.weekRid[day] ?? '') === want) return;
   syncing.add(day);
@@ -456,7 +460,7 @@ export function usesOf(k: string, key: string, exceptId?: string, all: Recipe[] 
     for (const m of MEAL_LIST)
       for (const e of d[m.k]) {
         if (e.id === exceptId) continue;
-        const has = e.k ? e.k === k : recipeOf(e.rid)?.ings.some((i) => i.k === k);
+        const has = e.k ? e.k === k : ingsOf(e).some((i) => i.k === k);
         if (has && pickVariant(k, e.variants[k]).key === key) meals++;
       }
   const n = pickVariant(k).key === key ? all.filter((r) => r.ings.some((i) => i.k === k)).length : 0;

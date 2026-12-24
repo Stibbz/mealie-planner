@@ -8,7 +8,7 @@ import { Kast } from './screens/Kast';
 import { Lijst, Settings } from './screens/Lijst';
 import { Staples } from './screens/Staples';
 import { PlanPage, Suggesties } from './screens/Suggesties';
-import { Teller } from './screens/Teller';
+import { DayTarget, Teller } from './screens/Teller';
 import { Week } from './screens/Week';
 import { tabScroll, useApp } from './state';
 import { Nested, PillTabs } from './ui/fx';
@@ -43,8 +43,10 @@ function Shell() {
   const label = TABS.find((t) => t.k === tab)!.label;
   const home = () => (go('teller'), set({ pg: {} }));
   useLayoutEffect(() => void document.querySelector('.content')?.scrollTo({ top: tabScroll[tab] ?? 0 }), [tab]);
-  const openSettings = () => set({ planFor: null, settings: true });
-  const closeTop = () => (s.settings ? set({ settings: false }) : set({ planFor: null }));
+  const openSettings = () => set({ planFor: null, settings: true, pg: { ...s.pg, goal: undefined } });
+  const goal = s.settings && !!s.pg.goal;
+  const closeGoal = () => set({ pg: { ...s.pg, goal: undefined } });
+  const closeTop = () => (goal ? closeGoal() : s.settings ? set({ settings: false }) : set({ planFor: null }));
   const plan = s.planFor && s.recipes.some((r) => r.id === s.planFor!.id) ? s.planFor : null;
   // On a phone picking a day is one short choice: a sheet from below instead of a page.
   const planSheet = !!plan && !desktop && !s.settings;
@@ -103,8 +105,10 @@ function Shell() {
           </div>
         )}
         {tab !== 'suggesties' && also}
-        <Nested key={tab} pageKey={s.settings ? 'settings' : plan && !planSheet ? `plan-${plan.id}` : null} onBack={closeTop}
-          page={s.settings ? (
+        <Nested key={tab} depth={goal ? 2 : s.settings || (plan && !planSheet) ? 1 : 0} pageKey={goal ? 'doel' : s.settings ? 'settings' : plan && !planSheet ? `plan-${plan.id}` : null} onBack={closeTop}
+          page={goal ? (
+            <NestPage back="Instellingen" onBack={closeGoal} title="Dagdoel" sub="Geldt voor elke dag" className="goal-page"><div className="sp-body"><DayTarget /></div></NestPage>
+          ) : s.settings ? (
             <NestPage back={label} onBack={() => set({ settings: false })} title="Instellingen" className="settings-page">
               <div className="sp-body">
                 <section><Settings /></section>
