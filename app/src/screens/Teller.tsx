@@ -961,6 +961,12 @@ function Targets() {
   const K = num(kcal);
   const kOk = Number.isFinite(K) && K > 0;
   const sumP = pct.c + pct.p + pct.f;
+  /** Dragging goes in steps of 5%, or to exactly what is left of the 100% when that is next to it; arrow keys go per 1%. */
+  const drag = useRef(false);
+  const snap = (k: MK, v: number) => {
+    const left = 100 - (sumP - pct[k]);
+    return !drag.current ? v : left >= 0 && Math.abs(v - left) <= 1 ? left : Math.round(v / 5) * 5;
+  };
   const grams = (k: MK) => Math.round(((kOk ? K : 0) * pct[k]) / 100 / MAC.find((m) => m.k === k)!.per);
   const onG = (k: MK, v: string) => {
     setTyping({ k, v });
@@ -992,7 +998,8 @@ function Targets() {
             <div key={m.k} className="tg-sl" style={{ ['--col' as string]: m.col, ['--v' as string]: `${pct[m.k]}%` }}>
               <label htmlFor={`tg-p-${m.k}`}><span><i />{m.label}</span><b>{pct[m.k]}%</b></label>
               <input id={`tg-p-${m.k}`} type="range" min={0} max={100} step={1} value={pct[m.k]} aria-valuetext={`${pct[m.k]} procent`}
-                onChange={(ev) => (setTyping(null), setPct((p) => ({ ...p, [m.k]: +ev.target.value })))} />
+                onPointerDown={() => (drag.current = true)} onKeyDown={() => (drag.current = false)}
+                onChange={(ev) => { const v = snap(m.k, +ev.target.value); setTyping(null); setPct((p) => ({ ...p, [m.k]: v })); }} />
             </div>
           ))}
         </div>
