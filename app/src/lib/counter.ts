@@ -278,6 +278,15 @@ export function pickVariant(k: string, chosen?: string): Variant {
     [...vs].sort((a, b) => Number(b.approved) - Number(a.approved) || RANK[a.source] - RANK[b.source])[0]
   );
 }
+/** No product with values: it counts as 0, so every total it is in is too low. False while its products still load. */
+export const noValues = (k: string) => !!state.info[k] && !state.info[k].variants.length;
+/** The things in this entry that count as 0 for want of values. Pinches in a recipe (under 5 g) don't matter. */
+export function unvalued(e: Entry): string[] {
+  if (e.k) return noValues(e.k) ? [e.label ?? e.k] : [];
+  const r = recipeOf(e.rid);
+  const share = (e.eaten ?? 1) / (e.made || r?.srv || 1);
+  return r?.ings.filter((i) => noValues(i.k) && gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0) * share >= 5).map((i) => i.label) ?? [];
+}
 export function pickReason(k: string): 'laatst' | 'voorkeur' | 'beste' {
   const vs = variants(k);
   if (vs.some((v) => v.key === state.lastVariant[k])) return 'laatst';

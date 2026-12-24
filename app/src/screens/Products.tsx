@@ -3,7 +3,7 @@
 // loose products and recipe ingredients, and the one form for making or changing a product.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, isBarcode, isOffKey, lookupBarcode, pickVariant, searchAh, searchOwn, useCounter, usesOf, variants, vLabel,
+  addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, isBarcode, isOffKey, lookupBarcode, noValues, pickVariant, searchAh, searchOwn, useCounter, usesOf, variants, vLabel,
   type AhHit, type BarcodeHit, type OffHit, type Variant,
 } from '../lib/counter';
 import { isIngredient } from '../lib/ingmatch';
@@ -68,14 +68,17 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
   const vs = variants(k);
   const v = pickVariant(k, value);
   const others = vs.filter((x) => x.key !== v.key);
+  const canOpen = c.products;
   // Products in the database and NEVO entries (which get their own copy first) can be changed.
   const canEdit = (x: Variant) => x.source !== 'none' && (/^\d+:/.test(x.key) || x.key.startsWith('n:'));
-  const row = (x: Variant, icon?: IconName) => (
+  const empty = v.source === 'none' && noValues(k);
+  const row = (x: Variant, icon?: IconName) => x.source === 'none' && empty ? (
+    <span className="noval"><I n="info" s={18} w={2.4} /><span><b>Nog geen waarden</b><small>Telt nu als 0 kcal</small></span>{canOpen && <em>{open ? 'Sluiten' : 'Invullen'}</em>}</span>
+  ) : (
     <Card ah={ahIdOf(x.key)} title={x.source === 'none' ? 'Nog geen product' : <>{dName(x)}{x.fav && <I n="heart" s={13} w={2.4} />}</>} icon={icon} room={open && canEdit(x)}
       left={x.source === 'none' ? 'Telt als 0. Zoek of maak een product.' : <SrcTag src={x.source} edited={x.edited} k={x.key} />} m={x.kcal > 0 ? per(x, grams) : null} />
   );
   const id = `vp-${k.replace(/[^\w-]/g, '_')}`;
-  const canOpen = c.products;
   // Changing values changes the product itself, so say where else it counts. Amounts stay per meal.
   const usedNote = (x: Variant) => {
     const u = usesOf(k, x.key, entryId);
@@ -99,10 +102,10 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
       <button type="button" className="vedit" aria-label={`${dName(x)} aanpassen`} title="Aanpassen" onClick={() => setEditing(x.key)}><I n="pencil" s={16} w={2.2} /></button>
     );
   return (
-    <div className={`vpick ${open ? 'open' : ''}`}>
+    <div className={`vpick ${open ? 'open' : ''} ${empty ? 'is-empty' : ''}`}>
       <div className="vcur-wrap">
         <button type="button" className="mrow vcur" disabled={!canOpen} aria-expanded={open} aria-controls={id}
-          aria-label={`Gekozen voor ${label.toLowerCase()}: ${vLabel(v)}. ${open ? 'Inklappen' : 'Alternatief kiezen'}`} onClick={() => onOpen(!open)}>
+          aria-label={empty ? `${label} heeft nog geen waarden en telt als 0. ${open ? 'Inklappen' : 'Waarden invullen'}` : `Gekozen voor ${label.toLowerCase()}: ${vLabel(v)}. ${open ? 'Inklappen' : 'Alternatief kiezen'}`} onClick={() => onOpen(!open)}>
           {row(v, canOpen ? 'chevronDown' : undefined)}
         </button>
         {editing !== v.key && editBtn(v)}
@@ -534,13 +537,14 @@ function TextResults({ q, grams, have, onAh, onOwn }: { q: string; grams: number
  */
 function AddVariant({ k, label, have, grams, onAdded }: { k: string; label: string; have: string[]; grams: number; onAdded: (key: string) => void }) {
   const { say } = useApp();
-  const [q, setQ] = useState('');
+  // Without any product yet its own name is the best first search.
+  const [q, setQ] = useState(have.length ? '' : label);
   const [draft, setDraft] = useState<Draft | null>(null);
   const where = label.toLowerCase();
   const hid = `va-${k.replace(/[^\w-]/g, '_')}`;
   return (
     <div className="vadd">
-      <label className="vdrop-h" htmlFor={hid}>Zoek een ander product</label>
+      <label className="vdrop-h" htmlFor={hid}>{have.length ? 'Zoek een ander product' : 'Zoek het product of maak het zelf'}</label>
       <ProductSearchField id={hid} q={q} setQ={(v) => (setQ(v), setDraft(null))} onMake={() => setDraft(emptyDraft(q.trim()))} making={!!draft} />
       {draft ? (
         <ProductForm heading={<>Nieuw product bij {where}</>} initial={draft} grams={grams} submitLabel="Product toevoegen" onCancel={() => setDraft(null)}
@@ -686,7 +690,7 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
                 <li key={i.k}>
                   <button type="button" className="pick-r" onClick={() => pick(i.k, i.label, v?.key ?? null)}>
                     <Card ah={ahIdOf(shown.key)} title={shown.source === 'none' ? i.label : dName(shown)} m={shown.source === 'none' && adds ? null : entryMacros(e)} icon={adds ? 'plus' : 'chevronRight'} lean={adds}
-                      left={<>{fmtQ(e.grams!)} g{shown.source === 'none' ? ' · nog geen product' : (!adds || qp) && <SrcTag src={shown.source} edited={shown.edited} k={shown.key} />}</>} />
+                      left={<>{fmtQ(e.grams!)} g{shown.source === 'none' ? ' · nog geen waarden' : (!adds || qp) && <SrcTag src={shown.source} edited={shown.edited} k={shown.key} />}</>} />
                   </button>
                 </li>
               );
