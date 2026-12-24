@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { useCounter } from './lib/counter';
-import type { Tab } from './lib/route';
+import { TAB_LABEL, type Tab } from './lib/route';
 import { fuzzy } from './lib/search';
 import { useShop } from './lib/shop';
 import { Connect } from './screens/Connect';
@@ -10,22 +10,28 @@ import { Staples } from './screens/Staples';
 import { PlanPage, Suggesties } from './screens/Suggesties';
 import { Teller } from './screens/Teller';
 import { Week } from './screens/Week';
-import { useApp } from './state';
+import { tabScroll, useApp } from './state';
 import { Nested, PillTabs } from './ui/fx';
+import { DishDefs } from './ui/dish';
 import { Drawer, DrawerItem } from './ui/drawer';
 import { AhMenu } from './ui/ahmenu';
 import { I } from './ui/icons';
 import { NestPage } from './ui/parts';
 
 const TABS: { k: Tab; label: string; short?: string; icon: string; hint: string }[] = [
-  { k: 'teller', label: 'Caloriënteller', icon: 'voeding', hint: 'Calorieën en macro\'s' },
-  { k: 'kast', label: 'Keukenkast', icon: 'kast', hint: 'Wat je in huis hebt' },
-  { k: 'suggesties', label: 'Suggesties', icon: 'koken', hint: 'Recepten op wat je hebt' },
-  { k: 'week', label: 'Weekplanner', icon: 'week', hint: 'Je weekplan' },
-  { k: 'lijst', label: 'Boodschappenlijst', short: 'Boodschappen', icon: 'lijst', hint: 'Wat je nog moet halen' },
+  { k: 'teller', label: TAB_LABEL.teller, icon: 'voeding', hint: 'Calorieën en macro\'s' },
+  { k: 'kast', label: TAB_LABEL.kast, icon: 'kast', hint: 'Wat je in huis hebt' },
+  { k: 'suggesties', label: TAB_LABEL.suggesties, icon: 'koken', hint: 'Recepten op wat je hebt' },
+  { k: 'week', label: TAB_LABEL.week, icon: 'week', hint: 'Je weekplan' },
+  { k: 'lijst', label: TAB_LABEL.lijst, short: 'Boodschappen', icon: 'lijst', hint: 'Wat je nog moet halen' },
 ];
 /** The phone's tab bar keeps what you use every day; its menu has every page. */
 const BAR = TABS.filter((t) => t.k !== 'kast');
+
+/** The logo goes home, to today. */
+const Brand = ({ s, onHome }: { s: number; onHome: () => void }) => (
+  <button type="button" className="brand" aria-label="Foodplanner, naar de Caloriënteller van vandaag" onClick={onHome}><span className="brand-mark"><I n="koken" s={s} w={2.2} /></span>Foodplanner</button>
+);
 
 function Shell() {
   const { s, set, go, desktop, foods, undo } = useApp();
@@ -35,9 +41,13 @@ function Shell() {
   const tab = s.tab;
   const q = s.qs[tab] ?? '';
   const label = TABS.find((t) => t.k === tab)!.label;
+  const home = () => (go('teller'), set({ pg: {} }));
+  useLayoutEffect(() => void document.querySelector('.content')?.scrollTo({ top: tabScroll[tab] ?? 0 }), [tab]);
   const openSettings = () => set({ planFor: null, settings: true });
   const closeTop = () => (s.settings ? set({ settings: false }) : set({ planFor: null }));
   const plan = s.planFor && s.recipes.some((r) => r.id === s.planFor!.id) ? s.planFor : null;
+  // On a phone picking a day is one short choice: a sheet from below instead of a page.
+  const planSheet = !!plan && !desktop && !s.settings;
 
   // One search per screen that also points to hits on the other screens.
   const elsewhere = useMemo(() => {
@@ -76,7 +86,7 @@ function Shell() {
     <div className={desktop ? 'shell desk' : 'shell'}>
       {desktop && (
         <aside className="side">
-          <div className="brand"><span className="brand-mark"><I n="koken" s={18} w={2.2} /></span>Foodplanner</div>
+          <Brand s={18} onHome={home} />
           {nav}
           <div className="side-foot">
             <button type="button" className="icon-btn with-l" onClick={openSettings}><I n="gear" s={18} /><span className="ib-l">Instellingen</span></button>
@@ -88,19 +98,19 @@ function Shell() {
         {!desktop && (
           <div className="topbar">
             <button type="button" className="menu-btn" aria-label="Menu" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(true)}><I n="menu" s={22} w={2.2} /></button>
-            <span className="brand"><span className="brand-mark"><I n="koken" s={15} w={2.2} /></span>Foodplanner</span>
+            <Brand s={15} onHome={home} />
             {offline && <span className="topbar-a">{offline}</span>}
           </div>
         )}
         {tab !== 'suggesties' && also}
-        <Nested key={tab} pageKey={s.settings ? 'settings' : plan ? `plan-${plan.id}` : null} onBack={closeTop}
+        <Nested key={tab} pageKey={s.settings ? 'settings' : plan && !planSheet ? `plan-${plan.id}` : null} onBack={closeTop}
           page={s.settings ? (
             <NestPage back={label} onBack={() => set({ settings: false })} title="Instellingen" className="settings-page">
               <div className="sp-body">
                 <section><Settings /></section>
               </div>
             </NestPage>
-          ) : plan ? <PlanPage rid={plan.id} day={plan.day} back={plan.from ?? label} onClose={() => set({ planFor: null })} /> : null}>
+          ) : plan && !planSheet ? <PlanPage rid={plan.id} day={plan.day} back={plan.from ?? label} onClose={() => set({ planFor: null })} /> : null}>
           {tab === 'teller' && <Teller />}
           {tab === 'kast' && <Kast />}
           {tab === 'suggesties' && <Suggesties />}
@@ -120,6 +130,8 @@ function Shell() {
         </Drawer>
       )}
       {!desktop && <nav className="tabbar" aria-label="Hoofdmenu">{nav}</nav>}
+      {planSheet && <PlanPage key={plan.id} sheet rid={plan.id} day={plan.day} back="" onClose={() => set({ planFor: null })} />}
+      <DishDefs />
       <AhMenu />
       {s.toast && (
         // What you just did is on the screen already, so only the way back shows; a message without one is news.

@@ -5,6 +5,7 @@ import { consumeIngs, currentWeek, DEFAULT_MEAL, evalR, FILTERS, foodsOf, isMeal
 import { bindCounter, isoOf, setAvailability, thisWeek } from './lib/counter';
 import { listenNav, syncNav, type Pages } from './lib/nav';
 import { parseRoute, type Tab } from './lib/route';
+import { forgetAll } from './lib/keep';
 import { diff, incoming, isEmpty, outgoing, pick, rebase } from './lib/shared';
 import { loadRecipes, loadSaved, save, saveRecipes, type Saved } from './lib/storage';
 import { syncRecipes } from './lib/sync';
@@ -44,6 +45,7 @@ export interface State extends Saved {
   dinner: Record<string, string>;
   // Recipe opened in Suggesties. Lives in the URL, so every browser tab can show its own.
   open: string | null;
+  origin: Tab | null; // the screen that recipe was opened from, if not Suggesties
   qs: Partial<Record<Tab, string>>;
   meal: string;
   tags: string[];
@@ -68,6 +70,8 @@ type Patch = Partial<State> | ((s: State) => Partial<State>);
 const SYNC_DELAY_MS = 500;
 const SYNC_EVERY_MS = 30_000;
 const DESKTOP = '(min-width: 1024px)';
+/** How far each screen was scrolled when you left it. */
+export const tabScroll: Partial<Record<Tab, number>> = {};
 
 function useMedia(query: string) {
   const [on, setOn] = useState(() => window.matchMedia(query).matches);
@@ -103,6 +107,7 @@ function initial(): State {
     plan: {},
     dinner: {},
     open: route.id,
+    origin: null,
     qs: {},
     meal: DEFAULT_MEAL,
     tags: [],
@@ -486,21 +491,27 @@ function useAppState() {
 
   const go = useCallback(
     (tab: Tab, q?: string, waardes?: boolean) => {
+      const pane = document.querySelector('.content');
+      const from = ref.current;
+      // Back on a screen you find it as you left it; its own tab once more goes to its first page, at the top.
+      if (from.tab === tab) pane?.scrollTo({ top: 0 });
+      else if (!Object.entries(from.pg).some(([k, v]) => k !== 'day' && v != null) && !from.settings && !from.waardes && !from.planFor) tabScroll[from.tab] = pane?.scrollTop ?? 0;
       set((st) => ({
         tab,
+        origin: null,
         waardes: !!waardes,
         settings: false,
         planFor: null,
-        pg: {},
+        pg: st.tab === tab ? {} : { day: st.pg.day },
         qs: q !== undefined ? { ...st.qs, [tab]: q } : st.qs,
         open: tab !== 'suggesties' && !desktop ? null : st.open,
       }));
-      document.querySelector('.content')?.scrollTo({ top: 0 });
     },
     [set, desktop],
   );
 
   const logout = useCallback(() => {
+    forgetAll();
     set({ token: '', screen: 'connect', self: null, connectError: '', settings: false });
   }, [set]);
 

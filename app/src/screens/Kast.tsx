@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef } from 'react';
 import { baseDays, DAY_MS, DAYS_LONG, daysLeftN, shelfDays, status, TIERS, toggleIng, withDays, type Food, type Status } from '../lib/model';
-import { fuzzy } from '../lib/search';
+import { useKeep } from '../lib/keep';
+import { fuzzy, meant } from '../lib/search';
 import { useApp } from '../state';
 import { useReady, useUi } from '../ui/ctx';
-import { Menu, PillTabs, Reveal, SearchExpand, SkelRows, Toggle } from '../ui/fx';
+import { Btn, Menu, PillTabs, Reveal, SearchExpand, SkelRows, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
+import { fly, Unfold, useGlide } from '../ui/motion';
 import { Dot, Empty, Header } from '../ui/parts';
 
 const MONTHS = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
@@ -18,9 +20,10 @@ export function Kast() {
   const { q, setQ } = useUi();
   const ready = useReady(!s.loading);
   const hasCats = foods.some((f) => f.cat);
-  const [view, setView] = useState('alles');
-  const [sort, setSort] = useState(hasCats ? 'cat' : 'gebruik');
-  const [open, setOpen] = useState<string | null>(null);
+  const [view, setView] = useKeep('kast.view', 'alles');
+  const [picked, setSort] = useKeep<string | null>('kast.sort', null);
+  const sort = picked ?? (hasCats ? 'cat' : 'gebruik');
+  const [open, setOpen] = useKeep<string | null>('kast.open', null);
 
   const all = foods.map((f) => {
     const st = status(s, f.k);
@@ -48,10 +51,29 @@ export function Kast() {
     return cats.map((c) => [c, list.filter((i) => i.cat === c)] as const);
   }, [sort, list]);
 
-  const tap = (k: string, label: string) => {
+  const box = useRef<HTMLDivElement>(null);
+  useGlide(box);
+  const typo = q.trim() && !list.length ? meant(q, all.map((i) => i.label)) : null;
+  const other = q.trim() && !list.length ? all.some((i) => fuzzy(q, i.label, i.cat)) : false;
+  /** Something no recipe uses goes on the shopping list as it is typed. */
+  const toList = () => {
+    const name = q.trim();
+    const u = snap();
+    set((x) => {
+      const dismissed = { ...x.dismissed };
+      const bought = { ...x.bought };
+      delete dismissed[name.toLowerCase()];
+      delete bought[name.toLowerCase()];
+      return { added: { ...x.added, [name.toLowerCase()]: Date.now() }, dismissed, bought };
+    });
+    say(`${name} staat op je lijst`, u);
+    setQ('');
+  };
+  const tap = (k: string, label: string, from: Element | null) => {
     const before = status(s, k);
     const u = snap();
     set((st) => toggleIng(st, k));
+    if (before === 'altijd') fly(from, '[data-k="lijst"]');
     if (before === 'altijd') say(`${label} is op en staat op je lijst`, u);
   };
   const setLife = (k: string, days: number) =>
@@ -116,10 +138,16 @@ export function Kast() {
           <Empty
             icon="kast"
             title={q ? `Niets gevonden voor “${q}”` : foods.length ? 'Niets in deze weergave' : 'Nog geen ingrediënten'}
-            text="De lijst komt uit de ingrediënten van je recepten in Mealie. Tikfouten en meervouden worden begrepen."
+            text={!foods.length ? 'De lijst komt uit de ingrediënten van je recepten in Mealie.' : other ? 'Het staat wel in je keukenkast, maar niet in deze weergave.' : typo ? 'Misschien een tikfout?' : q ? 'Dit zit niet in een van je recepten. Je kunt het wel op je lijst zetten.' : 'Vink iets aan bij Alles, dan verschijnt het hier.'}
+            action={!foods.length ? undefined
+              : other || !q ? <Btn variant="ghost" onClick={() => setView('alles')}>Toon alles</Btn>
+              : typo ? <Btn variant="ghost" icon="search" onClick={() => setQ(typo)}>Zoek op {typo}</Btn>
+              : <Btn variant="ghost" icon="plus" onClick={toList}>Zet {q.trim()} op je lijst</Btn>}
           />
         ) : (
-          groups.map(([cat, items]) => (
+          <div ref={box} className="glide-box">
+          {(q || view !== 'alles') && <p className="count" role="status"><b>{list.length}</b> van {all.length} ingrediënten<button type="button" className="link" onClick={() => (setQ(''), setView('alles'))}>Alles tonen</button></p>}
+          {groups.map(([cat, items]) => (
             <section key={cat || 'all'} className="kgroup">
               {cat && <h2 className="ghead">{cat}<span>{items.filter((i) => i.st === 'have' || i.st === 'altijd').length} van {items.length}</span></h2>}
               <ul className="klist">
@@ -133,7 +161,7 @@ export function Kast() {
                     n={i.n}
                     open={open === i.k}
                     onOpen={(o) => setOpen(o ? i.k : null)}
-                    onTap={() => tap(i.k, i.label)}
+                    onTap={(from) => tap(i.k, i.label, from)}
                     onLife={(d) => setLife(i.k, d)}
                     onStaple={(on) => {
                       const u = snap();
@@ -144,7 +172,8 @@ export function Kast() {
                 ))}
               </ul>
             </section>
-          ))
+          ))}
+          </div>
         )}
       </Reveal>
       <p className="help">Tik een ingrediënt om het aan of uit te vinken. Met de knop rechts kies je hoe lang het meestal in huis blijft, of zet je het bij Meestal in huis.</p>
@@ -154,7 +183,7 @@ export function Kast() {
 
 function KRow({ k, label, st, left, n, open, onOpen, onTap, onLife, onStaple }: {
   k: string; label: string; st: Status; left: number; n: number; open: boolean;
-  onOpen: (o: boolean) => void; onTap: () => void; onLife: (d: number) => void; onStaple: (on: boolean) => void;
+  onOpen: (o: boolean) => void; onTap: (from: Element | null) => void; onLife: (d: number) => void; onStaple: (on: boolean) => void;
 }) {
   const { s } = useApp();
   const days = baseDays(s, k);
@@ -167,9 +196,9 @@ function KRow({ k, label, st, left, n, open, onOpen, onTap, onLife, onStaple }: 
     : `In ${n} ${n === 1 ? 'recept' : 'recepten'}`;
   const until = new Date(Date.now() + days * DAY_MS);
   return (
-    <li className={`krow ${open ? 'open' : ''} st-${st}`}>
+    <li data-g={k} className={`krow ${open ? 'open' : ''} st-${st}`}>
       <div className="krow-main">
-        <button type="button" className="krow-tap" aria-pressed={st === 'have' || st === 'altijd'} onClick={onTap}>
+        <button type="button" className="krow-tap" aria-pressed={st === 'have' || st === 'altijd'} onClick={(e) => onTap(e.currentTarget.querySelector('.dot'))}>
           <Dot st={st} />
           <span className="krow-t">
             <span className="krow-l">{label}</span>
@@ -181,7 +210,7 @@ function KRow({ k, label, st, left, n, open, onOpen, onTap, onLife, onStaple }: 
           <I n="chevronDown" s={16} w={2.4} />
         </button>
       </div>
-      {open && (
+      <Unfold open={open}>
         <div className="krow-panel">
           {!staple && (
             <>
@@ -196,7 +225,7 @@ function KRow({ k, label, st, left, n, open, onOpen, onTap, onLife, onStaple }: 
               />
               <div className="kp-step">
                 <button type="button" className="icon-btn with-l" onClick={() => onLife(Math.max(1, days - 1))}><I n="minus" s={16} /><span className="ib-l">Dag korter</span></button>
-                <b>{days} dagen</b>
+                <b>{days} d</b>
                 <button type="button" className="icon-btn with-l" onClick={() => onLife(Math.min(60, days + 1))}><I n="plus" s={16} /><span className="ib-l">Dag langer</span></button>
               </div>
               <p className="kp-preview" aria-live="polite">
@@ -213,7 +242,7 @@ function KRow({ k, label, st, left, n, open, onOpen, onTap, onLife, onStaple }: 
             onChange={onStaple}
           />
         </div>
-      )}
+      </Unfold>
     </li>
   );
 }

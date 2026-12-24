@@ -1,5 +1,13 @@
 export type Tab = 'teller' | 'kast' | 'suggesties' | 'week' | 'lijst';
 
+export const TAB_LABEL: Record<Tab, string> = {
+  teller: 'Caloriënteller',
+  kast: 'Keukenkast',
+  suggesties: 'Suggesties',
+  week: 'Weekplanner',
+  lijst: 'Boodschappenlijst',
+};
+
 export interface Route {
   tab: Tab;
   id: string | null;

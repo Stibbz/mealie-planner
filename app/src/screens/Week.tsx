@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useShop } from '../lib/shop';
 import { DAYS, DAYS_LONG, weekRange } from '../lib/model';
-import { fuzzy } from '../lib/search';
+import { recents } from '../lib/keep';
+import { fuzzy, meant } from '../lib/search';
 import { useApp, type Plan } from '../state';
 import { useUi } from '../ui/ctx';
-import { HoldButton, Nested, reduced, SearchExpand, SwipeRow } from '../ui/fx';
+import { Btn, HoldButton, Nested, reduced, SearchExpand, SwipeRow } from '../ui/fx';
 import { I } from '../ui/icons';
+import { fly, MainBar } from '../ui/motion';
 import { Header, NestPage, Photo } from '../ui/parts';
 import { pctOf, useToday } from './Suggesties';
 
@@ -130,6 +132,17 @@ export function Week() {
     .slice(0, 6);
   const shopN = useShop().open.length;
   const free = week.filter((_, i) => i >= t && !s.plan[i]).length;
+  const next = week.findIndex((_, i) => i >= t && !s.plan[i]);
+  const mainBtn = next >= 0 && pick == null && <Btn variant="primary" icon="plus" full onClick={() => setPick(next)}>Recept kiezen voor {next === t ? 'vandaag' : DAYS_LONG[next]}</Btn>;
+  /** Alt and an arrow moves a recipe a day, for who can't drag. */
+  const nudge = (ev: React.KeyboardEvent, rid: string, i: number) => {
+    const d = ev.key === 'ArrowDown' || ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowUp' || ev.key === 'ArrowLeft' ? -1 : 0;
+    if (!ev.altKey || !d) return;
+    ev.preventDefault();
+    if (i + d < t || i + d > 6) return;
+    drop(rid, i, i + d);
+    setTimeout(() => document.querySelector<HTMLElement>(`[data-day="${i + d}"] .wrec`)?.focus(), 30);
+  };
   const dragged = drag ? byId.get(drag.rid) : undefined;
 
   const page = pick != null ? <PickRecipe day={pick} onClose={() => setPick(null)} /> : null;
@@ -143,7 +156,9 @@ export function Week() {
             <span className="ib-l">Boodschappen · {shopN}</span>
           </button>
         )}
+        {desktop && mainBtn}
       </Header>
+      {!desktop && mainBtn && <MainBar>{mainBtn}</MainBar>}
       {desktop && <section className="ideas" aria-label="Ideeën">
         <div className="ideas-h">
           <h2>Ideeën voor deze week</h2>
@@ -169,7 +184,7 @@ export function Week() {
           const past = i < t;
           const over = drag?.over === i && !past;
           const rec = r && (
-            <button type="button" className={`wrec ${drag?.rid === r.id ? 'lifted' : ''}`} onPointerDown={(ev) => !past && begin(ev, r.id, i)} onClick={() => (go('suggesties'), openRecipe(r.id))}>
+            <button type="button" className={`wrec ${drag?.rid === r.id ? 'lifted' : ''}`} onPointerDown={(ev) => !past && begin(ev, r.id, i)} aria-keyshortcuts={past ? undefined : 'Alt+ArrowUp Alt+ArrowDown'} onKeyDown={(ev) => !past && nudge(ev, r.id, i)} onClick={() => openRecipe(r.id, 'week')}>
               <Photo r={r} h={desktop ? 84 : 48} />
               <span className="wrec-t">
                 <span className="wrec-l">{r.t}</span>
@@ -209,7 +224,7 @@ export function Week() {
         })}
       </ol>
       <p className="help">{desktop
-        ? 'Sleep een idee of een gepland recept naar een andere dag; staat er al iets, dan wisselen ze. Weghalen doe je door de knop vast te houden.'
+        ? 'Sleep een idee of een gepland recept naar een andere dag; staat er al iets, dan wisselen ze. Met het toetsenbord: Alt en een pijltje. Weghalen doe je door de knop vast te houden of twee keer te tikken.'
         : 'Houd een recept vast en sleep het naar een andere dag; staat er al iets, dan wisselen ze. Schuif het naar links om Weghalen te tonen.'}</p>
       {drag && dragged && (
         <div ref={ghost} className="ghost" style={{ left: drag.x, top: drag.y }} aria-hidden="true">
@@ -225,17 +240,26 @@ export function Week() {
 function PickRecipe({ day, onClose }: { day: number; onClose: () => void }) {
   const { s, evalR, week } = useApp();
   const drop = useDrop();
+  const { byId } = useApp();
   const [q, setQ] = useState('');
   const list = s.recipes.filter((r) => fuzzy(q, r.t, r.tags.join(' '), ...r.ings.map((i) => i.label)))
     .map((r) => ({ r, e: evalR(r) }))
     .sort((a, b) => a.e.missing.length - b.e.missing.length || pctOf(b.e) - pctOf(a.e));
+  const last = q.trim() ? [] : recents().filter((id) => byId.has(id) && s.plan[day]?.recipeId !== id).slice(0, 3);
+  const choose = (id: string, from: Element) => (fly(from, `[data-day="${day}"]`, id), drop(id, null, day), onClose());
+  const typo = q.trim() && !list.length ? meant(q, s.recipes.flatMap((r) => [...r.t.split(/[\s-]+/), ...r.ings.map((i) => i.label)])) : null;
   return (
     <NestPage back="Weekplanner" onBack={onClose} title={`Recept voor ${DAYS_LONG[day]}`} sub={`${week[day].date} · eerst wat je met je keukenkast kunt maken`}
       actions={<SearchExpand value={q} onChange={setQ} placeholder="Zoek recept of ingrediënt" />} className="pick-page">
+      {last.length > 0 && <>
+        <h2 className="as-h pick-h">Laatst bekeken</h2>
+        <div className="chips pick-rec">{last.map((id) => <button key={id} type="button" className="chip" onClick={(ev) => choose(id, ev.currentTarget)}><Photo r={byId.get(id)!} h={28} />{byId.get(id)!.t}</button>)}</div>
+        <h2 className="as-h pick-h">Alle recepten</h2>
+      </>}
       <ul className="pick pick-grid">
         {list.map(({ r, e }) => (
           <li key={r.id}>
-            <button type="button" className="pick-r" onClick={() => (drop(r.id, null, day), onClose())}>
+            <button type="button" className="pick-r" onClick={(ev) => choose(r.id, ev.currentTarget.querySelector('.photo')!)}>
               <Photo r={r} h={44} />
               <span className="pick-t">
                 <span>{r.t}</span>
@@ -245,7 +269,7 @@ function PickRecipe({ day, onClose }: { day: number; onClose: () => void }) {
             </button>
           </li>
         ))}
-        {!list.length && <li className="meta">Geen recept gevonden voor “{q}”.</li>}
+        {!list.length && <li className="meta">Geen recept gevonden voor “{q}”.{typo && <> Bedoel je <button type="button" className="link" onClick={() => setQ(typo)}>{typo.toLowerCase()}</button>?</>}</li>}
       </ul>
     </NestPage>
   );

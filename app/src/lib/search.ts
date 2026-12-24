@@ -44,3 +44,27 @@ export function fuzzy(q: string, ...hay: (string | undefined | null)[]) {
     );
   });
 }
+
+/** Edits between two words (Levenshtein). */
+function dist(a: string, b: string) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+/** For a search without results: the nearest word you may have meant, or null. */
+export function meant(q: string, words: string[]): string | null {
+  const w = norm(q).trim();
+  if (w.length < 3) return null;
+  let best: string | null = null;
+  let least = Math.max(2, Math.floor(w.length * 0.45)) + 1;
+  for (const x of new Set(words)) {
+    if (x.length < 4) continue;
+    const d = dist(w, norm(x).trim());
+    if (d > 0 && d < least) (least = d), (best = x);
+  }
+  return best;
+}

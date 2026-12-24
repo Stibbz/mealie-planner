@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import type { M } from '../lib/counter';
 
-export const COL = { c: '#8fb8f0', p: '#f2a93b', f: '#e58fb4' } as const;
+export const COL = { c: '#8fb8f0', p: '#5cc9b4', f: '#e58fb4' } as const;
 export const NAME = { c: 'Koolhydraten', p: 'Eiwitten', f: 'Vetten' } as const;
 export type K = keyof typeof COL;
 const ORDER: K[] = ['c', 'p', 'f'];

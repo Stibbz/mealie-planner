@@ -5,12 +5,14 @@ import {
   useCounter, type Entry, type M, type MealKey,
 } from '../lib/counter';
 import { DAYS, DAYS_LONG, daysLeftN, evalR, fmtQty, inHuis, status, toggleIng, type Pantry, type Recipe } from '../lib/model';
+import { draft, keepDraft } from '../lib/keep';
 import { fuzzy } from '../lib/search';
 import { roomFor, suggest } from '../lib/suggest';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
 import { Btn, HoldButton, Nested, PillTabs, reduced, SwipeRow } from '../ui/fx';
 import { I } from '../ui/icons';
+import { DraftNote, fly, MainBar, useGlide } from '../ui/motion';
 import { Dot, Empty, Header, NestPage } from '../ui/parts';
 import { COL, HalfWheel, MacroBars, MacroKey, MacroLine, NAME } from '../ui/wheel';
 import { Card, MakeRow, ProductPicker, SearchInput, VariantPick } from './Products';
@@ -168,6 +170,12 @@ export function Teller() {
     : meal ? <MealPage day={day} meal={meal} onBack={back} />
     : null;
 
+  // The meal you are most likely here for: by the clock today, else the first one still empty.
+  const h = new Date().getHours();
+  const now = day === todayIso() ? (h < 11 ? 'Ontbijt' : h < 15 ? 'Lunch' : h < 21 ? 'Diner' : 'Tussendoortjes') : null;
+  const next = MEAL_LIST.find((x) => (now ? x.label === now : !d[x.k].length)) ?? MEAL_LIST[2];
+  const mainBtn = pageKey == null && <Btn variant="primary" icon="plus" full onClick={() => setPg({ meal: next.k })}>{next.label} {d[next.k].length ? 'aanvullen' : 'invullen'}</Btn>;
+
   if (!c.available)
     return (
       <div className="screen teller">
@@ -186,7 +194,9 @@ export function Teller() {
               <span className="ib-l">Voedingswaardes</span>
             </button>
           )}
+          {desktop && mainBtn}
         </Header>
+        {!desktop && mainBtn && <MainBar>{mainBtn}</MainBar>}
         <div className="sticky-sub">
           <PillTabs label="Dag" role="radiogroup" className="pills-days" value={day} onChange={setDay}
             items={days.map((dt, i) => ({ k: isos[i], label: `${DAYS[i]} ${dt.getDate()}`, dot: MEAL_LIST.some((x) => c.days[isos[i]]?.[x.k]?.length) ? 'heeft maaltijden' : undefined }))} />
@@ -249,12 +259,15 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
   const list = c.days[day]?.[meal] ?? [];
   const mm = mealMacros(list);
   const tg = c.targets;
+  const box = useRef<HTMLUListElement>(null);
+  useGlide(box);
   const remove = (e: Entry) => {
     dropEntry(day, meal, e.id);
     say(`${nameOf(e)} is weg uit ${ml.label.toLowerCase()}`, { run: () => putEntry(day, meal, e, false) });
   };
   return (
-    <NestPage back="Caloriënteller" onBack={onBack} title={ml.label} sub={`${dayName(day)} ${fmtDate(dateOf(day))}`} className="meal-page">
+    <NestPage back="Caloriënteller" onBack={onBack} title={ml.label} sub={`${dayName(day)} ${fmtDate(dateOf(day))}`} className="meal-page"
+      foot={<Btn variant="primary" icon="plus" full onClick={() => setPg({ adding: meal })}>Eten toevoegen</Btn>}>
       {list.length > 0 && (
         <section className="mp-sum" aria-label="Samen">
           <p className="mp-k"><b>{kc(mm.kcal)}</b> kcal <span>{Math.round((mm.kcal / (tg.kcal || 1)) * 100)}% van je dag</span></p>
@@ -272,7 +285,7 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
         </section>
       )}
       {list.length > 0 && (
-        <ul className="mlist2 mp-list">
+        <ul className="mlist2 mp-list" ref={box}>
           {list.map((e) => {
             const m = entryMacros(e);
             const r = e.rid ? recipeOf(e.rid) : undefined;
@@ -280,7 +293,7 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
             // Days that have passed don't need groceries any more.
             const miss = day < todayIso() ? 0 : e.k ? Number(!inHuis(s, e.k)) : r ? evalR(s, r).missing.length : 0;
             return (
-              <li key={e.id}>
+              <li key={e.id} data-g={e.id}>
                 <SwipeRow desktop={desktop} label={nameOf(e)} onRemove={() => remove(e)} right={e.k && miss ? { label: 'In huis', icon: 'kast', run: () => tick(e.k!, nameOf(e)) } : undefined}>
                   {(del: ReactNode) => {
                     const open = () => setPg({ editing: { meal, e } });
@@ -303,8 +316,7 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
           })}
         </ul>
       )}
-      {!list.length && <p className="meta mp-none">Nog niets gepland.</p>}
-      <div className="mp-add"><Btn variant="primary" icon="plus" full onClick={() => setPg({ adding: meal })}>Toevoegen</Btn></div>
+      {!list.length && <p className="meta mp-none">{day >= todayIso() ? 'Nog niets gepland. Kies iets uit de suggesties of voeg zelf iets toe.' : 'Niets ingevuld. Je kunt dit nog aanvullen.'}</p>}
       {day >= todayIso() && <Suggestions day={day} meal={meal} />}
       {(list.length > 1 || list.some((e) => e.k)) && (
         <button type="button" className="mp-as" onClick={() => setPg({ saving: meal })}><I n="copy" s={15} w={2.2} />Als recept bewaren</button>
@@ -358,7 +370,8 @@ function Suggestions({ day, meal }: { day: string; meal: MealKey }) {
       <ul className="pick">
         {picks.map(({ item, m }) => (
           <li key={item.id}>
-            <button type="button" className="pick-r" aria-label={`${item.name} toevoegen`} onClick={() => {
+            <button type="button" className="pick-r" aria-label={`${item.name} toevoegen`} onClick={(ev) => {
+              fly(ev.currentTarget.querySelector('.card-b > svg'), () => [...document.querySelectorAll('.mp-list > li')].pop(), item.e.rid);
               const e = { ...item.e, id: newId() };
               putEntry(day, meal, e, false);
               say(`${item.name} staat bij ${ml.label.toLowerCase()} · ${kc(m.kcal)} kcal`, { run: () => dropEntry(day, meal, e.id) });
@@ -502,7 +515,7 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
       foot={<>
         <Foot problem={tried ? problem : ''} label={chosen.length ? 'Per portie' : 'Nog geen ingrediënten'} m={chosen.length ? { kcal: m.kcal / made, c: m.c / made, p: m.p / made, f: m.f / made } : undefined} />
         <Btn variant="ghost" onClick={onBack}>Annuleren</Btn>
-        <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Bewaren</Btn>
+        <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Recept bewaren</Btn>
       </>}>
       <div className="cp-main">
         <div className={`field cp-name ${tried && nameErr ? 'bad' : ''}`}>
@@ -557,14 +570,23 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
   const { s, say } = useApp();
   const c = useCounter();
   const ml = MEAL_LIST.find((x) => x.k === meal)!;
-  const [name, setName] = useState(name0);
-  const [made, setMade] = useState(1);
-  const [eaten, setEaten] = useState(1);
-  const [ings, setIngs] = useState<{ k: string; label: string; raw: string }[]>([]);
-  const [vars, setVars] = useState<Record<string, string>>({});
+  // What you had filled in when you left this page without saving.
+  const dk = `compose-${meal}`;
+  type ComposeDraft = { name: string; made: number; eaten: number; ings: { k: string; label: string; raw: string }[]; vars: Record<string, string> };
+  const [saved] = useState(() => { const x = draft<ComposeDraft>(dk); return x && (!name0 || x.name === name0) ? x : undefined; });
+  const [note, setNote] = useState(!!saved);
+  const [name, setName] = useState(saved?.name ?? name0);
+  const [made, setMade] = useState(saved?.made ?? 1);
+  const [eaten, setEaten] = useState(saved?.eaten ?? 1);
+  const [ings, setIngs] = useState<ComposeDraft['ings']>(saved?.ings ?? []);
+  const [vars, setVars] = useState<Record<string, string>>(saved?.vars ?? {});
+  useEffect(() => { if (name !== name0 || ings.length) keepDraft(dk, { name, made, eaten, ings, vars } satisfies ComposeDraft); }, [name, made, eaten, ings, vars]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => void ensureInfo(saved?.ings ?? []), [saved]);
+  const [touched, setTouched] = useState(false);
   const [openK, setOpenK] = useState<string | null>(null);
   const [badPor, setBadPor] = useState(false);
   const [tried, setTried] = useState(false);
+  const showName = tried || touched;
   const [taken, setTaken] = useState('');
   const [busy, setBusy] = useState(false);
   const qn = (raw: string) => { const n = Number(raw.replace(',', '.')); return raw.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : null; };
@@ -605,6 +627,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
     }
     const variants = Object.fromEntries(ings.map((i) => [i.k, vars[i.k] ?? pickVariant(i.k).key]).filter(([, v]) => v));
     const e: Entry = { id: newId(), rid: own.id, made, eaten, amounts: Object.fromEntries(own.ings.map((i) => [i.k, i.q])), variants };
+    keepDraft(dk, undefined);
     putEntry(day, meal, e);
     say(`${own.name} bewaard en bij ${ml.label.toLowerCase()} gezet`, { run: () => dropEntry(day, meal, e.id) });
     onDone();
@@ -613,14 +636,15 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
     <NestPage back={back} onBack={onBack} title={name.trim() || 'Nieuw recept'} sub={`${OWN_TAG} · komt bij ${ml.label.toLowerCase()}`} className="entry-page compose-page"
       foot={<>
         <Foot problem={tried ? problem : ''} label={ings.length ? `${fmtP(eaten)} ${eaten === 1 ? 'portie' : 'porties'} bij ${ml.label.toLowerCase()}` : 'Nog geen ingrediënten'} m={ings.length ? m : undefined} />
-        <Btn variant="ghost" onClick={onBack}>Annuleren</Btn>
-        <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Bewaren</Btn>
+        <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
+        <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Recept bewaren</Btn>
       </>}>
       <div className="cp-main">
-        <div className={`field cp-name ${tried && nameErr ? 'bad' : ''}`}>
+        {note && <DraftNote onReset={() => { keepDraft(dk, undefined); setNote(false); setName(name0); setIngs([]); setVars({}); setMade(1); setEaten(1); }} />}
+        <div className={`field cp-name ${showName && nameErr ? 'bad' : ''}`}>
           <label htmlFor="cp-name">Naam</label>
-          <input id="cp-name" value={name} placeholder="Bijvoorbeeld Kwark met banaan" aria-invalid={tried && !!nameErr} onChange={(ev) => setName(ev.target.value)} autoFocus={!name0} />
-          <span className="field-msg err">{tried ? nameErr : ''}</span>
+          <input id="cp-name" value={name} placeholder="Bijvoorbeeld Kwark met banaan" aria-invalid={showName && !!nameErr} onBlur={() => setTouched(true)} onChange={(ev) => setName(ev.target.value)} autoFocus={!name0} />
+          <span className="field-msg err">{showName ? nameErr : ''}</span>
         </div>
         <section>
           <h3 className="as-h">Ingrediënten {ings.length > 0 && <span className="as-n">voor {made} {made === 1 ? 'portie' : 'porties'}</span>}</h3>
@@ -655,7 +679,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
         </section>
         <section>
           <h3 className="as-h">Porties</h3>
-          <Portions eaten={eaten} made={made} onEaten={setEaten} onMade={setMade} onBad={setBadPor} />
+          <Portions key={String(note)} eaten={eaten} made={made} onEaten={setEaten} onMade={setMade} onBad={setBadPor} />
         </section>
       </div>
     </NestPage>
@@ -665,8 +689,14 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
 function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; meal: MealKey; entry: Entry; back: string; onBack: () => void; onDone: () => void }) {
   const { say } = useApp();
   const c = useCounter();
-  const [e, setE] = useState<Entry>(() => JSON.parse(JSON.stringify(entry)));
   const isNew = !(c.days[day]?.[meal] ?? []).some((x) => x.id === entry.id);
+  const dk = isNew ? `new-${day}-${meal}-${entry.k ?? entry.rid}` : `edit-${entry.id}`;
+  const [saved] = useState(() => draft<Entry>(dk));
+  const [note, setNote] = useState(!!saved);
+  const [e, setE] = useState<Entry>(() => (saved ? { ...saved, id: entry.id } : JSON.parse(JSON.stringify(entry))));
+  // What this page starts with; only what you change yourself is worth remembering.
+  const start = useRef(entry);
+  useEffect(() => keepDraft(dk, JSON.stringify(e) === JSON.stringify(start.current) ? undefined : e), [e]); // eslint-disable-line react-hooks/exhaustive-deps
   const m = useMemo(() => entryMacros(e), [e, c]);
   const r = e.rid ? recipeOf(e.rid) ?? null : null;
   const [raw, setRaw] = useState<Record<string, string>>({});
@@ -682,7 +712,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
   const serving = servingOf(vkey);
   useEffect(() => {
     let live = true;
-    void ensureServing(vkey).then((g) => live && g && isNew && setE((x) => (x.k && x.grams === 100 && !Object.keys(rawRef.current).length ? { ...x, grams: g } : x)));
+    void ensureServing(vkey).then((g) => live && g && isNew && setE((x) => (x.k && x.grams === 100 && !Object.keys(rawRef.current).length ? (start.current = { ...x, grams: g }) : x)));
     return () => void (live = false);
   }, [vkey]); // eslint-disable-line react-hooks/exhaustive-deps
   const setAmt = (k: string, v: string) => {
@@ -704,6 +734,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
       const v = pickVariant(k, variants[k]).key;
       if (v) variants[k] = v;
     }
+    keepDraft(dk, undefined);
     const prev = c.days[day]?.[meal].find((x) => x.id === e.id);
     putEntry(day, meal, { ...e, variants });
     say(isNew ? `${name} toegevoegd` : 'Opgeslagen; volgende keer gebruiken we dit weer', {
@@ -723,12 +754,13 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
     <NestPage back={back} onBack={onBack} title={name} sub={`${ml.label} · ${dayName(day, false)} ${fmtDate(dateOf(day))}${isNew ? ' · nieuw' : ''}`} className="entry-page"
       foot={<>
         <Foot label={portion(e)} m={m} />
-        <Btn variant="ghost" onClick={onBack}>Annuleren</Btn>
-        <Btn variant="primary" icon="check" full disabled={bad || badPor} onClick={save}>{isNew ? `Bij ${ml.label.toLowerCase()} zetten` : 'Opslaan'}</Btn>
+        <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
+        <Btn variant="primary" icon="check" full disabled={bad || badPor} onClick={save}>{isNew ? `Bij ${ml.label.toLowerCase()} zetten` : 'Wijzigingen bewaren'}</Btn>
       </>}>
       <div className="ep-cols">
+        {note && <DraftNote onReset={() => { setNote(false); setRaw({}); setE(JSON.parse(JSON.stringify(entry))); }} />}
         {r && (
-          <Portions eaten={e.eaten ?? 1} made={e.made ?? 1} onEaten={(n) => setE((x) => ({ ...x, eaten: n }))} onMade={(n) => setE((x) => ({ ...x, made: n }))} onBad={setBadPor} />
+          <Portions key={String(note)} eaten={e.eaten ?? 1} made={e.made ?? 1} onEaten={(n) => setE((x) => ({ ...x, eaten: n }))} onMade={(n) => setE((x) => ({ ...x, made: n }))} onBad={setBadPor} />
         )}
         {stock.length > 0 && <Stock items={stock} />}
         <section className="ep-main">
@@ -798,7 +830,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
 
 const MAC = [
   { k: 'c', label: 'Koolhydraten', per: 4, col: '#8fb8f0' },
-  { k: 'p', label: 'Eiwitten', per: 4, col: '#f2a93b' },
+  { k: 'p', label: 'Eiwitten', per: 4, col: COL.p },
   { k: 'f', label: 'Vetten', per: 9, col: '#e58fb4' },
 ] as const;
 type MK = (typeof MAC)[number]['k'];

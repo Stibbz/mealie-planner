@@ -22,13 +22,15 @@ export interface Pages {
 export interface Nav {
   tab: Tab;
   open: string | null;
+  /** The screen a recipe was opened from, when that is not Suggesties. */
+  origin: Tab | null;
   waardes: boolean;
   settings: boolean;
   planFor: { id: string; day?: number; from?: string } | null;
   pg: Pages;
 }
 
-const navOf = (s: Nav): Nav => ({ tab: s.tab, open: s.tab === 'suggesties' ? s.open : null, waardes: s.waardes, settings: s.settings, planFor: s.planFor, pg: s.pg });
+const navOf = (s: Nav): Nav => ({ tab: s.tab, open: s.tab === 'suggesties' ? s.open : null, origin: s.tab === 'suggesties' && s.open ? s.origin : null, waardes: s.waardes, settings: s.settings, planFor: s.planFor, pg: s.pg });
 const keyOf = ({ pg, ...n }: Nav) => JSON.stringify([n.tab, n.open, n.waardes, n.settings, n.planFor, pg.goal, pg.meal, pg.saving, pg.adding, pg.composing, pg.editing && [pg.editing.meal, pg.editing.e.id], pg.pick, pg.food]);
 const pane = () => document.querySelector<HTMLElement>('.content');
 
@@ -64,6 +66,13 @@ export function syncNav(state: Nav) {
   stack[at] = { key, tab: nav.tab };
   for (let i = at + 1; stack[i]; i++) delete stack[i];
   window.history.pushState({ i: at, nav }, '', path);
+}
+
+/** Back to the screen you came from, if the step before this one is on that screen. */
+export function backTo(tab: Tab) {
+  if (at === null || stack[at - 1]?.tab !== tab) return false;
+  window.history.back();
+  return true;
 }
 
 /** Steps taken outside the app: edge swipes, the browser's buttons. */

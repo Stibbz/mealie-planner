@@ -13,6 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal } from 'react-dom';
 import { navInstant } from '../lib/nav';
 import { I, type IconName } from './icons';
+import { useSheetDrag } from './motion';
 
 export const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const finePointer = () => typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -50,8 +51,8 @@ export function PillTabs({ items, value, onChange, vertical = false, label, clas
     prev.current = value;
   }, [value]);
   // The leading edge moves first, the trailing edge catches up.
-  const lead = 'cubic-bezier(.3,.9,.3,1) .26s';
-  const lag = 'cubic-bezier(.5,0,.2,1) .34s .07s';
+  const lead = 'cubic-bezier(.3,.9,.3,1) .2s';
+  const lag = 'cubic-bezier(.5,0,.2,1) .25s .05s';
   const [s1, s2] = vertical ? ['top', 'bottom'] : ['left', 'right'];
   const style = box
     ? {
@@ -130,6 +131,9 @@ export function HoldButton({ label, onConfirm, ms = 900, icon = 'trash', compact
 }) {
   const [p, setP] = useState(0);
   const [holding, setHolding] = useState(false);
+  /** After a short tap or Enter: the next one confirms, for who can't hold. */
+  const [ask, setAsk] = useState(false);
+  useEffect(() => { if (!ask) return; const t = setTimeout(() => setAsk(false), 4000); return () => clearTimeout(t); }, [ask]);
   const raf = useRef(0);
   const start = useRef(0);
   const done = useRef(false);
@@ -157,14 +161,24 @@ export function HoldButton({ label, onConfirm, ms = 900, icon = 'trash', compact
   const up = () => {
     cancelAnimationFrame(raf.current);
     setHolding(false);
+    if (!done.current && start.current && performance.now() - start.current < 300) {
+      if (ask) {
+        done.current = true;
+        setAsk(false);
+        setP(0);
+        // After the tap's own click, which would otherwise land on whatever comes in this button's place.
+        setTimeout(onConfirm, 60);
+      } else setAsk(true);
+    }
+    start.current = 0;
     if (!done.current) setP(0); // drains back through the CSS transition
   };
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
   return (
     <button
       type="button"
-      className={`hold ${compact ? 'hold-c' : ''} ${holding ? 'is-holding' : ''} ${className}`}
-      aria-label={`${aria ?? label}: houd vast om te bevestigen`}
+      className={`hold ${compact ? 'hold-c' : ''} ${holding ? 'is-holding' : ''} ${ask ? 'is-ask' : ''} ${className}`}
+      aria-label={ask ? `${aria ?? label}: tik nog eens om te bevestigen` : `${aria ?? label}: houd vast of tik twee keer om te bevestigen`}
       title={compact ? `${label}: houd vast` : undefined}
       tabIndex={tabIndex}
       onPointerDown={(e) => ((touch.current = true), e.currentTarget.setPointerCapture(e.pointerId), down())}
@@ -176,7 +190,8 @@ export function HoldButton({ label, onConfirm, ms = 900, icon = 'trash', compact
     >
       <span className="hold-fill" style={{ transform: `scaleX(${p})`, transition: holding ? 'none' : 'transform .45s cubic-bezier(.3,.7,.3,1)' }} />
       <I n={icon} s={iconSize} />
-      <span className="hold-l">{holding ? holdText : label}</span>
+      <span className="hold-l">{holding ? holdText : ask ? 'Tik nog eens' : label}</span>
+      {ask && <span className="sr" role="status">Tik nog eens om te bevestigen</span>}
     </button>
   );
 }
@@ -374,7 +389,7 @@ export function Reveal({ ready, skeleton, children, label }: { ready: boolean; s
     if (phase === 'wait') {
       if (reduced()) return setPhase('done');
       setPhase('sweep');
-      const t = setTimeout(() => setPhase('done'), 900);
+      const t = setTimeout(() => setPhase('done'), 320);
       return () => clearTimeout(t);
     }
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -425,8 +440,13 @@ export function Heart({ on, onToggle, label = ['Favoriet', 'Favoriet maken'] }: 
 }
 
 /* ── Sheet / dialog ─────────────────────────────────────────── */
-export function Sheet({ label, onClose, children, foot }: { label: string; onClose: () => void; children: ReactNode; foot?: ReactNode }) {
+export function Sheet({ label, onClose: done, children, foot }: { label: string; onClose: () => void; children: ReactNode; foot?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [out, setOut] = useState(false);
+  const fin = useRef(done);
+  fin.current = done;
+  const onClose = useCallback(() => { setOut(true); setTimeout(() => fin.current(), reduced() ? 0 : 150); }, []);
+  const drag = useSheetDrag(onClose);
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     document.addEventListener('keydown', k);
@@ -435,9 +455,16 @@ export function Sheet({ label, onClose, children, foot }: { label: string; onClo
     return () => (document.removeEventListener('keydown', k), prev?.focus());
   }, [onClose]);
   return createPortal(
-    <div className="scrim" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className="sheet">
-        <div className="sheet-top">
+    <div className={out ? 'scrim out' : 'scrim'} onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className="sheet" style={drag.style} onKeyDown={(e) => {
+        // The keyboard stays inside while the sheet is open.
+        if (e.key !== 'Tab') return;
+        const f = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input, a[href]')].filter((x) => x.tabIndex >= 0);
+        const i = f.indexOf(document.activeElement as HTMLElement);
+        if (e.shiftKey ? i <= 0 : i === f.length - 1) (e.preventDefault(), f[e.shiftKey ? f.length - 1 : 0]?.focus());
+      }}>
+        <div className="sheet-top" {...drag.grab}>
+          <span className="sheet-grab" aria-hidden="true" />
           <h2>{label}</h2>
           <button type="button" className="icon-btn with-l" onClick={onClose}>
             <I n="x" s={17} />
@@ -479,7 +506,7 @@ export function Nested({ pageKey, depth = 1, page, onBack, children }: { pageKey
     const id = window.setTimeout(() => {
       setShown({ key: pageKey, d: want });
       setAnim(deeper ? 'in-r' : 'in-l');
-    }, reduce ? 0 : 170);
+    }, reduce || document.documentElement.classList.contains('morphing') ? 0 : 170);
     return () => clearTimeout(id);
   }, [pageKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
@@ -564,12 +591,13 @@ export function SplitView({ id, full, setFull, onClose, desktop, label, backLabe
       </div>
       <aside className="split-pane" aria-label={label} aria-hidden={!open}>
         <div className="split-bar">
-          {full ? (
-            <button type="button" className="icon-btn with-l back" onClick={() => setFull(false)}><I n="chevronLeft" s={18} w={2.4} /><span className="ib-l">{backLabel}</span></button>
+          {!full ? (
+            <button type="button" className="icon-btn with-l back" onClick={onClose}><I n="chevronLeft" s={18} w={2.4} /><span className="ib-l">{backLabel}</span></button>
           ) : (
-            <button type="button" className="icon-btn with-l" onClick={() => setFull(true)}><I n="expand" s={16} w={2.2} /><span className="ib-l">Volledig scherm</span></button>
+            <button type="button" className="icon-btn with-l back" onClick={() => setFull(false)}><I n="chevronLeft" s={18} w={2.4} /><span className="ib-l">{backLabel}</span></button>
           )}
-          <button type="button" className="icon-btn with-l" onClick={onClose}><I n="x" s={16} /><span className="ib-l">Sluiten</span></button>
+          {!full ? <button type="button" className="icon-btn with-l" onClick={() => setFull(true)}><I n="expand" s={16} w={2.2} /><span className="ib-l">Volledig scherm</span></button>
+            : <button type="button" className="icon-btn with-l" onClick={onClose}><I n="x" s={16} /><span className="ib-l">Sluiten</span></button>}
         </div>
         <div className="split-body">{open ? pane : last.current}</div>
       </aside>
@@ -603,6 +631,8 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, child
   const [drag, setDrag] = useState(false);
   const [gone, setGone] = useState(false);
   const REVEAL = 108;
+  /** Without a finger: Delete on the row, or the button that shows when you tab to it. */
+  const reveal = () => { window.dispatchEvent(new CustomEvent(SWIPE_OPEN, { detail: me.current })); setDx(-REVEAL); setTimeout(() => box.current?.querySelector<HTMLElement>('.swipe-del')?.focus(), 30); };
   const isOpen = dx <= -REVEAL + 1 && !drag;
   useEffect(() => {
     const close = (e: Event) => { if ((e as CustomEvent).detail !== me.current) setDx(0); };
@@ -648,6 +678,11 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, child
     <div
       ref={box}
       className={`swipe ${gone ? 'gone' : ''}`}
+      onKeyDown={(e) => {
+        if ((e.target as HTMLElement).closest('input')) return;
+        if (e.key === 'Delete' || e.key === 'Backspace') (e.preventDefault(), reveal());
+        else if (e.key === 'Escape' && dxRef.current !== 0) (e.preventDefault(), e.stopPropagation(), setDx(0), box.current?.querySelector<HTMLElement>('.swipe-fg button')?.focus());
+      }}
       onPointerDown={(e) => {
         if (gone) return;
         g.current = { x: e.clientX, y: e.clientY, id: e.pointerId, lock: null, base: dxRef.current };
@@ -684,6 +719,7 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, child
       </div>
       <div className="swipe-fg" style={{ transform: gone ? 'translateX(-105%)' : `translateX(${dx}px)`, transition: drag ? 'none' : undefined }}>
         {typeof children === 'function' ? children(null) : children}
+        {!isOpen && <button type="button" className="swipe-kb" onClick={reveal}><I n="trash" s={15} /><span>Weghalen<span className="sr"> van {label}</span></span></button>}
       </div>
     </div>
   );

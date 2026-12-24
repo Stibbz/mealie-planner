@@ -82,7 +82,7 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
     return parts.length ? <>Ook in gebruik in {parts.join(' en ')}. Nieuwe waarden gelden daar ook; de hoeveelheden blijven per maaltijd.</> : undefined;
   };
   const editForm = (x: Variant) => (
-    <ProductForm key={x.key} heading={<>{dName(x)} aanpassen</>} note={usedNote(x)} initial={draftOf(x)} grams={grams} submitLabel="Bewaren" autoFocus="name"
+    <ProductForm key={x.key} heading={<>{dName(x)} aanpassen</>} note={usedNote(x)} initial={draftOf(x)} grams={grams} submitLabel="Waarden bewaren" autoFocus="name"
       onCancel={() => setEditing(null)}
       onSubmit={async (d) => {
         const key = x.key.startsWith('n:') ? await adoptVariant(k, label, x) : x.key;
@@ -542,7 +542,7 @@ function AddVariant({ k, label, have, grams, onAdded }: { k: string; label: stri
       <label className="vdrop-h" htmlFor={hid}>Zoek een ander product</label>
       <ProductSearchField id={hid} q={q} setQ={(v) => (setQ(v), setDraft(null))} onMake={() => setDraft(emptyDraft(q.trim()))} making={!!draft} />
       {draft ? (
-        <ProductForm heading={<>Nieuw product bij {where}</>} initial={draft} grams={grams} submitLabel="Toevoegen" onCancel={() => setDraft(null)}
+        <ProductForm heading={<>Nieuw product bij {where}</>} initial={draft} grams={grams} submitLabel="Product toevoegen" onCancel={() => setDraft(null)}
           onSubmit={async (d) => {
             const key = await addProduct({ k, label, kind: 'manual', title: d.name.trim(), brand: d.brand.trim() || null, unit: 'g', ...numsOf(d) });
             say(`${d.name.trim()} staat nu bij ${where} in je database`);
@@ -594,7 +594,7 @@ export function AddToFood({ foodId, name, have, onDone }: { foodId: number; name
       <div className="dsec-h"><h3><label htmlFor="vd-add">Zoek een product</label></h3><button type="button" className="link" onClick={onDone}>Annuleren</button></div>
       <ProductSearchField id="vd-add" q={q} setQ={(v) => (setQ(v), setDraft(null))} onMake={() => setDraft(emptyDraft(q.trim()))} making={!!draft} />
       {draft ? (
-        <ProductForm heading={<>Nieuw product bij {where}</>} initial={draft} grams={100} submitLabel="Toevoegen" onCancel={() => setDraft(null)}
+        <ProductForm heading={<>Nieuw product bij {where}</>} initial={draft} grams={100} submitLabel="Product toevoegen" onCancel={() => setDraft(null)}
           onSubmit={async (d) => {
             await addProduct({ k, label: name, food_id: foodId, kind: 'manual', title: d.name.trim(), brand: d.brand.trim() || null, unit: 'g', ...numsOf(d) });
             say(`${d.name.trim()} staat nu bij ${where} in je database`);
@@ -665,7 +665,7 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
       {lbl && <h3 className="as-h"><label htmlFor={id}>{lbl}</label></h3>}
       <ProductSearchField id={id} q={qp} setQ={(v) => (setQp(v), setDraft(null))} onMake={() => setDraft(emptyDraft(qp.trim()))} making={!!draft} />
       {draft ? (
-        <ProductForm key={draft.name} heading="Nieuw product" initial={draft} grams={100} submitLabel="Toevoegen" onCancel={() => setDraft(null)}
+        <ProductForm key={draft.name} heading="Nieuw product" initial={draft} grams={100} submitLabel="Product toevoegen" onCancel={() => setDraft(null)}
           onSubmit={async (d) => {
             const i = ingFor(d.name);
             await ready(i);

@@ -2,31 +2,16 @@ import { useState, type ReactNode } from 'react';
 import { imageUrl } from '../lib/mealie';
 import type { Recipe, Status as St } from '../lib/model';
 import { useApp } from '../state';
+import { Dish } from './dish';
 import { I, type IconName } from './icons';
 
-/** The recipe photo from Mealie; without one, a warm gradient with the first letter. */
+/** The recipe photo from Mealie; without one, a drawn dish. `data-photo` lets it grow into the recipe page and back. */
 export function Photo({ r, h, big }: { r: Recipe; h: number; big?: boolean }) {
   const { imageBase } = useApp();
   const [failed, setFailed] = useState(false);
-  const hue = [...r.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 7);
-  const a = `hsl(${hue} 55% 34%)`;
-  const b = `hsl(${(hue + 28) % 360} 60% 18%)`;
-  if (r.image && !failed)
-    return (
-      <div className="photo" style={{ height: h }} aria-hidden="true">
-        <img src={imageUrl(imageBase, r.id, big || h > 120 ? 'original' : 'min-original')} alt="" loading="lazy" onError={() => setFailed(true)} />
-      </div>
-    );
   return (
-    <div className="photo" style={{ height: h, background: `radial-gradient(120% 90% at 20% 15%, ${a}, ${b})` }} aria-hidden="true">
-      <svg viewBox="0 0 100 60" preserveAspectRatio="xMidYMid slice">
-        <circle cx="72" cy="34" r="22" fill="rgba(0,0,0,.22)" />
-        <circle cx="70" cy="31" r="20" fill={`hsl(${hue} 45% 62% / .35)`} />
-        <circle cx="70" cy="31" r="13" fill={`hsl(${(hue + 40) % 360} 60% 70% / .35)`} />
-        <circle cx="64" cy="26" r="3" fill="rgba(255,255,255,.35)" />
-        <circle cx="76" cy="36" r="2.2" fill="rgba(255,255,255,.25)" />
-      </svg>
-      <span className="photo-i" style={{ fontSize: big ? 84 : Math.max(22, h * 0.42) }}>{r.t.charAt(0)}</span>
+    <div className="photo" data-photo={r.id} data-hero={big || undefined} style={{ height: h }} aria-hidden="true">
+      {r.image && !failed ? <img src={imageUrl(imageBase, r.id, big || h > 120 ? 'original' : 'min-original')} alt="" loading="lazy" onError={() => setFailed(true)} /> : <Dish r={r} now={big} />}
     </div>
   );
 }

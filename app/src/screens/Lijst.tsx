@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useCounter } from '../lib/counter';
+import { draft, keepDraft } from '../lib/keep';
 import { sendToShoppingList } from '../lib/mealie';
 import { amountOf, DAYS_LONG, daysLeftN, evalR, inHuis, status, toggleIng, type Ing, type Recipe } from '../lib/model';
 import { fuzzy } from '../lib/search';
@@ -8,6 +9,7 @@ import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
 import { Btn, HoldButton, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
+import { fly, Unfold, useGlide } from '../ui/motion';
 import { Dot, Empty, Header } from '../ui/parts';
 
 export function Lijst() {
@@ -15,7 +17,10 @@ export function Lijst() {
   const { go, desktop } = useUi();
   const { ids, open: items } = useShop();
   const [full, setFull] = useState<string | null>(null);
-  const [add, setAdd] = useState('');
+  const [add, setAdd0] = useState(() => draft<string>('lijst') ?? '');
+  const setAdd = (v: string) => (keepDraft('lijst', v || undefined), setAdd0(v));
+  const box = useRef<HTMLDivElement>(null);
+  useGlide(box);
   const bought = Object.keys(s.bought);
   const groups: [string, string, string, typeof items][] = [];
   const of = (group: string) => items.filter((x) => x.group === group);
@@ -106,7 +111,7 @@ export function Lijst() {
         <label htmlFor="add" className="addf-l">Iets toevoegen</label>
         <div className={`addf-row ${onList ? 'invalid' : ''}`}>
           <input id="add" value={add} autoComplete="off" placeholder="Bijv. citroen of wc-papier" aria-describedby="add-msg" aria-invalid={onList} onChange={(e) => setAdd(e.target.value)} />
-          <Btn type="submit" variant="ghost" icon="plus" disabled={!term || onList}>Toevoegen</Btn>
+          <Btn type="submit" variant="primary" icon="plus" disabled={!term || onList}>Op de lijst</Btn>
         </div>
         <p id="add-msg" className={`field-msg ${onList ? 'err' : ''}`} aria-live="polite">{msg}</p>
         {hits.length > 0 && !onList && (
@@ -120,7 +125,7 @@ export function Lijst() {
       {groups.length === 0 && bought.length === 0 ? (
         <Empty icon="bag" title="Niets te halen" text="Plan een recept in; wat ontbreekt, en wat uit Meestal in huis op is, komt hier vanzelf." action={<Btn variant="ghost" onClick={() => go('week')}>Naar Weekplanner</Btn>} />
       ) : (
-        <div className={desktop ? 'lgroups' : 'lgroups lone'}>
+        <div className={desktop ? 'lgroups' : 'lgroups lone'} ref={box}>
           {groups.map(([k, t, sub, g]) => (
             <section key={k} className="lgroup">
               {byId.has(k) ? (
@@ -131,11 +136,13 @@ export function Lijst() {
                   {sub && <span>{sub}</span>}
                 </h2>
               )}
-              {full === k && byId.has(k) ? <AllIngs key="all" r={byId.get(k)!} onStock={stock} /> : g.length > 0 && <ul className="llist">
+              {byId.has(k) && <Unfold open={full === k}><AllIngs r={byId.get(k)!} onStock={stock} /></Unfold>}
+              {!(full === k && byId.has(k)) && g.length > 0 && <ul className="llist">
                 {g.map((i) => {
                   const row = (
-                    <button type="button" className="lrow-b" onClick={() => {
+                    <button type="button" className="lrow-b" onClick={(ev) => {
                       const u = snap();
+                      if (foods.some((f) => f.k === i.k)) fly(ev.currentTarget.querySelector('.ring'), desktop ? '[data-k="kast"]' : '.menu-btn');
                       buy(i.k);
                       say(`${i.label} gekocht${foods.some((f) => f.k === i.k) ? ' en in je keukenkast gezet' : ''}`, u);
                     }}>
@@ -145,9 +152,9 @@ export function Lijst() {
                     </button>
                   );
                   return desktop ? (
-                    <li key={i.k} className="lrow">{row}<HoldButton compact icon="x" label="Weg" ms={650} onConfirm={() => drop(i)} /></li>
+                    <li key={i.k} data-g={i.k} className="lrow">{row}<HoldButton compact icon="x" label="Weg" ms={650} onConfirm={() => drop(i)} /></li>
                   ) : (
-                    <li key={i.k}><SwipeRow desktop={false} label={i.label} onRemove={() => drop(i)}>{row}</SwipeRow></li>
+                    <li key={i.k} data-g={i.k}><SwipeRow desktop={false} label={i.label} onRemove={() => drop(i)}>{row}</SwipeRow></li>
                   );
                 })}
               </ul>}
@@ -158,7 +165,7 @@ export function Lijst() {
               <h2 className="ghead"><span className="gh-t"><I n="check" s={15} w={2.6} />Gekocht · staat in je keukenkast</span></h2>
               <ul className="llist">
                 {bought.map((k) => (
-                  <li key={k} className="lrow done">
+                  <li key={k} data-g={k} className="lrow done">
                     <button type="button" className="lrow-b" onClick={() => unbuy(k)} aria-label={`${lab(k)}: terugzetten op de lijst`}>
                       <span className="ring on" aria-hidden="true"><I n="check" s={13} w={3} /></span>
                       <span className="lrow-l">{lab(k)}</span>
@@ -183,9 +190,9 @@ export function Lijst() {
       )}
       {!desktop && items.length > 0 && <p className="help">Tik aan wat je hebt gekocht. Tik op een recept om alles te zien wat erin gaat en wat je in huis hebt.</p>}
       {desktop && <div className="action-bar sticky">
-        <span className="ab-note">{items.length} items naar je Mealie-boodschappenlijst</span>
+        <span className="ab-note">{items.length} {items.length === 1 ? 'product' : 'producten'} naar je Mealie-boodschappenlijst</span>
         <Btn
-          variant="primary"
+          variant="secondary"
           icon="send"
           done="Verstuurd"
           disabled={!items.length}

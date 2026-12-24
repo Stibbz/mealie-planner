@@ -227,7 +227,7 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
                     const u = ing ? usesOf(ing, vkey) : { meals: 0, recipes: 0 };
                     const parts = [u.meals && `${u.meals} ${u.meals === 1 ? 'maaltijd' : 'maaltijden'}`, u.recipes && `${u.recipes} ${u.recipes === 1 ? 'recept' : 'recepten'}`].filter(Boolean);
                     return (
-                      <ProductForm heading={<>{src.source_name} aanpassen</>} grams={100} submitLabel="Bewaren" autoFocus="name"
+                      <ProductForm heading={<>{src.source_name} aanpassen</>} grams={100} submitLabel="Waarden bewaren" autoFocus="name"
                         initial={draftOfValues({ name: src.source_name ?? food.name, brand: src.brand ?? null, kcal: src.kcal, c: src.carb, p: src.protein, f: src.fat, sugar: src.sugar, fiber: src.fiber, sat: src.satfat, unsat: src.unsatfat })}
                         note={parts.length ? <>In gebruik in {parts.join(' en ')}. Nieuwe waarden gelden daar ook; de hoeveelheden blijven per maaltijd.</> : undefined}
                         onCancel={() => setEditing(null)}

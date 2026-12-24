@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../state';
-import type { Pages } from '../lib/nav';
+import { backTo, type Pages } from '../lib/nav';
 import type { Tab } from '../lib/route';
+import { morph } from './motion';
 
 /** Navigation and per-screen search, in the prototype's shape. */
 export function useUi() {
@@ -18,7 +19,17 @@ export function useUi() {
     pg: s.pg,
     setPg: (p: Pages) => set((st) => ({ pg: { ...st.pg, ...p } })),
     recipe: s.open,
-    openRecipe: (id: string | null) => set({ open: id }),
+    /** Opens a recipe, or closes it: then you are back on the screen it was opened from. */
+    openRecipe: (id: string | null, from?: Tab) => {
+      const land = id ? morph(id, true) : s.open ? morph(s.open, false) : undefined;
+      if (id) {
+        if (from) go('suggesties');
+        set({ open: id, origin: from ?? null });
+      } else if (!s.origin) set({ open: null });
+      else if (!backTo(s.origin)) (go(s.origin), set({ open: null }));
+      land?.();
+    },
+    origin: s.origin,
     plan: (id: string, day?: number) =>
       set((st) => ({ settings: false, planFor: { id, day, from: st.tab === 'suggesties' && st.open === id ? st.recipes.find((r) => r.id === id)?.t : undefined } })),
     settings: () => set({ settings: true, planFor: null }),
@@ -33,7 +44,8 @@ export function useUi() {
     pg: Pages;
     setPg: (p: Pages) => void;
     recipe: string | null;
-    openRecipe: (id: string | null) => void;
+    openRecipe: (id: string | null, from?: Tab) => void;
+    origin: Tab | null;
     plan: (id: string, day?: number) => void;
     settings: () => void;
   };

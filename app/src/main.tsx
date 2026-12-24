@@ -2,7 +2,10 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { AppProvider } from './state';
+import { installFieldChecks } from './ui/motion';
 import './styles.css';
+
+installFieldChecks();
 
 // Numbers are replaced, not edited: focusing an amount selects it, so typing starts fresh.
 document.addEventListener('focusin', (ev) => {
