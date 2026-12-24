@@ -256,7 +256,6 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
   useGlide(box);
   const future = day >= todayIso();
   const holes = list.filter((e) => unvalued(e).length);
-  const empty = holes.flatMap(unvalued);
   const remove = (e: Entry) => {
     dropEntry(day, meal, e.id);
     say(`${nameOf(e)} is weg uit ${ml.label.toLowerCase()}`, { run: () => putEntry(day, meal, e, false) });
@@ -278,9 +277,9 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
               );
             })}
           </ul>
-          {empty.length > 0 && (
+          {holes.length > 0 && (
             <button type="button" className="mp-low" onClick={() => setPg({ editing: { meal, e: holes[0] } })}>
-              <I n="info" s={18} w={2.4} /><span><b>Dit totaal is te laag.</b> {MISSING}: {[...new Set(empty)].join(', ')}.</span><em>Invullen</em>
+              <I n="info" s={18} w={2.4} /><span><b>Dit totaal is onvolledig</b></span><em>Invullen</em>
             </button>
           )}
         </section>
