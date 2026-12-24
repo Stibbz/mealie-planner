@@ -278,9 +278,7 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
             })}
           </ul>
           {holes.length > 0 && (
-            <button type="button" className="mp-low" onClick={() => setPg({ editing: { meal, e: holes[0] } })}>
-              <I n="info" s={18} w={2.4} /><span><b>Dit totaal is onvolledig</b></span><em>Invullen</em>
-            </button>
+            <p className="mp-low"><I n="info" s={18} w={2.4} /><b>Dit totaal is onvolledig</b></p>
           )}
         </section>
       )}

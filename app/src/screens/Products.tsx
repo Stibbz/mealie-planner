@@ -243,7 +243,7 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
   };
   return (
     <form className="vnew" onSubmit={(ev) => (ev.preventDefault(), void submit())} onKeyDown={(ev) => ev.key === 'Escape' && (ev.preventDefault(), ev.stopPropagation(), onCancel())} noValidate>
-      <div className="vnew-h">{heading} <span className="meta">waarden per 100 g, van het etiket{draft.gtin ? ` · barcode ${draft.gtin}` : ''}</span></div>
+      <div className="vnew-h">{heading}{draft.gtin && <span className="meta">barcode {draft.gtin}</span>}</div>
       {note && <p className="field-msg warn vnew-note" role="note"><I n="info" s={14} w={2.4} /> {note}</p>}
       <div className="vnew-nb">
         <label className="vnew-name">
@@ -258,8 +258,9 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
       <label className={`vnew-serv ${(tried || draft.serving) && errOf(draft, 'serving') ? 'bad' : ''}`}>
         <span>Standaardportie</span>
         <span className="vnew-in"><input inputMode="decimal" value={draft.serving} placeholder="60" aria-invalid={tried && !!errOf(draft, 'serving')} onChange={(e) => setDraft({ ...draft, serving: e.target.value })} /><small>g</small></span>
-        <span className="field-msg">{(tried || draft.serving) && errOf(draft, 'serving') ? <span className="err">{errOf(draft, 'serving')}</span> : 'Zoveel telt als 1 portie, zoals 60 g voor een ei'}</span>
+        <span className="field-msg">{(tried || draft.serving) && errOf(draft, 'serving') ? <span className="err">{errOf(draft, 'serving')}</span> : 'Zoveel eet je er meestal van, zoals 60 g voor een ei'}</span>
       </label>
+      <p className="vnew-per"><b>Voedingswaarden</b> per 100 g, van het etiket</p>
       <div className="vnew-g">
         {COLS.map((col) => (
           <div key={col[0]} className="vnew-col">
@@ -292,7 +293,7 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
       )}
       {fail && <p className="field-msg err" role="alert">{fail}</p>}
       <div className="vnew-f">
-        <span className="meta">{!bad ? <>Telt hier als <b>{kc((dnum(draft.kcal) * grams) / 100)}</b> kcal</> : 'Vul de waarden van het etiket in'}</span>
+        <span className="meta">{bad ? 'Vul de waarden van het etiket in' : dnum(draft.serving) > 0 ? <>1 portie van {fmtQ(dnum(draft.serving))} g is <b>{kc((dnum(draft.kcal) * dnum(draft.serving)) / 100)}</b> kcal</> : <>{fmtQ(grams)} g is <b>{kc((dnum(draft.kcal) * grams) / 100)}</b> kcal</>}</span>
         <Btn variant="ghost" onClick={onCancel}>Annuleren</Btn>
         <Btn variant="secondary" icon={busy ? undefined : 'check'} disabled={busy} onClick={() => void submit()}>{busy ? 'Opslaan…' : submitLabel}</Btn>
       </div>

@@ -1,5 +1,6 @@
 // A loose product of a meal. The page is about the product: which one it is, what it holds and
-// where that comes from, and what one serving weighs. How much you ate comes after that.
+// where that comes from, how much of it you usually eat and its values per 100 g. The amount of this
+// one time comes after that.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   adoptVariant, dropEntry, editProduct, ensureInfo, ensureServing, freshServing, pickVariant, putEntry, servingFor, useCounter, variants,
@@ -60,6 +61,12 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
   const grams = gErr ? 0 : dnum(g);
   const setG = (x: string) => setW((y) => ({ ...y, g: x, e: dnum(x) >= 0 ? { ...y.e, grams: dnum(x) } : y.e }));
   const serving = servErr ? 0 : dnum(val('serving')) || 0;
+  /** You eat the default serving here, so changing it changes this meal too. */
+  const follows = useRef(false);
+  const setServing = (x: string) => {
+    setF('serving', x);
+    if (follows.current && dnum(x) > 0 && dnum(x) <= 2000) setG(x);
+  };
   const per = (f: F) => ((errOf(f) ? 0 : dnum(val(f))) * grams) / 100;
   const m = { kcal: per('kcal'), c: per('c'), p: per('p'), f: per('f') };
 
@@ -158,14 +165,14 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
               <h2>{dName(v)}</h2>
               <p><SrcTag src={v.source} edited={v.edited || changed} k={v.key} /></p>
             </div>
-            <p className="pr-per"><span>Per 100 {v.unit}</span><MacroSplit c={dnum(val('c')) || 0} p={dnum(val('p')) || 0} f={dnum(val('f')) || 0} /></p>
-            {FS.map(row)}
-            {low && <p className="field-msg err pr-low" role="alert">Deze macro's zijn samen al {least} kcal. <button type="button" className="link" onClick={() => setF('kcal', String(least))}>Maak er {least} kcal van</button></p>}
             <div className={`pr-r pr-serv ${servErr ? 'bad' : ''}`}>
-              <label htmlFor="pr-serving">Standaardportie{!val('serving') && <small>Hoeveel weegt 1 portie?</small>}</label>
-              <span className="es-amt"><input id="pr-serving" inputMode="decimal" autoComplete="off" value={val('serving')} placeholder="–" aria-invalid={!!servErr} onChange={(ev) => setF('serving', ev.target.value)} /><span>g</span></span>
+              <label htmlFor="pr-serving">Standaardportie<small>Zoveel eet je er meestal van</small></label>
+              <span className="es-amt"><input id="pr-serving" inputMode="decimal" autoComplete="off" value={val('serving')} placeholder="–" aria-invalid={!!servErr} onFocus={() => (follows.current = serving > 0 && grams === serving)} onChange={(ev) => setServing(ev.target.value)} /><span>g</span></span>
               {servErr && <span className="field-msg err">{servErr}</span>}
             </div>
+            <p className="pr-per"><span><b>Voedingswaarden</b> per 100 {v.unit}</span><MacroSplit c={dnum(val('c')) || 0} p={dnum(val('p')) || 0} f={dnum(val('f')) || 0} /></p>
+            {FS.map(row)}
+            {low && <p className="field-msg err pr-low" role="alert">Deze macro's zijn samen al {least} kcal. <button type="button" className="link" onClick={() => setF('kcal', String(least))}>Maak er {least} kcal van</button></p>}
             {changed && note2 && <p className="field-msg warn">{note2}</p>}
             <button type="button" className="link pr-more" onClick={() => setMore(true)}>Naam, suikers en vezels aanpassen</button>
           </section>
@@ -176,7 +183,7 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
             <Unfold open={search}>{find}</Unfold>
             <section className="pr pr-amt">
               <div className={`pr-r ${gErr ? 'bad' : ''}`}>
-                <label htmlFor="pr-g">Hoeveel eet je?</label>
+                <label htmlFor="pr-g">Hoeveelheid deze keer</label>
                 <span className="es-amt"><input id="pr-g" inputMode="decimal" autoComplete="off" value={g} aria-invalid={!!gErr} onChange={(ev) => setG(ev.target.value)} /><span>g</span></span>
                 {gErr && <span className="field-msg err">{gErr}</span>}
               </div>
