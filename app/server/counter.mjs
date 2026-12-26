@@ -108,9 +108,6 @@ export function createCounter(db, nutrition) {
     recipes: db.prepare('SELECT id, name, made, meal, ings, gone_at FROM counter_recipe WHERE user_id = ? ORDER BY created_at, rowid'),
     recipeOwner: db.prepare('SELECT user_id FROM counter_recipe WHERE id = ?'),
     recipeByName: db.prepare('SELECT id FROM counter_recipe WHERE user_id = ? AND lower(name) = lower(?) AND id != ? AND id != ? AND gone_at IS NULL'),
-    hidden: db.prepare('SELECT recipe_id FROM counter_hidden WHERE user_id = ? ORDER BY rowid'),
-    hide: db.prepare('INSERT OR IGNORE INTO counter_hidden (user_id, recipe_id) VALUES (?, ?)'),
-    unhide: db.prepare('DELETE FROM counter_hidden WHERE user_id = ? AND recipe_id = ?'),
     dropRecipe: db.prepare("UPDATE counter_recipe SET gone_at = datetime('now') WHERE id = ? AND user_id = ?"),
     putRecipe: db.prepare(`INSERT INTO counter_recipe (id, user_id, name, made, meal, ings) VALUES (?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET name = excluded.name, made = excluded.made, meal = excluded.meal,
@@ -149,7 +146,6 @@ export function createCounter(db, nutrition) {
       lastUse,
       lastVariant,
       lastGrams,
-      hidden: q.hidden.all(userId).map((r) => r.recipe_id),
       recipes: q.recipes.all(userId).map((r) => ({ id: r.id, name: r.name, made: r.made, meal: r.meal, ings: json(r.ings, []), ...(r.gone_at ? { gone: true } : {}) })),
     };
   }
@@ -179,8 +175,7 @@ export function createCounter(db, nutrition) {
     db.exec('BEGIN');
     try {
       q.putRecipe.run(id, userId, name, made, b.meal ?? null, JSON.stringify(ings));
-      if (replaces?.startsWith('own-')) q.dropRecipe.run(replaces, userId);
-      else if (replaces) q.hide.run(userId, replaces);
+      if (replaces) q.dropRecipe.run(replaces, userId);
       for (const [ing, v] of Object.entries(variants)) q.putVariant.run(userId, ing, v);
       db.exec('COMMIT');
     } catch (e) {
@@ -193,11 +188,6 @@ export function createCounter(db, nutrition) {
   /** Out of your recipes, but kept for the meals it is in. Saving it again brings it back. */
   function dropRecipe(userId, id) {
     q.dropRecipe.run(String(id), userId);
-  }
-
-  /** A Mealie recipe out of (or back in) the Caloriënteller. */
-  function putHidden(userId, b) {
-    (b.hidden ? q.hide : q.unhide).run(userId, text(b.rid, 'rid', 64));
   }
 
   function putTargets(userId, b) {
@@ -598,5 +588,5 @@ export function createCounter(db, nutrition) {
   /** AH search results, with `own` on those that are already in the database. */
   const markOwn = (items) => items.map((i) => (p?.hasAh.get(String(i.id)) ? { ...i, own: true } : i));
 
-  return { markOwn, byBarcode, serving, load, putRecipe, dropRecipe, putHidden, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
+  return { markOwn, byBarcode, serving, load, putRecipe, dropRecipe, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
 }

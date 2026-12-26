@@ -241,19 +241,6 @@ test('a recipe of your own is kept per user', async () => {
   assert.equal((await list()).recipes[1].gone, undefined);
 });
 
-test('a Mealie recipe can be taken out of the counter and put back', async () => {
-  const hidden = async (who) => (await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18', null, who)).body.hidden;
-  assert.equal((await call('PUT', '/api/counter/hidden', { rid: 'mealie-1', hidden: true })).status, 200);
-  assert.deepEqual(await hidden(), ['mealie-1']);
-  assert.deepEqual(await hidden('Bearer b'), []);
-  await call('PUT', '/api/counter/hidden', { rid: 'mealie-1', hidden: false });
-  assert.deepEqual(await hidden(), []);
-  // Changing one makes a recipe of your own that takes its place.
-  const own = { id: 'own-9', name: 'Soep anders', made: 2, meal: null, ings: [{ k: 'ui', label: 'Ui', q: 100 }], replaces: 'mealie-1' };
-  assert.equal((await call('PUT', '/api/counter/recipe', own)).status, 200);
-  assert.deepEqual(await hidden(), ['mealie-1']);
-});
-
 test('a barcode is looked up on Open Food Facts when it is not in your database', async () => {
   const r = await call('GET', '/api/counter/barcode?ean=8712345678906');
   assert.equal(r.status, 200);

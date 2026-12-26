@@ -619,7 +619,7 @@ const SWIPE_OPEN = 'swiperow-open';
  * so it must not slide as well. `right`: something harmless a swipe to the right does at once (left stays
  * reserved for removing); the caller offers undo.
  */
-export function SwipeRow({ onRemove, desktop, label, still = false, right, children }: { right?: { label: string; icon: IconName; run: () => void }; onRemove: () => void; desktop: boolean; label: string; still?: boolean; children: ReactNode | ((del: ReactNode) => ReactNode) }) {
+export function SwipeRow({ onRemove, desktop, label, still = false, right, del: delL = 'Weghalen', children }: { /** The words on the button that removes. */ del?: string; right?: { label: string; icon: IconName; run: () => void }; onRemove: () => void; desktop: boolean; label: string; still?: boolean; children: ReactNode | ((del: ReactNode) => ReactNode) }) {
   const box = useRef<HTMLDivElement>(null);
   const me = useRef(Math.random());
   const g = useRef<{ x: number; y: number; id: number; lock: boolean | null; base: number } | null>(null);
@@ -652,7 +652,7 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, child
     return (
       <div ref={box} className={`swipe desk-row ${gone ? 'gone' : ''}`}>
         {(() => {
-          const del = <HoldButton compact className="row-del" label="Weghalen" aria={`${label} weghalen`} holdText="Houd vast…" iconSize={15} onConfirm={remove} />;
+          const del = <HoldButton compact className="row-del" label={delL} aria={`${label}: ${delL.toLowerCase()}`} holdText="Houd vast…" iconSize={15} onConfirm={remove} />;
           // A render child places the button itself (e.g. before the kcal); otherwise it goes at the end.
           return typeof children === 'function' ? children(del) : <><div className="swipe-fg">{children}</div>{del}</>;
         })()}
@@ -715,11 +715,11 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, child
         <div className={`swipe-in ${dx > REVEAL * 0.6 ? 'go' : ''}`} style={{ opacity: Math.max(0, Math.min(1, dx / 40)) }} aria-hidden="true"><span><I n={right.icon} s={18} w={2.6} />{right.label}</span></div>
       )}
       <div className="swipe-bg" style={{ opacity: Math.min(1, -dx / 40) }}>
-        <HoldButton className="swipe-del" label="Weghalen" aria={`${label} weghalen`} holdText="Houd vast…" tabIndex={isOpen ? 0 : -1} onConfirm={remove} />
+        <HoldButton className="swipe-del" label={delL} aria={`${label}: ${delL.toLowerCase()}`} holdText="Houd vast…" tabIndex={isOpen ? 0 : -1} onConfirm={remove} />
       </div>
       <div className="swipe-fg" style={{ transform: gone ? 'translateX(-105%)' : `translateX(${dx}px)`, transition: drag ? 'none' : undefined }}>
         {typeof children === 'function' ? children(null) : children}
-        {!isOpen && <button type="button" className="swipe-kb" onClick={reveal}><I n="trash" s={15} /><span>Weghalen<span className="sr"> van {label}</span></span></button>}
+        {!isOpen && <button type="button" className="swipe-kb" onClick={reveal}><I n="trash" s={15} /><span>{delL}<span className="sr">: {label}</span></span></button>}
       </div>
     </div>
   );

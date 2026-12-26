@@ -320,11 +320,6 @@ async function counterRoute(req, res, pathname, search) {
     counter.dropRecipe(userId, own[1]);
     return sendJson(res, 200, { ok: true });
   }
-  if (rest === '/hidden') {
-    only('PUT');
-    counter.putHidden(userId, await jsonBody(req));
-    return sendJson(res, 200, { ok: true });
-  }
   if (rest === '/day') {
     only('PUT');
     counter.putDay(userId, await jsonBody(req));

@@ -185,15 +185,16 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
               <h2>{dName(v)}</h2>
               <p><SrcTag src={v.source} edited={v.edited || changed} k={v.key} /></p>
             </div>
+            <Unfold open={edit}>
+              {line('name', 'Naam', '', nameErr, 'pr-txt')}
+              {line('brand', 'Merk', '', '', 'pr-txt')}
+              {v.source === 'ah' && <p className="meta pr-link">Een eigen naam mag, het product blijft gekoppeld aan ah.nl.</p>}
+            </Unfold>
             {line('serving', 'Standaardportie', 'g', servErr, 'pr-serv')}
             <p className="pr-per"><span><b>Voedingswaarden</b> per 100 {v.unit}</span><MacroSplit c={dnum(val('c')) || 0} p={dnum(val('p')) || 0} f={dnum(val('f')) || 0} /></p>
             {FS.map(row)}
             {low && <p className="field-msg err pr-low" role="alert">Deze macro's zijn samen al {least} kcal. <button type="button" className="link" onClick={() => setF('kcal', String(least))}>Maak er {least} kcal van</button></p>}
             {changed && note2 && <p className="field-msg warn">{note2}</p>}
-            <Unfold open={edit}>
-              {line('name', 'Naam', '', nameErr, 'pr-txt')}
-              {line('brand', 'Merk', '', '', 'pr-txt')}
-            </Unfold>
             <div className="pr-acts">
               <button type="button" className="link" aria-expanded={openMore} onClick={() => setMore(!more)}><I n="chevronDown" s={16} w={2.4} />{openMore ? 'Minder waarden' : 'Meer waarden'}</button>
               <button type="button" className="link" aria-pressed={edit} onClick={() => setEdit(!edit)}>{!edit && <I n="pencil" s={16} w={2.2} />}{edit ? 'Niet aanpassen' : 'Aanpassen'}</button>
