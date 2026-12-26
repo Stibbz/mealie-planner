@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useCounter } from '../lib/counter';
 import { draft, keepDraft } from '../lib/keep';
 import { sendToShoppingList } from '../lib/mealie';
@@ -7,9 +8,9 @@ import { fuzzy } from '../lib/search';
 import { useShop } from '../lib/shop';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
-import { Btn, HoldButton, SwipeRow, Toggle } from '../ui/fx';
+import { BarActions, Btn, HoldButton, type MenuItem, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
-import { fly, Unfold, useGlide } from '../ui/motion';
+import { fly, MainBar, Unfold, useGlide } from '../ui/motion';
 import { Dot, Empty, Header } from '../ui/parts';
 
 export function Lijst() {
@@ -104,24 +105,42 @@ export function Lijst() {
     say(`${i.label} van de lijst gehaald`, u);
   };
 
+  const [adding, setAdding] = useState(false);
+  // Drawn at once: iOS only brings up the keyboard straight from the tap.
+  const openAdd = () => (flushSync(() => setAdding(true)), document.querySelector('.content')?.scrollTo({ top: 0 }), document.getElementById('add')?.focus({ preventScroll: true }));
+  const addBtn = <Btn variant="primary" icon="plus" full onClick={openAdd}>Iets toevoegen</Btn>;
+  const emptyBought = () => {
+    const u = snap();
+    set((x) => {
+      const added = { ...x.added };
+      Object.keys(x.bought).forEach((k) => delete added[k]);
+      return { bought: {}, added };
+    });
+    say('Gekocht leeggemaakt, alles blijft in je keukenkast', u);
+  };
+
+  const more: MenuItem[] = bought.length > 0 ? [{ label: 'Gekocht leegmaken', icon: 'trash', hold: true, onSelect: emptyBought }] : [];
   return (
     <div className="screen fill">
       <Header title="Boodschappenlijst" sub={`${items.length} te halen${bought.length ? ` · ${bought.length} gekocht` : ''}`} />
-      <form className="addf" onSubmit={(e) => (e.preventDefault(), doAdd(key))}>
-        <label htmlFor="add" className="addf-l">Iets toevoegen</label>
-        <div className={`addf-row ${onList ? 'invalid' : ''}`}>
-          <input id="add" value={add} autoComplete="off" placeholder="Bijv. citroen of wc-papier" aria-describedby="add-msg" aria-invalid={onList} onChange={(e) => setAdd(e.target.value)} />
-          <Btn type="submit" variant="primary" icon="plus" disabled={!term || onList}>Op de lijst</Btn>
-        </div>
-        <p id="add-msg" className={`field-msg ${onList ? 'err' : ''}`} aria-live="polite">{msg}</p>
-        {hits.length > 0 && !onList && (
-          <div className="sugg" role="group" aria-label="Bedoel je">
-            {hits.map((h) => (
-              <button key={h.k} type="button" className="chip" onClick={() => doAdd(h.k)}>{h.label}</button>
-            ))}
+      <Unfold open={adding}>
+        <form className="addf" onSubmit={(e) => (e.preventDefault(), doAdd(key))}>
+          <div className="addf-h"><label htmlFor="add" className="addf-l">Iets toevoegen</label><button type="button" className="link" onClick={() => (setAdd(''), setAdding(false))}>Klaar</button></div>
+          <div className={`addf-row ${onList ? 'invalid' : ''}`}>
+            <input id="add" value={add} autoComplete="off" placeholder="Bijv. citroen of wc-papier" aria-describedby="add-msg" aria-invalid={onList} onChange={(e) => setAdd(e.target.value)}
+              onKeyDown={(e) => (e.key === 'Escape' || (e.key === 'Enter' && !term)) && (e.preventDefault(), setAdd(''), setAdding(false))} />
+            <Btn type="submit" variant="primary" icon="plus" disabled={!term || onList}>Op de lijst</Btn>
           </div>
-        )}
-      </form>
+          <p id="add-msg" className={`field-msg ${onList ? 'err' : ''}`} aria-live="polite">{msg}</p>
+          {hits.length > 0 && !onList && (
+            <div className="sugg" role="group" aria-label="Bedoel je">
+              {hits.map((h) => (
+                <button key={h.k} type="button" className="chip" onClick={() => doAdd(h.k)}>{h.label}</button>
+              ))}
+            </div>
+          )}
+        </form>
+      </Unfold>
       {groups.length === 0 && bought.length === 0 ? (
         <Empty icon="bag" title="Niets te halen" text="Plan een recept in; wat ontbreekt, en wat uit Meestal in huis op is, komt hier vanzelf." action={<Btn variant="ghost" onClick={() => go('week')}>Naar Weekplanner</Btn>} />
       ) : (
@@ -173,45 +192,36 @@ export function Lijst() {
                   </li>
                 ))}
               </ul>
-              <div className="lfoot">
-                <HoldButton label="Gekocht leegmaken" onConfirm={() => {
-                  const u = snap();
-                  set((x) => {
-                    const added = { ...x.added };
-                    Object.keys(x.bought).forEach((k) => delete added[k]);
-                    return { bought: {}, added };
-                  });
-                  say('Gekocht leeggemaakt, alles blijft in je keukenkast', u);
-                }} />
-              </div>
             </section>
           )}
         </div>
       )}
       {!desktop && items.length > 0 && <p className="help">Tik aan wat je hebt gekocht. Tik op een recept om alles te zien wat erin gaat en wat je in huis hebt.</p>}
-      {desktop && <div className="action-bar sticky">
-        <span className="ab-note">{items.length} {items.length === 1 ? 'product' : 'producten'} naar je Mealie-boodschappenlijst</span>
-        <Btn
-          variant="secondary"
-          icon="send"
-          done="Verstuurd"
-          disabled={!items.length}
-          run={async () => {
-            try {
-              const name = await sendToShoppingList(
-                conn(),
-                items.map((i) => (i.ing?.foodId ? { foodId: i.ing.foodId, unitId: i.ing.unitId, quantity: i.ing.q ?? undefined } : { note: i.label })),
-              );
-              say(`${items.length} items staan in je Mealie-lijst ${name}`);
-            } catch (e) {
-              onError(e, 'De lijst kon niet naar Mealie worden gestuurd');
-              throw e;
-            }
-          }}
-        >
-          Naar Mealie
-        </Btn>
-      </div>}
+      {!adding && !desktop && <MainBar desktop={false}><BarActions main={addBtn} more={more} /></MainBar>}
+      {desktop && <MainBar desktop><BarActions
+        second={<><Btn
+                  variant="secondary"
+                  icon="send"
+                  full
+                  done="Verstuurd"
+                  disabled={!items.length}
+                  run={async () => {
+                    try {
+                      const name = await sendToShoppingList(
+                        conn(),
+                        items.map((i) => (i.ing?.foodId ? { foodId: i.ing.foodId, unitId: i.ing.unitId, quantity: i.ing.q ?? undefined } : { note: i.label })),
+                      );
+                      say(`${items.length} items staan in je Mealie-lijst ${name}`);
+                    } catch (e) {
+                      onError(e, 'De lijst kon niet naar Mealie worden gestuurd');
+                      throw e;
+                    }
+                  }}
+                >
+                  Naar Mealie
+                </Btn></>}
+        main={!adding && addBtn}
+        more={more} /></MainBar>}
     </div>
   );
 }

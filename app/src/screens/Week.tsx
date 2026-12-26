@@ -148,7 +148,7 @@ export function Week() {
   const page = pick != null ? <PickRecipe day={pick} onClose={() => setPick(null)} /> : null;
   return (
     <Nested pageKey={pick != null ? `pick-${pick}` : null} page={page} onBack={() => setPick(null)}>
-    <div className={`screen ${drag ? 'is-dragging' : ''}`}>
+    <div className={`screen fill ${drag ? 'is-dragging' : ''}`}>
       <Header title="Weekplanner" sub={`${weekRange(week)} · ${Object.keys(s.plan).length} gepland · ${free} vrij`}>
         {desktop && (
           <button type="button" className="icon-btn with-l" onClick={() => go('lijst')}>
@@ -156,9 +156,7 @@ export function Week() {
             <span className="ib-l">Boodschappen · {shopN}</span>
           </button>
         )}
-        {desktop && mainBtn}
       </Header>
-      {!desktop && mainBtn && <MainBar>{mainBtn}</MainBar>}
       {desktop && <section className="ideas" aria-label="Ideeën">
         <div className="ideas-h">
           <h2>Ideeën voor deze week</h2>
@@ -207,8 +205,8 @@ export function Week() {
               </div>
               {r ? (
                 <div className="wday-r">
-                  {past ? rec : desktop ? <>{rec}<HoldButton compact label="Weghalen" onConfirm={remove} /></> : (
-                    <SwipeRow key={r.id} desktop={false} still={!!drag} label={r.t} onRemove={remove}>{rec}</SwipeRow>
+                  {past ? rec : desktop ? <>{rec}<button type="button" className="row-act with-t" aria-label={`${r.t}: verplaatsen`} onClick={() => plan(r.id)}><I n="swap" s={15} w={2.2} /> Verplaatsen</button><HoldButton compact label="Weghalen" onConfirm={remove} /></> : (
+                    <SwipeRow key={r.id} desktop={false} still={!!drag} label={r.t} second={{ label: 'Verplaatsen', icon: 'swap', run: () => plan(r.id) }} onRemove={remove}>{rec}</SwipeRow>
                   )}
                 </div>
               ) : past ? (
@@ -225,13 +223,14 @@ export function Week() {
       </ol>
       <p className="help">{desktop
         ? 'Sleep een idee of een gepland recept naar een andere dag; staat er al iets, dan wisselen ze. Met het toetsenbord: Alt en een pijltje. Weghalen doe je door de knop vast te houden of twee keer te tikken.'
-        : 'Houd een recept vast en sleep het naar een andere dag; staat er al iets, dan wisselen ze. Schuif het naar links om Weghalen te tonen.'}</p>
+        : 'Houd een recept vast en sleep het naar een andere dag; staat er al iets, dan wisselen ze. Schuif het naar links voor Verplaatsen en Weghalen.'}</p>
       {drag && dragged && (
         <div ref={ghost} className="ghost" style={{ left: drag.x, top: drag.y }} aria-hidden="true">
           <Photo r={dragged} h={34} />
           <span>{dragged.t}</span>
         </div>
       )}
+      {mainBtn && <MainBar desktop={desktop}>{mainBtn}</MainBar>}
     </div>
     </Nested>
   );

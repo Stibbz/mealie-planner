@@ -3,7 +3,7 @@
 //   fly       what you add flies to where it is kept
 //   useGlide  after filtering, what drops out leaves and the rest glides (`data-g` marks the items)
 //   Unfold    accordions push along what is below them
-//   MainBar   the one main action of a screen, above the tab bar on phones
+//   MainBar   the actions of a screen, at the bottom; FormBar the same for a form inside a page
 // Everything is 150 to 300 ms, out faster than in, and stands still with reduced motion.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -159,11 +159,20 @@ export function installFieldChecks() {
   }, { passive: true });
 }
 
-/** The one main action of a screen, always within reach: above the tabs on a phone, in the header on desktop. */
-export function MainBar({ children }: { children: ReactNode }) {
+/** The actions of a screen, always at the bottom: above the tabs on a phone, at the foot of the screen on desktop. Put it last. */
+export function MainBar({ desktop, children }: { desktop: boolean; children: ReactNode }) {
   const [host, setHost] = useState<Element | null>(null);
   useEffect(() => setHost(document.querySelector('.shell')), []);
+  if (desktop) return <div className="action-bar sticky">{children}</div>;
   return host ? createPortal(<div className="mainbar">{children}</div>, host) : null;
+}
+
+/** The buttons of a form inside a page. On a phone they take the place of the page's own bar while the form is open. */
+export function FormBar({ desktop, children }: { desktop: boolean; children: ReactNode }) {
+  const [host, setHost] = useState<Element | null>(null);
+  useEffect(() => setHost(document.querySelector('.shell')), []);
+  if (desktop) return <>{children}</>;
+  return host ? createPortal(<div className="action-bar formbar">{children}</div>, host) : null;
 }
 
 /** Swipe a sheet down to close it. */

@@ -271,8 +271,9 @@ export function Btn({ children, variant = 'secondary', icon, onClick, run, done,
 }
 
 /* ── Origin-aware menu ──────────────────────────────────────── */
-export interface MenuItem { label: string; icon?: IconName; onSelect: () => void; checked?: boolean; danger?: boolean }
-export function Menu({ label, icon = 'more', items, text, heading }: { label: string; icon?: IconName; items: MenuItem[]; text?: string; heading?: string }) {
+/** `hold`: hold it to confirm, for what removes something. */
+export interface MenuItem { hold?: boolean; label: string; icon?: IconName; onSelect: () => void; checked?: boolean; danger?: boolean }
+export function Menu({ label, icon = 'more', items, text, heading, bar }: { /** As the square button at the end of an action bar. */ bar?: boolean; label: string; icon?: IconName; items: MenuItem[]; text?: string; heading?: string }) {
   const btn = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -308,15 +309,15 @@ export function Menu({ label, icon = 'more', items, text, heading }: { label: st
   }, [open]);
   return (
     <>
-      <button ref={btn} type="button" className={`icon-btn ${text ? 'with-l' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => (place(), setOpen((o) => !o))}>
-        <I n={icon} s={18} />
+      <button ref={btn} type="button" className={bar ? 'btn btn-ghost btn-more' : `icon-btn ${text ? 'with-l' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => (place(), setOpen((o) => !o))}>
+        <I n={icon} s={bar ? 22 : 18} />
         <span className={text ? 'ib-l' : 'ib-l sr'}>{text ?? label}</span>
       </button>
       {open &&
         createPortal(
           <div ref={menu} role="menu" aria-label={label} className="menu" style={pos}>
             {heading && <p className="menu-h">{heading}</p>}
-            {items.map((m) => (
+            {items.map((m) => (m.hold ? <HoldButton key={m.label} className="menu-i menu-hold" label={m.label} icon={m.icon} holdText="Houd vast…" onConfirm={() => (setOpen(false), m.onSelect())} /> :
               <button
                 key={m.label}
                 type="button"
@@ -334,6 +335,14 @@ export function Menu({ label, icon = 'more', items, text, heading }: { label: st
         )}
     </>
   );
+}
+
+/**
+ * The actions of a page, in its bar at the bottom: at most two side by side, the main one last, and
+ * everything else behind the square button with three dots.
+ */
+export function BarActions({ second, main, more = [] }: { second?: ReactNode; main: ReactNode; more?: MenuItem[] }) {
+  return <>{second}{main}{more.length > 0 && <Menu bar label="Meer acties" items={more} />}</>;
 }
 
 /* ── Search expand ──────────────────────────────────────────── */
@@ -619,7 +628,7 @@ const SWIPE_OPEN = 'swiperow-open';
  * so it must not slide as well. `right`: something harmless a swipe to the right does at once (left stays
  * reserved for removing); the caller offers undo.
  */
-export function SwipeRow({ onRemove, desktop, label, still = false, right, del: delL = 'Weghalen', children }: { /** The words on the button that removes. */ del?: string; right?: { label: string; icon: IconName; run: () => void }; onRemove: () => void; desktop: boolean; label: string; still?: boolean; children: ReactNode | ((del: ReactNode) => ReactNode) }) {
+export function SwipeRow({ onRemove, desktop, label, still = false, right, del: delL = 'Weghalen', delIcon = 'trash', second, children }: { delIcon?: IconName; /** Another action for this row, uncovered beside the one that removes. */ second?: RowAction; /** The words on the button that removes. */ del?: string; right?: { label: string; icon: IconName; run: () => void }; onRemove: () => unknown; desktop: boolean; label: string; still?: boolean; children: ReactNode | ((del: ReactNode) => ReactNode) }) {
   const box = useRef<HTMLDivElement>(null);
   const me = useRef(Math.random());
   const g = useRef<{ x: number; y: number; id: number; lock: boolean | null; base: number } | null>(null);
@@ -630,9 +639,9 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, del: 
   const setDx = (v: number) => ((dxRef.current = v), setDxState(v));
   const [drag, setDrag] = useState(false);
   const [gone, setGone] = useState(false);
-  const REVEAL = 108;
+  const REVEAL = second ? 200 : 108;
   /** Without a finger: Delete on the row, or the button that shows when you tab to it. */
-  const reveal = () => { window.dispatchEvent(new CustomEvent(SWIPE_OPEN, { detail: me.current })); setDx(-REVEAL); setTimeout(() => box.current?.querySelector<HTMLElement>('.swipe-del')?.focus(), 30); };
+  const reveal = () => { window.dispatchEvent(new CustomEvent(SWIPE_OPEN, { detail: me.current })); setDx(-REVEAL); setTimeout(() => box.current?.querySelector<HTMLElement>('.swipe-bg button')?.focus(), 30); };
   const isOpen = dx <= -REVEAL + 1 && !drag;
   useEffect(() => {
     const close = (e: Event) => { if ((e as CustomEvent).detail !== me.current) setDx(0); };
@@ -646,13 +655,14 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, del: 
       el.style.height = `${el.offsetHeight}px`;
       requestAnimationFrame(() => (el.style.height = '0px'));
     }
-    window.setTimeout(onRemove, reduced() ? 0 : 380);
+    // Did it fail (offline), then the row comes back.
+    window.setTimeout(() => void Promise.resolve(onRemove()).catch(() => { setGone(false); setDx(0); if (el) el.style.height = ''; }), reduced() ? 0 : 380);
   };
   if (desktop) {
     return (
       <div ref={box} className={`swipe desk-row ${gone ? 'gone' : ''}`}>
         {(() => {
-          const del = <HoldButton compact className="row-del" label={delL} aria={`${label}: ${delL.toLowerCase()}`} holdText="Houd vast…" iconSize={15} onConfirm={remove} />;
+          const del = <>{second && <button type="button" className="row-act" aria-label={`${label}: ${second.label.toLowerCase()}`} title={second.label} onClick={second.run}><I n={second.icon} s={15} w={2.2} /></button>}<HoldButton compact className="row-del" icon={delIcon} label={delL} aria={`${label}: ${delL.toLowerCase()}`} holdText="Houd vast…" iconSize={15} onConfirm={remove} /></>;
           // A render child places the button itself (e.g. before the kcal); otherwise it goes at the end.
           return typeof children === 'function' ? children(del) : <><div className="swipe-fg">{children}</div>{del}</>;
         })()}
@@ -665,7 +675,7 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, del: 
     setDrag(false);
     if (!s?.lock) return;
     swiped.current = Date.now();
-    if (right && dxRef.current > REVEAL * 0.6) {
+    if (right && dxRef.current > 108 * 0.6) {
       setDx(0);
       navigator.vibrate?.(8);
       right.run();
@@ -701,25 +711,26 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, del: 
         }
         const x = s.base + mx;
         // Past the button it only gives a little, so it never feels like it will delete by itself.
-        setDx(x > 0 ? (right ? Math.min(x, REVEAL + (x - REVEAL) / 4) : x / 6) : x < -REVEAL ? -REVEAL + (x + REVEAL) / 4 : x);
+        setDx(x > 0 ? (right ? Math.min(x, 108 + (x - 108) / 4) : x / 6) : x < -REVEAL ? -REVEAL + (x + REVEAL) / 4 : x);
       }}
       onPointerUp={end}
       onPointerCancel={end}
       onClickCapture={(e) => {
         if (Date.now() - swiped.current < 350) return void (e.preventDefault(), e.stopPropagation());
         // While open, a tap on the row closes it instead of opening the item.
-        if (dxRef.current !== 0 && !(e.target as HTMLElement).closest('.swipe-del')) (e.preventDefault(), e.stopPropagation(), setDx(0));
+        if (dxRef.current !== 0 && !(e.target as HTMLElement).closest('.swipe-bg')) (e.preventDefault(), e.stopPropagation(), setDx(0));
       }}
     >
       {right && (
-        <div className={`swipe-in ${dx > REVEAL * 0.6 ? 'go' : ''}`} style={{ opacity: Math.max(0, Math.min(1, dx / 40)) }} aria-hidden="true"><span><I n={right.icon} s={18} w={2.6} />{right.label}</span></div>
+        <div className={`swipe-in ${dx > 108 * 0.6 ? 'go' : ''}`} style={{ opacity: Math.max(0, Math.min(1, dx / 40)) }} aria-hidden="true"><span><I n={right.icon} s={18} w={2.6} />{right.label}</span></div>
       )}
       <div className="swipe-bg" style={{ opacity: Math.min(1, -dx / 40) }}>
-        <HoldButton className="swipe-del" label={delL} aria={`${label}: ${delL.toLowerCase()}`} holdText="Houd vast…" tabIndex={isOpen ? 0 : -1} onConfirm={remove} />
+        {second && <button type="button" className="swipe-act" aria-label={`${label}: ${second.label.toLowerCase()}`} tabIndex={isOpen ? 0 : -1} onClick={() => (setDx(0), second.run())}><I n={second.icon} s={17} w={2.2} /><span>{second.label}</span></button>}
+        <HoldButton icon={delIcon} className="swipe-del" label={delL} aria={`${label}: ${delL.toLowerCase()}`} holdText="Houd vast…" tabIndex={isOpen ? 0 : -1} onConfirm={remove} />
       </div>
       <div className="swipe-fg" style={{ transform: gone ? 'translateX(-105%)' : `translateX(${dx}px)`, transition: drag ? 'none' : undefined }}>
         {typeof children === 'function' ? children(null) : children}
-        {!isOpen && <button type="button" className="swipe-kb" onClick={reveal}><I n="trash" s={15} /><span>{delL}<span className="sr">: {label}</span></span></button>}
+        {!isOpen && <button type="button" className="swipe-kb" onClick={reveal}><I n={second ? 'pencil' : delIcon} s={15} /><span>{second ? 'Opties' : delL}<span className="sr">: {label}</span></span></button>}
       </div>
     </div>
   );

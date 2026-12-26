@@ -11,9 +11,9 @@ import { fuzzy } from '../lib/search';
 import { roomFor, suggest } from '../lib/suggest';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
-import { Btn, HoldButton, Nested, PillTabs, reduced, SwipeMenu, SwipeRow, Toggle } from '../ui/fx';
+import { BarActions, Btn, Nested, PillTabs, reduced, SwipeMenu, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
-import { DraftNote, fly, MainBar, useGlide, Unfold } from '../ui/motion';
+import { DraftNote, fly, MainBar, useGlide } from '../ui/motion';
 import { Dot, Empty, Header, NestPage, Sum, underSum } from '../ui/parts';
 import { COL, HalfWheel, MacroBars, MacroLine, NAME } from '../ui/wheel';
 import { Card, MakeRow, MISSING, ProductPicker, SearchInput, Thumb, VariantPick } from './Products';
@@ -157,13 +157,25 @@ export function Teller() {
   const under = meal ? mealLabel(meal) : 'Caloriënteller';
   const back = () => (saving ? setPg({ saving: undefined }) : composing != null ? setPg({ composing: undefined, recipe: undefined }) : editing ? setPg({ editing: undefined }) : adding ? setPg({ adding: undefined }) : waardes ? (setWaardes(false), setQ('')) : setPg({ meal: undefined }));
   const pageKey = waardes ? 'waardes' : saving ? `save-${saving}` : composing != null ? `compose-${pg.recipe ?? adding}` : editing ? `edit-${editing.e.id}` : adding ? `add-${adding}` : meal ? `meal-${meal}` : null;
-  const depth = waardes ? 1 : (meal ? 1 : 0) + (adding ? 1 : 0) + (editing || composing != null || saving ? 1 : 0);
+  const depth = waardes ? 1 : (meal ? 1 : 0) + (adding ? 1 : 0) + (editing ? 1 : 0) + (composing != null || saving ? 1 : 0);
+  /** Changed from its page in a meal, that meal gets the new version too. */
+  const composed = (id?: string) => {
+    const old = editing?.e;
+    const r = recipeOf(id);
+    if (old && editing && r && d[editing.meal].some((x) => x.id === old.id)) {
+      keepDraft(`edit-${old.id}`, undefined);
+      putEntry(day, editing.meal, { ...recipeEntry(r), id: old.id, eaten: old.eaten });
+    }
+    setPg({ composing: undefined, recipe: undefined });
+  };
+  const forMeal = editing?.meal ?? adding;
+  const from = editing ? nameOf(editing.e) : addLabel;
   const page = waardes ? <Voeding onBack={back} />
     : saving ? <SaveAsRecipe day={day} meal={saving} back={under} onBack={back} onDone={() => setPg({ saving: undefined })} />
+    : composing != null && forMeal && !ready ? <NestPage back={from} title={composing} onBack={back}><p className="meta">Het recept wordt geladen…</p></NestPage>
+    : composing != null && forMeal ? <ComposePage key={pg.recipe ?? 'new'} day={day} meal={forMeal} name={composing} edit={pg.recipe} inMeal={!!editing} back={from} onBack={back} onDone={composed} />
     : editing?.e.k ? <ProductPage key={editing.e.id} day={day} meal={editing.meal} entry={editing.e} back={under} onBack={back} onDone={() => setPg({ editing: undefined })} />
-    : editing ? <EntryPage day={day} meal={editing.meal} entry={editing.e} back={under} onBack={back} onDone={() => setPg({ editing: undefined })} />
-    : composing != null && adding && !ready ? <NestPage back={addLabel} title={composing} onBack={back}><p className="meta">Het recept wordt geladen…</p></NestPage>
-    : composing != null && adding ? <ComposePage key={pg.recipe ?? 'new'} day={day} meal={adding} name={composing} edit={pg.recipe} back={addLabel} onBack={back} onDone={() => setPg({ composing: undefined, recipe: undefined })} />
+    : editing ? <EntryPage key={`${editing.e.id}-${editing.e.rid}`} day={day} meal={editing.meal} entry={editing.e} back={under} onBack={back} onDone={() => setPg({ editing: undefined })} />
     : adding ? <AddPage day={day} meal={adding} back={under} onBack={back} onCompose={(n, id) => setPg({ composing: n, recipe: id })} />
     : meal ? <MealPage day={day} meal={meal} onBack={back} />
     : null;
@@ -184,7 +196,7 @@ export function Teller() {
 
   return (
     <Nested pageKey={pageKey} depth={depth} page={page} onBack={back}>
-      <div className="screen teller">
+      <div className="screen fill teller">
         <Header title="Caloriënteller" sub={`${dayName(day)} · ${fmtDate(dateOf(day))}`}>
           {desktop && c.products && (
             <button type="button" className="icon-btn with-l" onClick={() => (setQ(''), setWaardes(true))}>
@@ -192,9 +204,7 @@ export function Teller() {
               <span className="ib-l">Voedingswaardes</span>
             </button>
           )}
-          {desktop && mainBtn}
         </Header>
-        {!desktop && mainBtn && <MainBar>{mainBtn}</MainBar>}
         <div className="sticky-sub">
           <PillTabs label="Dag" role="radiogroup" className="pills-days" value={day} onChange={setDay}
             items={days.map((dt, i) => ({ k: isos[i], label: `${DAYS[i]} ${dt.getDate()}`, dot: MEAL_LIST.some((x) => c.days[isos[i]]?.[x.k]?.length) ? 'heeft maaltijden' : undefined }))} />
@@ -241,6 +251,7 @@ export function Teller() {
             );
           })}
         </div>
+        {mainBtn && <MainBar desktop={desktop}>{mainBtn}</MainBar>}
       </div>
     </Nested>
   );
@@ -266,7 +277,9 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
   };
   return (
     <NestPage back="Caloriënteller" onBack={onBack} title={ml.label} sub={`${dayName(day)} ${fmtDate(dateOf(day))}`} className="meal-page"
-      foot={<Btn variant="primary" icon="plus" full onClick={() => setPg({ adding: meal })}>Eten toevoegen</Btn>}>
+      foot={<BarActions
+        second={list.length > 1 && <Btn variant="secondary" full onClick={() => setPg({ saving: meal })}>Bewaar als recept</Btn>}
+        main={<Btn variant="primary" icon="plus" full onClick={() => setPg({ adding: meal })}>Eten toevoegen</Btn>} />}>
       {list.length > 0 && (
         <section className="mp-sum" aria-label="Samen">
           <p className="mp-k"><b>{kc(mm.kcal)}</b> kcal <span>{Math.round((mm.kcal / (tg.kcal || 1)) * 100)}% van je dag</span></p>
@@ -316,7 +329,6 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
           })}
         </ul>
       )}
-      {list.length > 1 && <Btn variant="secondary" icon="copy" full onClick={() => setPg({ saving: meal })}>Bewaar als recept</Btn>}
       {!list.length && <p className="meta mp-none">{future ? 'Nog niets gepland.' : 'Niets ingevuld. Je kunt dit nog aanvullen.'}</p>}
       {!list.length && future && <Suggestions day={day} meal={meal} onAdd={(e, from) => {
         fly(from, () => [...document.querySelectorAll('.mp-list > li')].pop(), e.rid);
@@ -685,7 +697,7 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
  * keeps it as a recipe and picks it for this meal. `edit`: an own recipe to change; then nothing is
  * added to the meal, and meals that already have it keep it as it was.
  */
-function ComposePage({ day, meal, name: name0, edit, back, onBack, onDone }: { day: string; meal: MealKey; name: string; edit?: string; back: string; onBack: () => void; onDone: () => void }) {
+function ComposePage({ day, meal, name: name0, edit, inMeal, back, onBack, onDone }: { day: string; meal: MealKey; name: string; edit?: string; /** Opened from its page in a meal. */ inMeal?: boolean; back: string; onBack: () => void; onDone: (id?: string) => void }) {
   const { s, say } = useApp();
   const { desktop } = useUi();
   const c = useCounter();
@@ -761,7 +773,7 @@ function ComposePage({ day, meal, name: name0, edit, back, onBack, onDone }: { d
     if (edit) {
       keepDraft(dk, undefined);
       say(`${own.name} is aangepast`);
-      return onDone();
+      return onDone(own.id);
     }
     const e: Entry = { id: newId(), rid: own.id, made, eaten: 1, amounts: Object.fromEntries(own.ings.map((i) => [i.k, i.q])), variants };
     keepDraft(dk, undefined);
@@ -772,12 +784,11 @@ function ComposePage({ day, meal, name: name0, edit, back, onBack, onDone }: { d
     onDone();
   };
   return (
-    <NestPage back={back} onBack={onBack} title={name.trim() || 'Nieuw recept'} sub={edit ? 'Maaltijden waar het al in staat veranderen niet' : `${OWN_TAG} · komt bij ${ml.label.toLowerCase()}`} className="entry-page compose-page"
-      foot={<>
-        <Foot problem={tried ? problem : ''} />
-        <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
-        <Btn variant="primary" icon="check" full disabled={busy || (!!edit && !changed)} onClick={() => void save()}>{edit ? 'Wijzigingen bewaren' : 'Recept bewaren'}</Btn>
-      </>}>
+    <NestPage back={back} onBack={onBack} title={name.trim() || 'Nieuw recept'} sub={edit ? `${inMeal ? 'Andere maaltijden' : 'Maaltijden'} waar het al in staat veranderen niet` : `${OWN_TAG} · komt bij ${ml.label.toLowerCase()}`} className="entry-page compose-page"
+      foot={<><Foot problem={tried ? problem : ''} /><BarActions
+        second={<Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>}
+        main={<Btn variant="primary" icon="check" full disabled={busy || (!!edit && !changed)} onClick={() => void save()}>{edit ? 'Bewaren' : 'Recept bewaren'}</Btn>}
+        more={edit ? [{ label: 'Quick add-recept verwijderen', icon: 'trash', hold: true, onSelect: () => (keepDraft(dk, undefined), say(`${name0} is verwijderd uit je recepten`, { run: dropRecipe(edit) }), onDone()) }] : []} /></>}>
       <div className="cp-main">
         {note && <DraftNote onReset={() => { keepDraft(dk, undefined); setNote(false); setName(start.name); setIngs(start.ings); setVars(start.vars); setMade(start.made); }} />}
         <div className={`field cp-name ${showName && nameErr ? 'bad' : ''}`}>
@@ -835,8 +846,8 @@ const Removable = ({ on, desktop, label, onRemove, children }: { on: boolean; de
   on ? <SwipeRow desktop={desktop} label={label} onRemove={onRemove}>{children}</SwipeRow> : <div className="swipe"><div className="swipe-fg">{children(null)}</div></div>;
 
 function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; meal: MealKey; entry: Entry; back: string; onBack: () => void; onDone: () => void }) {
-  const { say } = useApp();
-  const { desktop } = useUi();
+  const { say, recipeUrl } = useApp();
+  const { desktop, setPg } = useUi();
   const c = useCounter();
   const isNew = !(c.days[day]?.[meal] ?? []).some((x) => x.id === entry.id);
   const dk = isNew ? `new-${day}-${meal}-${entry.k ?? entry.rid}` : `edit-${entry.id}`;
@@ -899,10 +910,14 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
   return (
     <NestPage back={back} onBack={onBack} title={name} sub={`Recept · ${ml.label.toLowerCase()} van ${dayName(day, false)}${isNew ? ' · nieuw' : ''}`} className="entry-page"
       top={<Sum m={m} label={unvalued(e).length ? <span className="st-miss">{MISSING}</span> : portion(e)} />}
-      foot={<>
-        <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
-        <Btn variant="primary" icon="check" full disabled={bad || badPor} onClick={save}>{isNew ? `Bij ${ml.label.toLowerCase()} zetten` : 'Wijzigingen bewaren'}</Btn>
-      </>}>
+      foot={<BarActions
+        second={<Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>}
+        main={<Btn variant="primary" icon="check" full disabled={bad || badPor} onClick={save}>{isNew ? `Bij ${ml.label.toLowerCase()} zetten` : 'Bewaren'}</Btn>}
+        more={!r ? [] : !isOwn(r) ? [{ label: 'Openen in Mealie', icon: 'external', onSelect: () => void window.open(recipeUrl(r), '_blank', 'noopener') }]
+          : !c.own.some((x) => x.id === r.id && !x.gone) ? [] : [
+            { label: 'Recept aanpassen', icon: 'pencil', onSelect: () => setPg({ composing: r.t, recipe: r.id }) },
+            { label: 'Quick add-recept verwijderen', icon: 'trash', hold: true, onSelect: () => say(`${r.t} is verwijderd uit je recepten`, { run: dropRecipe(r.id) }) },
+          ]} />}>
       <div className="ep-cols">
         {note && <DraftNote onReset={() => { setNote(false); setRaw({}); setE(JSON.parse(JSON.stringify(entry))); }} />}
         {r && (
@@ -948,14 +963,6 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
           )}
           <p className="meta es-foot">Wat je kiest, wordt de standaard voor deze ingrediënten in al je recepten.</p>
         </section>
-        {r && isOwn(r) && (
-          <Unfold open={c.own.some((x) => x.id === r.id && !x.gone)}>
-            <div className="ep-del">
-              <HoldButton label="Quick add-recept verwijderen" aria={`${r.t} verwijderen uit je recepten`} holdText="Houd vast…" onConfirm={() => say(`${r.t} is verwijderd uit je recepten`, { run: dropRecipe(r.id) })} />
-              <p className="meta">In maaltijden waar het al in staat, blijft het staan.</p>
-            </div>
-          </Unfold>
-        )}
       </div>
     </NestPage>
   );

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   actOnFood, getMergeSuggestions, getNutritionFood, getNutritionQueue, getNutritionSummary,
   type FoodAction, type FoodDetail, type FoodSourceName, type FoodSourceRow, type MergeSuggestions, type NutritionSummary, type QueueItem,
@@ -9,7 +9,8 @@ import { AddToFood, Card, MISSING, ProductForm, SrcTag, draftOfValues, numsOf } 
 import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
-import { Btn, Heart, HoldButton, PillTabs, Reveal, SearchExpand, SkelRows, SplitView, usePick } from '../ui/fx';
+import { BarActions, Btn, Heart, SwipeRow, PillTabs, reduced, Reveal, SearchExpand, SkelRows, SplitView, usePick } from '../ui/fx';
+import { Unfold } from '../ui/motion';
 import { ahIdOf } from '../ui/ahmenu';
 import { I } from '../ui/icons';
 import { Empty, Header, MacroBar } from '../ui/parts';
@@ -170,6 +171,14 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
   const { desktop } = useUi();
   const { food, members, sources, portions, candidates } = d;
   const [adding, setAdding] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const addRef = useRef<HTMLElement>(null);
+  const mergeRef = useRef<HTMLDivElement>(null);
+  /** Unfolds at the bottom of the page, so go there once it is open, ready to type. */
+  const reveal = (at: { current: HTMLElement | null }) => window.setTimeout(() => {
+    at.current?.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' });
+    at.current?.querySelector('input')?.focus({ preventScroll: true });
+  }, 320);
   const k = (s: string, r: string | null | undefined) => `${s}|${r ?? ''}`;
   // What the Caloriënteller uses: last used in any recipe, then your preference, then the best validated source.
   const ing = ingOfFood(food.id);
@@ -210,7 +219,10 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
               const ref = { source: src.source, source_ref: src.source_ref };
               const inUse = key === activeK;
               return (
-                <li key={`${src.member_id}-${key}`} className={`vcard ${inUse ? 'inuse' : ''}`} data-ah={ahIdOf(key) ?? undefined}>
+                <li key={`${src.member_id}-${key}`} className="vli">
+                  <SwipeRow desktop={desktop} still={editing === key} label={src.source_name ?? 'Variant'} del="Verwijderen"
+                    second={src.kcal != null && editing !== key ? { label: 'Aanpassen', icon: 'pencil', run: () => setEditing(key) } : undefined}
+                    onRemove={() => act({ action: 'remove', ...ref }).then(() => say(`${src.source_name ?? 'Variant'} verwijderd`), (err) => { say('Verwijderen lukte niet'); throw err; })}>{(del: ReactNode) => <div className={`vcard ${inUse ? 'inuse' : ''}`} data-ah={ahIdOf(key) ?? undefined}>
                   <div className="vcard-h">
                     <SrcTag src={src.source} edited={!!src.edited} k={src.source_ref} />
                     <span className="vcard-n">{src.source_name ?? '–'}{src.brand && <span className="meta"> · {src.brand}</span>}</span>
@@ -244,10 +256,10 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
                   {src.vs_yazio?.kcal != null && <p className="meta">Tegenover Yazio: {pct(src.vs_yazio.kcal)} kcal, {pct(src.vs_yazio.protein)} eiwitten</p>}
                   {src.sales_unit_size && <p className="meta">Verpakking: {src.sales_unit_size}</p>}
                   <div className="vcard-a">
-                    {src.kcal != null && editing !== key && <button type="button" className="link vedit-v" onClick={() => setEditing(key)}><I n="pencil" s={13} w={2.4} /> Aanpassen</button>}
                     <Heart on={!!src.favorite} label={['Voorkeur', 'Voorkeur maken']} onToggle={() => void act({ action: src.favorite ? 'unfavorite' : 'favorite', ...ref })} />
-                    <HoldButton compact label="Verwijderen" onConfirm={() => void act({ action: 'remove', ...ref }).then(() => say(`${src.source_name ?? 'Variant'} verwijderd`))} />
+                    {del}
                   </div>
+                  </div>}</SwipeRow>
                 </li>
               );
             })}
@@ -279,9 +291,10 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
             <h3>Samengevoegd</h3>
             <ul className="clist">
               {members.map((m) => (
-                <li key={m.id}>
-                  <span className="clist-t"><span>{m.name}{m.brand ? ` · ${m.brand}` : ''}</span><span className="meta">{m.times_logged}× gelogd</span></span>
-                  <Btn variant="ghost" done="Losgemaakt" run={() => act({ action: 'unmerge', member_id: m.id })}>Losmaken</Btn>
+                <li key={m.id} className="cl-sw">
+                  <SwipeRow desktop={desktop} label={m.name} del="Losmaken" delIcon="undo" onRemove={() => act({ action: 'unmerge', member_id: m.id }).catch((err) => { say('Losmaken lukte niet'); throw err; })}>
+                    <span className="clist-t"><span>{m.name}{m.brand ? ` · ${m.brand}` : ''}</span><span className="meta">{m.times_logged}× gelogd</span></span>
+                  </SwipeRow>
                 </li>
               ))}
             </ul>
@@ -293,16 +306,15 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
             <ul className="plist">{portions.map((p) => <li key={p.source + p.name} className={p.is_suspect ? 'dim' : ''}><span>{p.name}</span><b>{n1(p.grams)} g</b><span className="meta">{p.source === 'logged' ? 'uit je log' : p.source.toUpperCase()}</span></li>)}</ul>
           </section>
         )}
-        {adding ? (
-          <section className="dsec addv"><AddToFood foodId={food.id} name={food.name} have={sources.map((x) => `${food.id}:${x.source}:${x.source_ref ?? ''}`)} onDone={() => (setAdding(false), void reload())} /></section>
-        ) : (
-          <section className="dsec">
-            <h3>Klopt geen enkele variant?</h3>
-            <p className="meta">Zoek hem bij Albert Heijn, of maak hem zelf van het etiket.</p>
-            <Btn variant="ghost" icon="plus" onClick={() => setAdding(true)}>Variant toevoegen</Btn>
-          </section>
-        )}
-        <MergeWith self={food.id} items={items} act={act} />
+        <Unfold open={adding}>
+          <section className="dsec addv" ref={addRef}><AddToFood foodId={food.id} name={food.name} have={sources.map((x) => `${food.id}:${x.source}:${x.source_ref ?? ''}`)} onDone={() => (setAdding(false), void reload())} /></section>
+        </Unfold>
+        <Unfold open={merging}><div ref={mergeRef}><MergeWith self={food.id} items={items} act={act} /></div></Unfold>
+      </div>
+      <div className="action-bar rec-bar">
+        <BarActions
+          second={<Btn variant="ghost" icon="merge" full onClick={() => (setMerging(true), setAdding(false), reveal(mergeRef))}>Samenvoegen</Btn>}
+          main={<Btn variant="primary" icon="plus" full onClick={() => (setAdding(true), setMerging(false), reveal(addRef))}>Variant toevoegen</Btn>} />
       </div>
     </div>
   );

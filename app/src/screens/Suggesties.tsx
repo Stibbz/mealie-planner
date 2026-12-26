@@ -7,7 +7,7 @@ import { TAB_LABEL } from '../lib/route';
 import { fuzzy, meant } from '../lib/search';
 import { useApp, type Plan } from '../state';
 import { useReady, useUi } from '../ui/ctx';
-import { Btn, Heart, Menu, PillTabs, Reveal, Sheet, SplitView, usePick } from '../ui/fx';
+import { BarActions, Btn, Heart, PillTabs, Reveal, Sheet, SplitView, usePick } from '../ui/fx';
 import { I, type IconName } from '../ui/icons';
 import { fly, useGlide } from '../ui/motion';
 import { Dot, Empty, Header, MacroBar, NestPage, Photo } from '../ui/parts';
@@ -311,16 +311,6 @@ export function Detail({ r }: { r: Recipe }) {
           ) : <span />}
           <div className="detail-tools">
             <Heart on={fav} onToggle={() => void setFavs(fav ? s.favs.filter((x) => x !== r.id) : [...s.favs, r.id])} />
-            <Menu
-              label="Meer acties"
-              items={[
-                {
-                  label: 'Ingrediënten kopiëren',
-                  icon: 'lijst',
-                  onSelect: () => (navigator.clipboard?.writeText(r.ings.map((i) => `${i.q != null ? `${fmtQty(i.q, f)} ${i.unit} ` : ''}${i.label}`.trim()).join('\n')).catch(() => undefined), say('Ingrediënten gekopieerd')),
-                },
-              ]}
-            />
           </div>
         </div>
         <Photo r={r} h={desktop ? 200 : 220} big />
@@ -398,18 +388,15 @@ export function Detail({ r }: { r: Recipe }) {
         </div>
       </div>
       <div className="action-bar rec-bar">
-        <Btn variant="ghost" icon="external" onClick={() => window.open(recipeUrl(r), '_blank', 'noopener')}>Mealie</Btn>
-        {tonight ? (
-          <>
-            <Btn variant="ghost" icon="swap" onClick={() => plan(r.id)}>Verplaatsen</Btn>
-            <Btn variant="primary" icon="check" full onClick={() => (cooked(r), openRecipe(null))}>Gekookt</Btn>
-          </>
-        ) : (
-          <>
-            <Btn variant="ghost" icon="check" onClick={() => (cooked(r), openRecipe(null))}>Gekookt</Btn>
-            <Btn variant="primary" icon="week" full onClick={() => plan(r.id)}>{day != null ? 'Verplaatsen' : 'Inplannen'}</Btn>
-          </>
-        )}
+        <BarActions
+          second={tonight ? <Btn variant="ghost" icon="swap" full onClick={() => plan(r.id)}>Verplaatsen</Btn>
+            : <Btn variant="ghost" icon="check" full onClick={() => (cooked(r), openRecipe(null))}>Gekookt</Btn>}
+          main={tonight ? <Btn variant="primary" icon="check" full onClick={() => (cooked(r), openRecipe(null))}>Gekookt</Btn>
+            : <Btn variant="primary" icon="week" full onClick={() => plan(r.id)}>{day != null ? 'Verplaatsen' : 'Inplannen'}</Btn>}
+          more={[
+            { label: 'Openen in Mealie', icon: 'external', onSelect: () => void window.open(recipeUrl(r), '_blank', 'noopener') },
+            { label: 'Ingrediënten kopiëren', icon: 'copy', onSelect: () => (navigator.clipboard?.writeText(r.ings.map((i) => `${i.q != null ? `${fmtQty(i.q, f)} ${i.unit} ` : ''}${i.label}`.trim()).join('\n')).catch(() => undefined), say('Ingrediënten gekopieerd')) },
+          ]} />
       </div>
     </div>
   );

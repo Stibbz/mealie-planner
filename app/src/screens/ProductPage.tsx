@@ -170,7 +170,7 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
       top={none ? undefined : <Sum m={m} label={`${fmtQ(grams)} g`} />}
       foot={none ? undefined : <>
         <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
-        <Btn variant="primary" icon="check" full disabled={busy || JSON.stringify(w.e) === JSON.stringify(entry) && !changed && !servingNew || changed && (bad || low) || !!servErr} onClick={() => void save()}>Wijzigingen bewaren</Btn>
+        <Btn variant="primary" icon="check" full disabled={busy || JSON.stringify(w.e) === JSON.stringify(entry) && !changed && !servingNew || changed && (bad || low) || !!servErr} onClick={() => void save()}>Bewaren</Btn>
       </>}>
       <div className="ep-cols" ref={page}>
         {note && <DraftNote onReset={() => { setNote(false); setW({ e: entry, ed: {} }); }} />}

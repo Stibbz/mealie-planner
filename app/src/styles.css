@@ -1376,7 +1376,7 @@ button.meal-h > svg { flex: none; color: var(--muted); }
 
 /* ── main: one main action per screen, always in reach ── */
 .mainbar { position: fixed; z-index: 19; left: 50%; bottom: var(--tab-h); width: min(560px, 100%); transform: translateX(-50%); display: flex; padding: 24px 16px 8px; background: linear-gradient(rgba(20, 17, 15, 0), var(--bg) 40%); pointer-events: none; }
-.mainbar .btn-wrap { pointer-events: auto; }
+.mainbar > * { pointer-events: auto; }
 .shell:has(> .mainbar) .content { padding-bottom: calc(var(--tab-h) + 80px); }
 .shell:has(> .mainbar) .toast { bottom: calc(var(--tab-h) + 72px); }
 .desk .hdr-a .btn-wrap.full { flex: none; }
@@ -1658,5 +1658,30 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .card-p { position: relative; }
 .from-m { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--text); color: var(--bg); box-shadow: 0 0 0 2px var(--bg); font-size: 11px; font-weight: 800; line-height: 1; }
 .desk .pick li.no-act { padding-right: 88px; }
-.ep-del { padding-top: 24px; } .ep-del .hold { width: 100%; justify-content: center; } .ep-del .meta { margin-top: 8px; text-align: center; }
 .pr-link { padding: 8px 0 12px; }
+/* Action bar: two actions share the width, the rest is behind a square button with three dots. */
+.btn-more { flex: none; width: 48px; min-height: 48px; padding: 0 !important; }
+.action-bar:has(> .btn-more) { gap: 8px; }
+.meal-page > .action-bar .btn { padding: 0 10px; }
+.menu-hold { justify-content: flex-start; background: none; border-radius: 10px; font-weight: 400; } .menu-hold .hold-l { font-size: 15px; }
+@media (max-width: 374px) { .action-bar .btn { font-size: 13.5px; gap: 4px; } }
+/* A second action beside the one that removes, under the same swipe */
+.swipe-bg .swipe-act { width: 92px; }
+.swipe-bg:has(.swipe-act) { background: linear-gradient(90deg, var(--raised) 60%, var(--red-wash) 60%); }
+.swipe-bg .swipe-del { background: #3a2521; }
+.vli { border-radius: 18px; overflow: hidden; } .vli > .swipe > .swipe-fg { background: none; } .vli .swipe:not(.desk-row) > .swipe-fg { border-radius: 18px; background: var(--surface); }
+.vli .desk-row { display: block; }
+.clist > .cl-sw { padding: 0; overflow: hidden; } .cl-sw > .swipe { flex: 1; min-width: 0; } .cl-sw .swipe-fg { padding: 10px 12px; }
+.addf-h { display: flex; align-items: center; justify-content: space-between; }
+.unfold:has(> .addf) { position: sticky; top: 0; z-index: 6; }
+.mainbar { gap: 8px; }
+.formbar { position: fixed; z-index: 21; left: 50%; bottom: 0; width: min(560px, 100%); transform: translateX(-50%); padding-bottom: calc(12px + var(--safe-bottom)); background: var(--bg); }
+.shell:has(> .formbar) :is(.tabbar, .action-bar:not(.formbar)), .shell:has(> .formbar) > .mainbar { display: none; }
+.shell:has(> .formbar) .content { padding-bottom: calc(90px + var(--safe-bottom)) !important; }
+.menu { z-index: 90; }
+.shell:not(.desk):has(.rec-bar) .toast { bottom: calc(var(--tab-h) + 84px); }
+.vcard-n { flex: 1 1 130px; min-width: 0; }
+.vli .swipe:not(.desk-row) { user-select: none; -webkit-user-select: none; }
+.row-act.with-t { display: flex; justify-content: center; gap: 6px; width: auto; font-size: 13px; font-weight: 600; color: var(--muted); }
+@media (max-width: 374px) { .action-bar .btn-primary > .btn-label svg, .action-bar .btn-primary > svg { display: none; } }
+@media (max-width: 420px) { .action-bar .btn { padding-left: 10px; padding-right: 10px; } }

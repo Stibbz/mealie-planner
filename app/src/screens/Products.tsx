@@ -9,6 +9,7 @@ import {
 import { isIngredient } from '../lib/ingmatch';
 import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
+import { FormBar } from '../ui/motion';
 import { useUi } from '../ui/ctx';
 import { Btn, reduced } from '../ui/fx';
 import { ahIdOf } from '../ui/ahmenu';
@@ -179,6 +180,7 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
   editing?: boolean;
   heading: React.ReactNode; note?: React.ReactNode; initial: Draft; grams: number; submitLabel: string; onSubmit: (d: Draft) => Promise<void>; onCancel: () => void; autoFocus?: 'kcal' | 'name';
 }) {
+  const { desktop } = useUi();
   const [draft, setDraft] = useState<Draft>(initial);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -297,8 +299,10 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
       {fail && <p className="field-msg err" role="alert">{fail}</p>}
       <div className="vnew-f">
         <span className="meta">{bad ? 'Vul de waarden van het etiket in' : dnum(draft.serving) > 0 ? <>1 portie van {fmtQ(dnum(draft.serving))} g is <b>{kc((dnum(draft.kcal) * dnum(draft.serving)) / 100)}</b> kcal</> : <>{fmtQ(grams)} g is <b>{kc((dnum(draft.kcal) * grams) / 100)}</b> kcal</>}</span>
-        <Btn variant="ghost" onClick={onCancel}>Annuleren</Btn>
-        <Btn variant="secondary" icon={busy ? undefined : 'check'} disabled={busy} onClick={() => void submit()}>{busy ? 'Opslaan…' : submitLabel}</Btn>
+        <FormBar desktop={desktop}>
+          <Btn variant="ghost" onClick={onCancel}>Annuleren</Btn>
+          <Btn variant={desktop ? 'secondary' : 'primary'} full={!desktop} icon={busy ? undefined : 'check'} disabled={busy} onClick={() => void submit()}>{busy ? 'Opslaan…' : submitLabel}</Btn>
+        </FormBar>
       </div>
       <button type="submit" hidden />
     </form>
