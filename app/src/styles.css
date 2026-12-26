@@ -1646,3 +1646,14 @@ button.brand { min-height: 44px; border-radius: 12px; }
 :root :is(input[aria-invalid='true'], .bad input):is(:focus, :focus-visible) { border-color: var(--red); box-shadow: 0 0 0 1px var(--red); }
 :root :is(.vadd-in, .tl, .sx) input:is(:focus, :focus-visible) { box-shadow: none; }
 :root .vadd-in:has(input:focus) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* A row with buttons under it: swipe it to the right (recipes when adding). On desktop they stand beside it. */
+.swipe-m { margin: 0 -16px; } .swipe-m > .swipe-fg { padding: 0 16px; background: var(--bg); } .pick li:has(> .swipe-m) + li { border-top: 0; } .pick li + li > .swipe-m > .swipe-fg { box-shadow: inset 0 1px var(--line); }
+.swipe-acts { position: absolute; inset: 0 auto 0 0; display: flex; align-items: stretch; }
+.swipe-acts > * { flex: 1 1 0; min-width: 0; }
+.swipe-act, .swipe-acts .swipe-del { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0 4px; border-radius: 0; font-size: 12.5px; font-weight: 700; }
+.swipe-act { background: var(--raised); color: var(--text); }
+.swipe-acts .swipe-del { background: #3a2521; color: var(--red); } .swipe-acts .swipe-del.is-holding { color: #fff; }
+.row-act { flex: none; display: grid; place-items: center; align-self: center; width: 44px; height: 44px; border-radius: 10px; color: var(--faint); } .desk-row:hover .row-act { color: var(--muted); } .row-act:hover, .row-act:focus-visible { color: var(--text) !important; background: var(--raised); }
+.pick .desk-row > .swipe-fg { background: none; } .pick .desk-row > .row-del { align-self: center; margin: 0; }
+.away { margin-top: 24px; } .away .link .ic, .away .link svg { transition: transform .2s; } .away .link[aria-expanded="true"] svg { transform: rotate(180deg); }
+.away li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; } .away li > span { min-width: 0; overflow-wrap: anywhere; }

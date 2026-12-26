@@ -78,6 +78,7 @@ interface CState {
   lastGrams: Record<string, number>;
   info: Record<string, IngInfo>;
   own: OwnRecipe[];
+  hidden: string[]; // Mealie recipes taken out of the Caloriënteller
 }
 
 /** A recipe you composed in the Caloriënteller: ingredients with grams, saved for reuse. */
@@ -87,6 +88,8 @@ export interface OwnRecipe {
   made: number;
   meal: MealKey | null;
   ings: { k: string; label: string; q: number }[];
+  /** Removed, or replaced by a changed version: only still there for the meals it is in. */
+  gone?: boolean;
 }
 export const OWN_TAG = 'Eigen recept';
 
@@ -105,6 +108,7 @@ let state: CState = {
   lastGrams: {},
   info: {},
   own: [],
+  hidden: [],
 };
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
@@ -128,7 +132,7 @@ let onFail: (what: string) => void = () => undefined;
 export function bindCounter(t: string, byId: Map<string, Recipe>, fail: (what: string) => void) {
   if (t !== token) {
     token = t;
-    state = { ...state, loaded: false, days: {}, weekRid: {}, info: {}, own: [] };
+    state = { ...state, loaded: false, days: {}, weekRid: {}, info: {}, own: [], hidden: [] };
     loadedRange = '';
   }
   recipes = byId;
@@ -151,7 +155,9 @@ export function ownAsRecipe(o: OwnRecipe): Recipe {
   }
   return r;
 }
-export const ownRecipes = () => state.own.map(ownAsRecipe);
+export const ownRecipes = () => state.own.filter((o) => !o.gone).map(ownAsRecipe);
+/** Every recipe the Caloriënteller offers: your own, and Mealie's without what you took out. */
+export const counterRecipes = (mealie: Recipe[]) => [...ownRecipes(), ...mealie.filter((r) => !state.hidden.includes(r.id))];
 export const recipeOf = (id: string | undefined) => {
   if (!id) return undefined;
   const o = state.own.find((x) => x.id === id);
@@ -210,7 +216,7 @@ export async function loadCounter(from: string, to: string, force = false) {
       lastUse: CState['lastUse'];
       lastVariant: Record<string, string>;
       lastGrams: Record<string, number>;
-      recipes?: OwnRecipe[];
+      recipes?: OwnRecipe[]; hidden?: string[];
     }>('GET', `/api/counter?from=${from}&to=${to}`);
     const days: Record<string, DayPlan> = {};
     for (const e of r.entries) {
@@ -228,6 +234,7 @@ export async function loadCounter(from: string, to: string, force = false) {
       lastVariant: r.lastVariant,
       lastGrams: r.lastGrams,
       own: r.recipes ?? s.own,
+      hidden: r.hidden ?? s.hidden,
     }));
   } catch (e) {
     loadedRange = '';
@@ -473,13 +480,43 @@ export async function saveOwnRecipe(o: OwnRecipe) {
   await api('PUT', '/api/counter/recipe', o);
   set((s) => ({ own: [...s.own.filter((x) => x.id !== o.id), o] }));
 }
+/**
+ * Changes a recipe: a new version of your own takes its place in the Caloriënteller. Meals that have the old
+ * one keep it, and a recipe from Mealie stays as it is there, so what you ate does not change afterwards. `variants`: the products picked for it.
+ */
+export async function changeOwnRecipe(oldId: string, o: OwnRecipe, variants: Record<string, string>) {
+  await api('PUT', '/api/counter/recipe', { ...o, replaces: oldId, variants });
+  set((s) => ({ own: [...s.own.map((x) => (x.id === oldId ? { ...x, gone: true } : x)), o], hidden: oldId.startsWith('own-') ? s.hidden : [...s.hidden, oldId], lastVariant: { ...s.lastVariant, ...variants } }));
+}
+/** Takes a Mealie recipe out of the Caloriënteller, or puts it back. Mealie itself is not touched. */
+export function hideRecipe(rid: string, hidden: boolean) {
+  const mark = (on: boolean) => set((s) => ({ hidden: on ? [...s.hidden.filter((x) => x !== rid), rid] : s.hidden.filter((x) => x !== rid) }));
+  mark(hidden);
+  return api('PUT', '/api/counter/hidden', { rid, hidden })
+    .catch(() => (mark(!hidden), onFail(hidden ? 'Het recept kon niet worden verwijderd' : 'Het recept kon niet worden teruggezet')));
+}
+/** Takes a recipe out of the Caloriënteller; meals that have it keep it. Returns how to undo it. */
+export function dropRecipe(id: string): () => void {
+  if (!id.startsWith('own-')) {
+    const sent = hideRecipe(id, true);
+    return () => void sent.then(() => hideRecipe(id, false));
+  }
+  const o = state.own.find((x) => x.id === id);
+  const mark = (gone: boolean) => set((s) => ({ own: s.own.map((x) => (x.id === id ? { ...x, gone: gone || undefined } : x)) }));
+  mark(true);
+  const sent = api('DELETE', `/api/counter/recipe/${id}`).catch(() => (mark(false), onFail('Het recept kon niet worden verwijderd')));
+  return () => {
+    mark(false);
+    if (o) void sent.then(() => api('PUT', '/api/counter/recipe', o)).catch(() => (mark(true), onFail('Het recept kon niet worden teruggezet')));
+  };
+}
 export const newOwnId = () => `own-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 /**
  * Where else a product counts: planned meals (in the loaded days) that use it, other than the one
  * open now, and recipes with this ingredient that would pick it by default.
  */
-export function usesOf(k: string, key: string, exceptId?: string, all: Recipe[] = [...recipes.values(), ...ownRecipes()]) {
+export function usesOf(k: string, key: string, exceptId?: string, all: Recipe[] = counterRecipes([...recipes.values()])) {
   let meals = 0;
   for (const d of Object.values(state.days))
     for (const m of MEAL_LIST)

@@ -105,12 +105,16 @@ export function createCounter(db, nutrition) {
     putGrams: db.prepare(`INSERT INTO counter_ingredient (user_id, ing_key, grams) VALUES (?,?,?)
       ON CONFLICT(user_id, ing_key) DO UPDATE SET grams = excluded.grams, updated_at = datetime('now')`),
     lastVariant: db.prepare('SELECT variant FROM counter_ingredient WHERE user_id = ? AND ing_key = ?'),
-    recipes: db.prepare('SELECT id, name, made, meal, ings FROM counter_recipe WHERE user_id = ? ORDER BY created_at, rowid'),
+    recipes: db.prepare('SELECT id, name, made, meal, ings, gone_at FROM counter_recipe WHERE user_id = ? ORDER BY created_at, rowid'),
     recipeOwner: db.prepare('SELECT user_id FROM counter_recipe WHERE id = ?'),
-    recipeByName: db.prepare('SELECT id FROM counter_recipe WHERE user_id = ? AND lower(name) = lower(?) AND id != ?'),
+    recipeByName: db.prepare('SELECT id FROM counter_recipe WHERE user_id = ? AND lower(name) = lower(?) AND id != ? AND id != ? AND gone_at IS NULL'),
+    hidden: db.prepare('SELECT recipe_id FROM counter_hidden WHERE user_id = ? ORDER BY rowid'),
+    hide: db.prepare('INSERT OR IGNORE INTO counter_hidden (user_id, recipe_id) VALUES (?, ?)'),
+    unhide: db.prepare('DELETE FROM counter_hidden WHERE user_id = ? AND recipe_id = ?'),
+    dropRecipe: db.prepare("UPDATE counter_recipe SET gone_at = datetime('now') WHERE id = ? AND user_id = ?"),
     putRecipe: db.prepare(`INSERT INTO counter_recipe (id, user_id, name, made, meal, ings) VALUES (?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET name = excluded.name, made = excluded.made, meal = excluded.meal,
-        ings = excluded.ings, updated_at = datetime('now') WHERE counter_recipe.user_id = excluded.user_id`),
+        ings = excluded.ings, gone_at = NULL, updated_at = datetime('now') WHERE counter_recipe.user_id = excluded.user_id`),
   };
 
   const entryOut = (r) => ({
@@ -145,19 +149,23 @@ export function createCounter(db, nutrition) {
       lastUse,
       lastVariant,
       lastGrams,
-      recipes: q.recipes.all(userId).map((r) => ({ id: r.id, name: r.name, made: r.made, meal: r.meal, ings: json(r.ings, []) })),
+      hidden: q.hidden.all(userId).map((r) => r.recipe_id),
+      recipes: q.recipes.all(userId).map((r) => ({ id: r.id, name: r.name, made: r.made, meal: r.meal, ings: json(r.ings, []), ...(r.gone_at ? { gone: true } : {}) })),
     };
   }
 
   // A recipe of your own: name, portions and ingredients with grams. Ingredient keys are the
   // same keys the counter uses for loose products, so the product pick is shared.
+  // A changed recipe is saved as a new one that `replaces` the old; the old one stays for the meals it is in.
   function putRecipe(userId, b) {
     const id = text(b.id, 'id', 64);
     if (!/^own-[\w-]+$/.test(id)) bad('bad id');
     const owner = q.recipeOwner.get(id);
     if (owner && owner.user_id !== userId) throw new CounterError(403, 'not your recipe');
     const name = text(typeof b.name === 'string' ? b.name.trim() : b.name, 'name', 120);
-    if (q.recipeByName.get(userId, name, id)) throw new CounterError(409, 'name in use');
+    const replaces = text(b.replaces, 'replaces', 64, true);
+    const variants = strMap(b.variants, 'variants');
+    if (q.recipeByName.get(userId, name, id, replaces ?? '')) throw new CounterError(409, 'name in use');
     if (b.meal != null && !MEALS.has(b.meal)) bad('bad meal');
     if (!Array.isArray(b.ings) || b.ings.length < 1 || b.ings.length > 60) bad('bad ings');
     const seen = new Set();
@@ -167,8 +175,29 @@ export function createCounter(db, nutrition) {
       seen.add(k);
       return { k, label: text(i.label ?? k, 'ing label', 200), q: num(i.q, 'ing amount', { max: 10000 }) };
     });
-    q.putRecipe.run(id, userId, name, num(b.made ?? 1, 'made', { min: 0.25, max: 100 }), b.meal ?? null, JSON.stringify(ings));
+    const made = num(b.made ?? 1, 'made', { min: 0.25, max: 100 });
+    db.exec('BEGIN');
+    try {
+      q.putRecipe.run(id, userId, name, made, b.meal ?? null, JSON.stringify(ings));
+      if (replaces?.startsWith('own-')) q.dropRecipe.run(replaces, userId);
+      else if (replaces) q.hide.run(userId, replaces);
+      for (const [ing, v] of Object.entries(variants)) q.putVariant.run(userId, ing, v);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
     return { id, name, made: b.made ?? 1, meal: b.meal ?? null, ings };
+  }
+
+  /** Out of your recipes, but kept for the meals it is in. Saving it again brings it back. */
+  function dropRecipe(userId, id) {
+    q.dropRecipe.run(String(id), userId);
+  }
+
+  /** A Mealie recipe out of (or back in) the Caloriënteller. */
+  function putHidden(userId, b) {
+    (b.hidden ? q.hide : q.unhide).run(userId, text(b.rid, 'rid', 64));
   }
 
   function putTargets(userId, b) {
@@ -569,5 +598,5 @@ export function createCounter(db, nutrition) {
   /** AH search results, with `own` on those that are already in the database. */
   const markOwn = (items) => items.map((i) => (p?.hasAh.get(String(i.id)) ? { ...i, own: true } : i));
 
-  return { markOwn, byBarcode, serving, load, putRecipe, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
+  return { markOwn, byBarcode, serving, load, putRecipe, dropRecipe, putHidden, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
 }

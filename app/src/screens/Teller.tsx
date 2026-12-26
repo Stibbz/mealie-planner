@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ApiError, dayMacros, dropEntry, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
-  mealMacros, newId, newOwnId, OWN_TAG, ownAsRecipe, ownRecipes, pickVariant, putEntry, recipeEntry, recipeOf, replaceByRecipe, saveOwnRecipe, servingFor, setTargets, syncWeek, thisWeek, todayIso, unvalued,
+  ApiError, changeOwnRecipe, counterRecipes, dayMacros, dropEntry, dropRecipe, hideRecipe, isOwn, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
+  mealMacros, newId, newOwnId, OWN_TAG, ownAsRecipe, pickVariant, putEntry, recipeEntry, recipeOf, replaceByRecipe, saveOwnRecipe, servingFor, setTargets, syncWeek, thisWeek, todayIso, unvalued,
   useCounter, type Entry, type M, type MealKey,
 } from '../lib/counter';
 import { DAYS, DAYS_LONG, daysLeftN, evalR, fmtQty, inHuis, status, toggleIng, type Pantry, type Recipe } from '../lib/model';
@@ -11,9 +11,9 @@ import { fuzzy } from '../lib/search';
 import { roomFor, suggest } from '../lib/suggest';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
-import { Btn, Nested, PillTabs, reduced, SwipeRow, Toggle } from '../ui/fx';
+import { Btn, Nested, PillTabs, reduced, SwipeMenu, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
-import { DraftNote, fly, MainBar, useGlide } from '../ui/motion';
+import { DraftNote, fly, MainBar, useGlide, Unfold } from '../ui/motion';
 import { Dot, Empty, Header, NestPage, Sum, underSum } from '../ui/parts';
 import { COL, HalfWheel, MacroBars, MacroLine, NAME } from '../ui/wheel';
 import { Card, MakeRow, MISSING, ProductPicker, SearchInput, Thumb, VariantPick } from './Products';
@@ -139,6 +139,10 @@ export function Teller() {
   useEffect(() => void loadCounter(isos[0], isos[6]), [s.token]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (s.dinner) syncWeek(day, s.dinner[day]); }, [day, s.dinner, c.loaded, s.recipes]);
   const d = c.days[day] ?? emptyDay();
+  // A recipe to change needs what a piece of each ingredient weighs, also right after a refresh.
+  const change = recipeOf(pg.recipe);
+  useEffect(() => void ensureRecipe(change), [change]);
+  const ready = !pg.recipe || (!!change && (!c.products || change.ings.every((i) => c.info[i.k])));
   // Reached again through the history, an entry shows as it is now, not as it was when it was opened.
   const editing = pg.editing && { meal: pg.editing.meal, e: d[pg.editing.meal].find((x) => x.id === pg.editing!.e.id) ?? pg.editing.e };
   const yday = prevIso(day);
@@ -153,15 +157,16 @@ export function Teller() {
 
   const mealLabel = (k: MealKey) => MEAL_LIST.find((x) => x.k === k)!.label;
   const under = meal ? mealLabel(meal) : 'Caloriënteller';
-  const back = () => (saving ? setPg({ saving: undefined }) : composing != null ? setPg({ composing: undefined }) : editing ? setPg({ editing: undefined }) : adding ? setPg({ adding: undefined }) : waardes ? (setWaardes(false), setQ('')) : setPg({ meal: undefined }));
-  const pageKey = waardes ? 'waardes' : saving ? `save-${saving}` : composing != null ? `compose-${adding}` : editing ? `edit-${editing.e.id}` : adding ? `add-${adding}` : meal ? `meal-${meal}` : null;
+  const back = () => (saving ? setPg({ saving: undefined }) : composing != null ? setPg({ composing: undefined, recipe: undefined }) : editing ? setPg({ editing: undefined }) : adding ? setPg({ adding: undefined }) : waardes ? (setWaardes(false), setQ('')) : setPg({ meal: undefined }));
+  const pageKey = waardes ? 'waardes' : saving ? `save-${saving}` : composing != null ? `compose-${pg.recipe ?? adding}` : editing ? `edit-${editing.e.id}` : adding ? `add-${adding}` : meal ? `meal-${meal}` : null;
   const depth = waardes ? 1 : (meal ? 1 : 0) + (adding ? 1 : 0) + (editing || composing != null || saving ? 1 : 0);
   const page = waardes ? <Voeding onBack={back} />
     : saving ? <SaveAsRecipe day={day} meal={saving} back={under} onBack={back} onDone={() => setPg({ saving: undefined })} />
     : editing?.e.k ? <ProductPage key={editing.e.id} day={day} meal={editing.meal} entry={editing.e} back={under} onBack={back} onDone={() => setPg({ editing: undefined })} />
     : editing ? <EntryPage day={day} meal={editing.meal} entry={editing.e} back={under} onBack={back} onDone={() => setPg({ editing: undefined })} />
-    : composing != null && adding ? <ComposePage day={day} meal={adding} name={composing} back={addLabel} onBack={back} onDone={() => setPg({ composing: undefined })} />
-    : adding ? <AddPage day={day} meal={adding} back={under} onBack={back} onCompose={(n) => setPg({ composing: n })} />
+    : composing != null && adding && !ready ? <NestPage back={addLabel} title={composing} onBack={back}><p className="meta">Het recept wordt geladen…</p></NestPage>
+    : composing != null && adding ? <ComposePage key={pg.recipe ?? 'new'} day={day} meal={adding} name={composing} edit={pg.recipe} back={addLabel} onBack={back} onDone={() => setPg({ composing: undefined, recipe: undefined })} />
+    : adding ? <AddPage day={day} meal={adding} back={under} onBack={back} onCompose={(n, id) => setPg({ composing: n, recipe: id })} />
     : meal ? <MealPage day={day} meal={meal} onBack={back} />
     : null;
 
@@ -335,7 +340,7 @@ function Suggestions({ day, meal, skip = [], short, onAdd }: { day: string; meal
   const stockOf = (r: Recipe) => { const e = evalR(s, r); return e.req.length ? e.haveN / e.req.length : 0; };
   const fits = (r: Recipe) => r.tags.some((t) => ml.tags.includes(t.toLowerCase()) || t === ml.label);
   // Recipes for this meal, the ones you can make first; and products you have eaten loose before.
-  const recipes = useMemo(() => [...ownRecipes(), ...s.recipes].filter((r) => r.ings.length > 0 && fits(r)).sort((a, b) => stockOf(b) - stockOf(a)).slice(0, 24), [s.recipes, c.own, meal, s.have, s.staples, s.out]); // eslint-disable-line react-hooks/exhaustive-deps
+  const recipes = useMemo(() => counterRecipes(s.recipes).filter((r) => r.ings.length > 0 && fits(r)).sort((a, b) => stockOf(b) - stockOf(a)).slice(0, 24), [s.recipes, c.own, c.hidden, meal, s.have, s.staples, s.out]); // eslint-disable-line react-hooks/exhaustive-deps
   const loose = useMemo(() => Object.keys(c.lastGrams).map((k) => ({ k, label: foods.find((f) => f.k === k)?.label ?? k.charAt(0).toUpperCase() + k.slice(1) })).slice(0, 40), [c.lastGrams, foods]);
   useEffect(() => void ensureInfo([...recipes.flatMap((r) => r.ings.map((i) => ({ k: i.k, label: i.label }))), ...loose]), [recipes, loose]);
   const planned = new Set([...skip, ...MEAL_LIST.flatMap((x) => d[x.k].map((e) => e.k ?? e.rid))]);
@@ -381,10 +386,10 @@ type Basket = { list: Entry[]; keep: boolean; name: string };
  * is in the meal until "Toevoegen"; until then what you picked is kept as a draft. It can be kept as
  * a recipe in the same go.
  */
-function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: MealKey; back: string; onBack: () => void; onCompose: (name: string) => void }) {
+function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: MealKey; back: string; onBack: () => void; onCompose: (name: string, id?: string) => void }) {
   const { s, say } = useApp();
   const c = useCounter();
-  const { pg, setPg } = useUi();
+  const { pg, setPg, desktop } = useUi();
   const tab = pg.list ?? 'prod';
   // One search for both lists, so switching tabs looks for the same thing.
   const [qr, setQr] = useState('');
@@ -415,10 +420,12 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
   };
   const has = new Set(list.map((e) => e.k ?? e.rid));
   const fits = (r: Recipe) => r.tags.some((t) => ml.tags.includes(t.toLowerCase()) || t === ml.label);
-  const found = [...ownRecipes(), ...s.recipes]
+  const found = counterRecipes(s.recipes)
     .filter((r) => !has.has(r.id) && fuzzy(qr, r.t, r.tags.join(' '), ...r.ings.map((i) => i.label)))
     .sort((x, y) => Number(fits(y)) - Number(fits(x)) || Number(!!c.lastUse[y.id]) - Number(!!c.lastUse[x.id]) || x.t.localeCompare(y.t, 'nl'));
   const recipes = found.slice(0, 30);
+  const away = s.recipes.filter((r) => c.hidden.includes(r.id));
+  const [showAway, setShowAway] = useState(false);
   useEffect(() => void ensureInfo(itemsOf(list)), [list.length]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (tab === 'rec') void ensureInfo(recipes.flatMap((r) => r.ings.map((i) => ({ k: i.k, label: i.label }))));
@@ -430,7 +437,7 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
   const canKeep = lines.length > 1 && (list.length > 1 || !!list[0]?.k);
   const keep = b.keep && canKeep;
   const lower = b.name.trim().toLowerCase();
-  const nameErr = !keep ? '' : !lower ? 'Geef het recept een naam' : taken === lower || [...ownRecipes(), ...s.recipes].some((r) => r.t.toLowerCase() === lower) ? 'Er is al een recept met deze naam' : '';
+  const nameErr = !keep ? '' : !lower ? 'Geef het recept een naam' : taken === lower || counterRecipes(s.recipes).some((r) => r.t.toLowerCase() === lower) ? 'Er is al een recept met deze naam' : '';
   const m = mealMacros(list);
   const empty = list.flatMap(unvalued).length;
   const save = async () => {
@@ -523,14 +530,28 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
                 const e = recipeEntry(r);
                 return (
                   <li key={r.id}>
-                    <button type="button" className="pick-r" aria-label={`${r.t} kiezen`} onClick={() => put(e)}>
-                      <Card thumb={<Thumb r={r} />} title={r.t} left={portion(e)} m={entryMacros(e)} icon="plus" />
-                    </button>
+                    <SwipeMenu desktop={desktop} label={r.t} actions={[
+                      { label: 'Aanpassen', icon: 'pencil', run: () => onCompose(r.t, r.id) },
+                      { label: 'Verwijderen', icon: 'trash', hold: true, run: () => say(`${r.t} is verwijderd uit de Caloriënteller`, { run: dropRecipe(r.id) }) },
+                    ]}>
+                      <button type="button" className="pick-r" aria-label={`${r.t} kiezen`} onClick={() => put(e)}>
+                        <Card thumb={<Thumb r={r} />} title={r.t} left={portion(e)} m={entryMacros(e)} icon="plus" />
+                      </button>
+                    </SwipeMenu>
                   </li>
                 );
               })}
             </ul>
             {!recipes.length && <p className="meta">{qr ? `Geen recept gevonden voor “${qr}”.` : 'Nog geen recepten.'}</p>}
+            {!qr.trim() && away.length > 0 && <div className="away">
+              <button type="button" className="link" aria-expanded={showAway} onClick={() => setShowAway((x) => !x)}>
+                {away.length === 1 ? '1 verwijderd recept' : `${away.length} verwijderde recepten`}<I n="chevronDown" s={14} w={2.4} />
+              </button>
+              <Unfold open={showAway}>
+                <p className="meta">Alleen uit de Caloriënteller, in Mealie staan ze nog.</p>
+                <ul>{away.map((r) => <li key={r.id}><span>{r.t}</span><Btn variant="ghost" onClick={() => void hideRecipe(r.id, false)}>Zet terug</Btn></li>)}</ul>
+              </Unfold>
+            </div>}
           </section>
         )}
       </div>
@@ -589,7 +610,7 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
   const chosen = lines.filter((l) => !off.has(l.k));
   const lower = name.trim().toLowerCase();
   const nameErr = !name.trim() ? 'Geef het recept een naam'
-    : taken === lower || [...ownRecipes(), ...s.recipes].some((r) => r.t.toLowerCase() === lower) ? 'Er is al een recept met deze naam' : '';
+    : taken === lower || counterRecipes(s.recipes).some((r) => r.t.toLowerCase() === lower) ? 'Er is al een recept met deze naam' : '';
   const ingErr = chosen.length ? '' : 'Kies minstens één ingrediënt';
   const badAmt = chosen.some((l) => qn(val(l)) == null);
   const m = chosen.reduce((acc, l) => {
@@ -671,24 +692,36 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
 /**
  * A recipe of your own: a few ingredients with their amounts, saved with the number of portions it
  * makes. It works like filling in a meal (same cards, same product pick, same search), and saving
- * keeps it as a recipe and picks it for this meal.
+ * keeps it as a recipe and picks it for this meal. `edit`: a recipe to change, your own or Mealie's; then nothing is
+ * added to the meal, and meals that already have it keep it as it was.
  */
-function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: string; meal: MealKey; name: string; back: string; onBack: () => void; onDone: () => void }) {
+function ComposePage({ day, meal, name: name0, edit, back, onBack, onDone }: { day: string; meal: MealKey; name: string; edit?: string; back: string; onBack: () => void; onDone: () => void }) {
   const { s, say } = useApp();
   const { desktop } = useUi();
   const c = useCounter();
   const ml = MEAL_LIST.find((x) => x.k === meal)!;
   // What you had filled in when you left this page without saving.
-  const dk = `compose-${meal}`;
+  const dk = edit ? `change-${edit}` : `compose-${meal}`;
   type ComposeDraft = { name: string; made: number; ings: { k: string; label: string; raw: string }[]; vars: Record<string, string> };
-  const [saved] = useState(() => { const x = draft<ComposeDraft>(dk); return x && (!name0 || x.name === name0) ? x : undefined; });
+  const [saved] = useState(() => { const x = draft<ComposeDraft>(dk); return x && (edit || !name0 || x.name === name0) ? x : undefined; });
+  /** What it is now: as it was made last, like its row in the list. */
+  const [start] = useState((): ComposeDraft => {
+    const r = edit ? recipeOf(edit) : undefined;
+    if (!r) return { name: name0, made: 1, ings: [], vars: {} };
+    const e = recipeEntry(r);
+    // In grams, also what Mealie counts in pieces or spoons; the same ingredient on two lines becomes one.
+    const g = new Map<string, { label: string; q: number }>();
+    for (const i of r.ings) g.set(i.k, { label: i.label, q: (g.get(i.k)?.q ?? 0) + gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0) });
+    return { name: name0, made: e.made ?? r.srv ?? 1, ings: [...g].map(([k, x]) => ({ k, label: x.label, raw: fmtQ(Math.round(x.q * 10) / 10) })), vars: e.variants };
+  });
   const [note, setNote] = useState(!!saved);
-  const [name, setName] = useState(saved?.name ?? name0);
-  const [made, setMade] = useState(saved?.made ?? 1);
-  const [ings, setIngs] = useState<ComposeDraft['ings']>(saved?.ings ?? []);
-  const [vars, setVars] = useState<Record<string, string>>(saved?.vars ?? {});
-  useEffect(() => { if (name !== name0 || ings.length) keepDraft(dk, { name, made, ings, vars } satisfies ComposeDraft); }, [name, made, ings, vars]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => void ensureInfo(saved?.ings ?? []), [saved]);
+  const [name, setName] = useState(saved?.name ?? start.name);
+  const [made, setMade] = useState(saved?.made ?? start.made);
+  const [ings, setIngs] = useState<ComposeDraft['ings']>(saved?.ings ?? start.ings);
+  const [vars, setVars] = useState<Record<string, string>>(saved?.vars ?? start.vars);
+  const changed = JSON.stringify([name, made, ings, vars]) !== JSON.stringify([start.name, start.made, start.ings, start.vars]);
+  useEffect(() => { if (changed) keepDraft(dk, { name, made, ings, vars } satisfies ComposeDraft); }, [name, made, ings, vars]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => void ensureInfo((saved ?? start).ings), [saved]); // eslint-disable-line react-hooks/exhaustive-deps
   const [touched, setTouched] = useState(false);
   const [openK, setOpenK] = useState<string | null>(null);
   const [badPor, setBadPor] = useState(false);
@@ -708,7 +741,7 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
   }, { kcal: 0, c: 0, p: 0, f: 0 }), [ings, vars, c]); // eslint-disable-line react-hooks/exhaustive-deps
   const lower = name.trim().toLowerCase();
   const nameErr = !name.trim() ? 'Geef het recept een naam'
-    : taken === lower || [...ownRecipes(), ...s.recipes].some((r) => r.t.toLowerCase() === lower) ? 'Er is al een recept met deze naam' : '';
+    : taken === lower || counterRecipes(s.recipes).some((r) => r.id !== edit && r.t.toLowerCase() === lower) ? 'Er is al een recept met deze naam' : '';
   const ingErr = ings.length ? '' : 'Voeg minstens één ingrediënt toe';
   const badAmt = ings.some((i) => qn(i.raw) == null);
   const problem = nameErr || ingErr || (badAmt ? 'Vul bij elk ingrediënt een hoeveelheid in' : badPor ? 'Vul de porties in' : '');
@@ -728,15 +761,23 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
     if (problem) return goTo(nameErr ? 'cp-name' : ingErr ? 'cp-add' : badAmt ? `cp-${ings.find((i) => qn(i.raw) == null)!.k}` : 'por-b');
     if (busy) return;
     setBusy(true);
+    /** Its tags say which meal it is for, so a changed recipe stays with the same meal. */
+    const mealOf = (r: Recipe) => MEAL_LIST.find((m) => r.tags.some((t) => t === m.label || m.tags.includes(t.toLowerCase())))?.k ?? null;
     const own = { id: newOwnId(), name: name.trim(), made, meal, ings: ings.map((i) => ({ k: i.k, label: i.label, q: qn(i.raw)! })) };
+    const variants = Object.fromEntries(ings.map((i) => [i.k, vars[i.k] ?? pickVariant(i.k).key]).filter(([, v]) => v));
     try {
-      await saveOwnRecipe(own);
+      if (edit) await changeOwnRecipe(edit, { ...own, meal: mealOf(recipeOf(edit)!) }, variants);
+      else await saveOwnRecipe(own);
     } catch (err) {
       setBusy(false);
       if (err instanceof ApiError && err.status === 409) return setTaken(lower), goTo('cp-name');
       return say('Het recept kon niet worden bewaard');
     }
-    const variants = Object.fromEntries(ings.map((i) => [i.k, vars[i.k] ?? pickVariant(i.k).key]).filter(([, v]) => v));
+    if (edit) {
+      keepDraft(dk, undefined);
+      say(`${own.name} is aangepast`);
+      return onDone();
+    }
     const e: Entry = { id: newId(), rid: own.id, made, eaten: 1, amounts: Object.fromEntries(own.ings.map((i) => [i.k, i.q])), variants };
     keepDraft(dk, undefined);
     // Back to adding, where it is picked with the rest.
@@ -746,14 +787,14 @@ function ComposePage({ day, meal, name: name0, back, onBack, onDone }: { day: st
     onDone();
   };
   return (
-    <NestPage back={back} onBack={onBack} title={name.trim() || 'Nieuw recept'} sub={`${OWN_TAG} · komt bij ${ml.label.toLowerCase()}`} className="entry-page compose-page"
+    <NestPage back={back} onBack={onBack} title={name.trim() || 'Nieuw recept'} sub={edit ? isOwn(recipeOf(edit)!) ? 'Maaltijden waar het al in staat veranderen niet' : 'Alleen voor de Caloriënteller, in Mealie verandert niets' : `${OWN_TAG} · komt bij ${ml.label.toLowerCase()}`} className="entry-page compose-page"
       foot={<>
         <Foot problem={tried ? problem : ''} />
         <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
-        <Btn variant="primary" icon="check" full disabled={busy} onClick={() => void save()}>Recept bewaren</Btn>
+        <Btn variant="primary" icon="check" full disabled={busy || (!!edit && !changed)} onClick={() => void save()}>{edit ? 'Wijzigingen bewaren' : 'Recept bewaren'}</Btn>
       </>}>
       <div className="cp-main">
-        {note && <DraftNote onReset={() => { keepDraft(dk, undefined); setNote(false); setName(name0); setIngs([]); setVars({}); setMade(1); }} />}
+        {note && <DraftNote onReset={() => { keepDraft(dk, undefined); setNote(false); setName(start.name); setIngs(start.ings); setVars(start.vars); setMade(start.made); }} />}
         <div className={`field cp-name ${showName && nameErr ? 'bad' : ''}`}>
           <label htmlFor="cp-name">Naam</label>
           <input id="cp-name" value={name} placeholder="Bijvoorbeeld Kwark met banaan" aria-invalid={showName && !!nameErr} onBlur={() => setTouched(true)} onChange={(ev) => setName(ev.target.value)} autoFocus={!name0} />

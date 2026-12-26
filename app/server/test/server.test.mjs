@@ -226,6 +226,32 @@ test('a recipe of your own is kept per user', async () => {
   assert.equal(r.body.recipes[0].ings[0].q, 250);
   const other = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18', null, 'Bearer b');
   assert.equal(other.body.recipes.length, 0);
+
+  // Changing it keeps the old version for the meals it is in, under the same name.
+  const list = async () => (await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18')).body;
+  assert.equal((await call('PUT', '/api/counter/recipe', { ...rec, id: 'own-4', made: 3, replaces: 'own-1', variants: { kwark: '1:ah:7601' } })).status, 200);
+  assert.deepEqual((await list()).recipes.map((x) => [x.id, x.made, !!x.gone]), [['own-1', 2, true], ['own-4', 3, false]]);
+  assert.equal((await list()).lastVariant.kwark, '1:ah:7601');
+  // Someone else can't remove it; removed it frees its name, and saving it again brings it back.
+  await call('DELETE', '/api/counter/recipe/own-4', null, 'Bearer b');
+  assert.equal((await list()).recipes[1].gone, undefined);
+  assert.equal((await call('DELETE', '/api/counter/recipe/own-4')).status, 200);
+  assert.equal((await list()).recipes[1].gone, true);
+  assert.equal((await call('PUT', '/api/counter/recipe', { ...rec, id: 'own-4' })).status, 200);
+  assert.equal((await list()).recipes[1].gone, undefined);
+});
+
+test('a Mealie recipe can be taken out of the counter and put back', async () => {
+  const hidden = async (who) => (await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18', null, who)).body.hidden;
+  assert.equal((await call('PUT', '/api/counter/hidden', { rid: 'mealie-1', hidden: true })).status, 200);
+  assert.deepEqual(await hidden(), ['mealie-1']);
+  assert.deepEqual(await hidden('Bearer b'), []);
+  await call('PUT', '/api/counter/hidden', { rid: 'mealie-1', hidden: false });
+  assert.deepEqual(await hidden(), []);
+  // Changing one makes a recipe of your own that takes its place.
+  const own = { id: 'own-9', name: 'Soep anders', made: 2, meal: null, ings: [{ k: 'ui', label: 'Ui', q: 100 }], replaces: 'mealie-1' };
+  assert.equal((await call('PUT', '/api/counter/recipe', own)).status, 200);
+  assert.deepEqual(await hidden(), ['mealie-1']);
 });
 
 test('a barcode is looked up on Open Food Facts when it is not in your database', async () => {

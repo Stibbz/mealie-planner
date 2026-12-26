@@ -148,6 +148,13 @@ export const MIGRATIONS = [
     id: '006_left_out',
     sql: 'ALTER TABLE counter_entry ADD COLUMN left_out TEXT',
   },
+  {
+    // An own recipe you removed or changed stays for the meals it is in, so what you ate keeps its numbers.
+    // counter_hidden: Mealie recipes taken out of the Caloriënteller; Mealie itself is not touched.
+    id: '007_recipe_gone',
+    sql: `ALTER TABLE counter_recipe ADD COLUMN gone_at TEXT;
+      CREATE TABLE counter_hidden (user_id TEXT NOT NULL, recipe_id TEXT NOT NULL, PRIMARY KEY (user_id, recipe_id));`,
+  },
 ];
 
 /** The food's name occurs in the product's name, but only in the middle of a word ("ei" in "Pasteitjes"). */

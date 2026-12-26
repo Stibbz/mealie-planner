@@ -314,6 +314,17 @@ async function counterRoute(req, res, pathname, search) {
     only('PUT');
     return sendJson(res, 200, counter.putRecipe(userId, await jsonBody(req)));
   }
+  const own = /^\/recipe\/(own-[\w-]{1,60})$/.exec(rest);
+  if (own) {
+    only('DELETE');
+    counter.dropRecipe(userId, own[1]);
+    return sendJson(res, 200, { ok: true });
+  }
+  if (rest === '/hidden') {
+    only('PUT');
+    counter.putHidden(userId, await jsonBody(req));
+    return sendJson(res, 200, { ok: true });
+  }
   if (rest === '/day') {
     only('PUT');
     counter.putDay(userId, await jsonBody(req));

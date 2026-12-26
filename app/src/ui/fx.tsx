@@ -724,3 +724,103 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, child
     </div>
   );
 }
+
+/** `hold`: hold it to confirm, for what removes something. */
+export type RowAction = { label: string; icon: IconName; run: () => void; hold?: boolean };
+/**
+ * A row with things you can do to it. On a phone a swipe to the right uncovers the buttons and leaves
+ * them there; tapping the row or swiping back closes it. On desktop they stand beside the row. From the
+ * keyboard a button at the end of the row uncovers them.
+ */
+export function SwipeMenu({ actions, desktop, label, children }: { actions: RowAction[]; desktop: boolean; label: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const me = useRef(Math.random());
+  const g = useRef<{ x: number; y: number; id: number; lock: boolean; base: number } | null>(null);
+  const swiped = useRef(0);
+  const dxRef = useRef(0);
+  const [dx, setDxState] = useState(0);
+  const setDx = (v: number) => ((dxRef.current = v), setDxState(v));
+  const [drag, setDrag] = useState(false);
+  const [gone, setGone] = useState(false);
+  const W = actions.length * 96;
+  const isOpen = dx >= W - 1 && !drag;
+  useEffect(() => {
+    const close = (e: Event) => { if ((e as CustomEvent).detail !== me.current) setDx(0); };
+    window.addEventListener(SWIPE_OPEN, close);
+    return () => window.removeEventListener(SWIPE_OPEN, close);
+  }, []);
+  const open = () => {
+    setDx(W);
+    window.dispatchEvent(new CustomEvent(SWIPE_OPEN, { detail: me.current }));
+  };
+  const act = (a: RowAction) => {
+    if (!a.hold) return setDx(0), a.run();
+    setGone(true);
+    const el = box.current;
+    if (el) {
+      el.style.height = `${el.offsetHeight}px`;
+      requestAnimationFrame(() => (el.style.height = '0px'));
+    }
+    window.setTimeout(a.run, reduced() ? 0 : 380);
+  };
+  if (desktop)
+    return (
+      <div ref={box} className={`swipe desk-row ${gone ? 'gone' : ''}`}>
+        <div className="swipe-fg">{children}</div>
+        {actions.map((a) => (a.hold
+          ? <HoldButton key={a.label} compact className="row-del" label={a.label} aria={`${label} ${a.label.toLowerCase()}`} holdText="Houd vast…" iconSize={15} icon={a.icon} onConfirm={() => act(a)} />
+          : <button key={a.label} type="button" className="row-act" aria-label={`${label} ${a.label.toLowerCase()}`} title={a.label} onClick={() => act(a)}><I n={a.icon} s={15} w={2.2} /></button>))}
+      </div>
+    );
+  const end = () => {
+    const s = g.current;
+    g.current = null;
+    setDrag(false);
+    if (!s?.lock) return;
+    swiped.current = Date.now();
+    // From closed a third of the way opens it, from open the same distance back closes it.
+    if (s.base ? dxRef.current > W * 0.67 : dxRef.current > W * 0.33) open();
+    else setDx(0);
+  };
+  return (
+    <div ref={box} className={`swipe swipe-m ${gone ? 'gone' : ''}`}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && dxRef.current) (e.preventDefault(), e.stopPropagation(), setDx(0), box.current?.querySelector<HTMLElement>('.swipe-fg button')?.focus());
+      }}
+      onPointerDown={(e) => { if (!gone) g.current = { x: e.clientX, y: e.clientY, id: e.pointerId, lock: false, base: dxRef.current }; }}
+      onPointerMove={(e) => {
+        const s = g.current;
+        if (!s || e.pointerId !== s.id) return;
+        const mx = e.clientX - s.x, my = e.clientY - s.y;
+        if (!s.lock) {
+          if (Math.abs(mx) > 8 && Math.abs(mx) > Math.abs(my) * 1.2) {
+            s.lock = true;
+            setDrag(true);
+            try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+          } else {
+            if (Math.abs(my) > 8) g.current = null;
+            return;
+          }
+        }
+        const x = s.base + mx;
+        setDx(x < 0 ? x / 6 : x > W ? W + (x - W) / 4 : x);
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onClickCapture={(e) => {
+        if (Date.now() - swiped.current < 350) return void (e.preventDefault(), e.stopPropagation());
+        if (dxRef.current && !(e.target as HTMLElement).closest('.swipe-acts')) (e.preventDefault(), e.stopPropagation(), setDx(0));
+      }}
+    >
+      <div className="swipe-acts" style={{ width: W, visibility: dx > 0 ? 'visible' : 'hidden' }} aria-hidden={!isOpen}>
+        {actions.map((a) => (a.hold
+          ? <HoldButton key={a.label} className="swipe-del" label={a.label} aria={`${label} ${a.label.toLowerCase()}`} holdText="Houd vast…" icon={a.icon} tabIndex={isOpen ? 0 : -1} onConfirm={() => act(a)} />
+          : <button key={a.label} type="button" className="swipe-act" aria-label={`${label} ${a.label.toLowerCase()}`} tabIndex={isOpen ? 0 : -1} onClick={() => act(a)}><I n={a.icon} s={17} w={2.2} /><span>{a.label}</span></button>))}
+      </div>
+      <div className="swipe-fg" style={{ transform: gone ? 'translateX(105%)' : dx ? `translateX(${dx}px)` : undefined, transition: drag ? 'none' : undefined }}>
+        {children}
+        {!isOpen && <button type="button" className="swipe-kb" onClick={() => (open(), setTimeout(() => box.current?.querySelector<HTMLElement>('.swipe-acts button')?.focus(), 30))}><I n="pencil" s={15} /><span>Opties<span className="sr"> voor {label}</span></span></button>}
+      </div>
+    </div>
+  );
+}

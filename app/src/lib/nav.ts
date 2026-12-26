@@ -15,6 +15,8 @@ export interface Pages {
   saving?: MealKey;
   adding?: MealKey;
   composing?: string;
+  /** The own recipe being changed on the compose page. */
+  recipe?: string;
   editing?: { meal: MealKey; e: Entry };
   pick?: number;
   food?: number;
@@ -31,7 +33,7 @@ export interface Nav {
 }
 
 const navOf = (s: Nav): Nav => ({ tab: s.tab, open: s.tab === 'suggesties' ? s.open : null, origin: s.tab === 'suggesties' && s.open ? s.origin : null, waardes: s.waardes, settings: s.settings, planFor: s.planFor, pg: s.pg });
-const keyOf = ({ pg, ...n }: Nav) => JSON.stringify([n.tab, n.open, n.waardes, n.settings, n.planFor, pg.goal, pg.meal, pg.saving, pg.adding, pg.composing, pg.editing && [pg.editing.meal, pg.editing.e.id], pg.pick, pg.food]);
+const keyOf = ({ pg, ...n }: Nav) => JSON.stringify([n.tab, n.open, n.waardes, n.settings, n.planFor, pg.goal, pg.meal, pg.saving, pg.adding, pg.composing, pg.recipe, pg.editing && [pg.editing.meal, pg.editing.e.id], pg.pick, pg.food]);
 const pane = () => document.querySelector<HTMLElement>('.content');
 
 const stack: Record<number, { key: string; tab: Tab }> = {};
