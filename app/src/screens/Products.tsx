@@ -3,7 +3,7 @@
 // loose products and recipe ingredients, and the one form for making or changing a product.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, isBarcode, isOffKey, lookupBarcode, noValues, pickVariant, searchAh, searchOwn, servingFor, useCounter, usesOf, variants, vLabel,
+  addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, isBarcode, isOffKey, isOwn, lookupBarcode, noValues, pickVariant, searchAh, searchOwn, servingFor, useCounter, usesOf, variants, vLabel,
   type AhHit, type BarcodeHit, type OffHit, type Variant,
 } from '../lib/counter';
 import { isIngredient } from '../lib/ingmatch';
@@ -62,8 +62,11 @@ export const Card = ({ title, left, m, icon, room, ah, thumb }: { title: ReactNo
     {icon && <I n={icon} s={16} w={2.4} />}
   </span>
 );
-/** The drawn or real picture in front of a row: only recipes have one, so they never look like a product. */
-export const Thumb = ({ r }: { r: Recipe }) => <span className="card-p"><Photo r={r} h={44} /></span>;
+/** The drawn or real picture in front of a row: only recipes have one, so they never look like a product.
+ *  The M in its corner says it comes from Mealie; without one it is your own. */
+export const Thumb = ({ r }: { r: Recipe }) => (
+  <span className="card-p"><Photo r={r} h={44} />{!isOwn(r) && <span className="from-m" title="Uit Mealie"><span aria-hidden="true">M</span><span className="sr">Uit Mealie</span></span>}</span>
+);
 
 /** Changing values changes the product itself, so say where else it counts. Amounts stay per meal. */
 export function usedIn(k: string, key: string, entryId: string, label: string) {

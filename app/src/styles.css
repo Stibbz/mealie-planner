@@ -1657,3 +1657,5 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .pick .desk-row > .swipe-fg { background: none; } .pick .desk-row > .row-del { align-self: center; margin: 0; }
 .away { margin-top: 24px; } .away .link .ic, .away .link svg { transition: transform .2s; } .away .link[aria-expanded="true"] svg { transform: rotate(180deg); }
 .away li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; } .away li > span { min-width: 0; overflow-wrap: anywhere; }
+.card-p { position: relative; }
+.from-m { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--text); color: var(--bg); box-shadow: 0 0 0 2px var(--bg); font-size: 11px; font-weight: 800; line-height: 1; }

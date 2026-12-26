@@ -534,7 +534,7 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
                       { label: 'Aanpassen', icon: 'pencil', run: () => onCompose(r.t, r.id) },
                       { label: 'Verwijderen', icon: 'trash', hold: true, run: () => say(`${r.t} is verwijderd uit de Caloriënteller`, { run: dropRecipe(r.id) }) },
                     ]}>
-                      <button type="button" className="pick-r" aria-label={`${r.t} kiezen`} onClick={() => put(e)}>
+                      <button type="button" className="pick-r" aria-label={`${r.t}${isOwn(r) ? '' : ' uit Mealie'} kiezen`} onClick={() => put(e)}>
                         <Card thumb={<Thumb r={r} />} title={r.t} left={portion(e)} m={entryMacros(e)} icon="plus" />
                       </button>
                     </SwipeMenu>
