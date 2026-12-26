@@ -298,7 +298,7 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
                     const open = () => setPg({ editing: { meal, e } });
                     const card = (
                       <Card ah={e.k ? ahIdOf(pickVariant(e.k, e.variants[e.k]).key) : null} thumb={r && <Thumb r={r} />} title={nameOf(e)} m={no && e.k ? null : m} icon="chevronRight"
-                        left={<>{portion(e)}{no > 0 ? <span className="st-miss">{MISSING}</span> : miss > 0 && <span className="st-miss">{e.k ? 'Niet op voorraad' : missText(miss)}</span>}</>} />
+                        left={<>{portion(e)}{no > 0 ? <span className="st-miss">{MISSING}</span> : !e.k && miss > 0 && <span className="st-miss">{missText(miss)}</span>}</>} />
                     );
                     return del ? (
                       <div className="mrow drow">
@@ -313,7 +313,7 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
           })}
         </ul>
       )}
-      {(list.length > 1 || list.some((e) => e.k)) && <Btn variant="secondary" icon="copy" full onClick={() => setPg({ saving: meal })}>Bewaar als recept</Btn>}
+      {list.length > 1 && <Btn variant="secondary" icon="copy" full onClick={() => setPg({ saving: meal })}>Bewaar als recept</Btn>}
       {!list.length && <p className="meta mp-none">{future ? 'Nog niets gepland.' : 'Niets ingevuld. Je kunt dit nog aanvullen.'}</p>}
       {!list.length && future && <Suggestions day={day} meal={meal} onAdd={(e, from) => {
         fly(from, () => [...document.querySelectorAll('.mp-list > li')].pop(), e.rid);
