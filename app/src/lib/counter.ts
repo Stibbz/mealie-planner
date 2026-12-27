@@ -287,6 +287,8 @@ export function pickVariant(k: string, chosen?: string): Variant {
 export const noValues = (k: string) => !!state.info[k] && !state.info[k].variants.length;
 /** The ingredients of a recipe that are in this meal: all but the ones you took out. */
 export const ingsOf = (e: Entry) => recipeOf(e.rid)?.ings.filter((i) => !e.out?.includes(i.k)) ?? [];
+/** Every product and ingredient in these entries. */
+export const itemsOf = (es: Entry[]) => es.flatMap((e) => (e.k ? [{ k: e.k, label: e.label ?? e.k }] : ingsOf(e).map((i) => ({ k: i.k, label: i.label }))));
 /** The things in this entry that count as 0 for want of values. Pinches in a recipe (under 5 g) don't matter. */
 export function unvalued(e: Entry): string[] {
   if (e.k) return noValues(e.k) ? [e.label ?? e.k] : [];
@@ -346,6 +348,10 @@ export function entryMacros(e: Entry): M {
 }
 export const mealMacros = (es: Entry[]) => es.reduce((m, e) => add(m, entryMacros(e)), ZERO);
 export const dayMacros = (d: DayPlan) => MEAL_LIST.reduce((m, x) => add(m, mealMacros(d[x.k])), ZERO);
+/** The products of this recipe are not all known yet. */
+export const macrosLoading = (r: Recipe) => r.ings.some((i) => !state.info[i.k]);
+/** One portion misses the values of something that matters (pinches under 5 g don't), so its macros are too low. */
+export const macrosPartial = (r: Recipe) => r.ings.some((i) => noValues(i.k) && gramsOf(i.k, i.unit, i.q ?? 0) / (r.srv || 1) >= 5);
 /** One portion of a recipe as written, with the default products. */
 export function recipeMacros(r: Recipe): { m: M; known: number; total: number } {
   const srv = r.srv || 1;
@@ -429,9 +435,9 @@ export function setTargets(t: Targets) {
   targetTimer = window.setTimeout(() => void api('PUT', '/api/counter/targets', t).catch(() => onFail('Je dagdoel kon niet worden opgeslagen')), 600);
 }
 
-/** The daily planner follows the Weekplanner: the dinner planned there shows up here, never the other way round. */
+/** The daily planner follows the Weekplanner: the dinner planned there shows up here, never the other way round. `moved`: the recipe has another day now. */
 const syncing = new Set<string>();
-export function syncWeek(day: string, rid: string | undefined) {
+export function syncWeek(day: string, rid: string | undefined, moved = false) {
   if (!state.loaded || state.error || syncing.has(day)) return;
   if (rid && !recipes.size) return; // recipes still loading: that is no reason to take the dinner out
   const want = rid && recipes.has(rid) ? rid : '';
@@ -439,7 +445,8 @@ export function syncWeek(day: string, rid: string | undefined) {
   syncing.add(day);
   const d = state.days[day] ?? emptyDay();
   const gone = d.diner.filter((e) => e.fromWeek);
-  gone.forEach((e) => dropEntry(day, 'diner', e.id));
+  // Tidying a day that has passed out of the plan does not undo what you ate; giving the recipe another day does.
+  if (want || moved || day >= todayIso()) gone.forEach((e) => dropEntry(day, 'diner', e.id));
   if (want) putEntry(day, 'diner', { ...recipeEntry(recipes.get(want)!, true), pos: -1 }, false);
   set((s) => ({ weekRid: { ...s.weekRid, [day]: want } }));
   void api('PUT', '/api/counter/day', { day, weekRid: want })

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { roomFor, suggest } from '../../src/lib/suggest.ts';
+import { dayFit, roomFor, suggest } from '../../src/lib/suggest.ts';
 
 const z = { kcal: 0, c: 0, p: 0, f: 0 };
 const T = { kcal: 2000, c: 225, p: 125, f: 67 };
@@ -35,4 +35,12 @@ test('a full day suggests nothing, and nothing bigger than what is left', () => 
   const day = { ...empty, lunch: { kcal: 1700, c: 100, p: 60, f: 50 } };
   assert.deepEqual(names(suggest([c('curry', 700, 60, 40, 30), c('yoghurt', 150, 10, 15, 3)], roomFor('diner', day, T, 18))), ['yoghurt']);
   assert.deepEqual(suggest([c('yoghurt', 150, 10, 15, 3)], roomFor('diner', { ...day, ontbijt: { ...z, kcal: 290 } }, T, 18)), []);
+});
+
+test('what still fits in the day: whole, as 0.75 portion with what a whole one is over, or not', () => {
+  const left = { kcal: 600, c: 60, p: 40, f: 20 };
+  assert.deepEqual(dayFit({ kcal: 600, c: 60, p: 40, f: 20 }, left), { portion: 1, over: [] });
+  assert.deepEqual(dayFit({ kcal: 700, c: 70, p: 30, f: 26 }, left), { portion: 0.75, over: [{ k: 'f', n: 6 }, { k: 'kcal', n: 100 }, { k: 'c', n: 10 }] });
+  assert.equal(dayFit({ kcal: 500, c: 40, p: 30, f: 30 }, left), null);
+  assert.equal(dayFit({ kcal: 100, c: 10, p: 5, f: 2 }, { kcal: 300, c: 40, p: 20, f: -3 }), null);
 });

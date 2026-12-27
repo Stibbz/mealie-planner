@@ -114,7 +114,7 @@ function Shell() {
                 <section><Settings /></section>
               </div>
             </NestPage>
-          ) : plan && !planSheet ? <PlanPage rid={plan.id} day={plan.day} back={plan.from ?? label} onClose={() => set({ planFor: null })} /> : null}>
+          ) : plan && !planSheet ? <PlanPage rid={plan.id} day={plan.day} move={plan.move} back={plan.from ?? label} onClose={() => set({ planFor: null })} /> : null}>
           {tab === 'teller' && <Teller />}
           {tab === 'kast' && <Kast />}
           {tab === 'suggesties' && <Suggesties />}
@@ -134,7 +134,7 @@ function Shell() {
         </Drawer>
       )}
       {!desktop && <nav className="tabbar" aria-label="Hoofdmenu">{nav}</nav>}
-      {planSheet && <PlanPage key={plan.id} sheet rid={plan.id} day={plan.day} back="" onClose={() => set({ planFor: null })} />}
+      {planSheet && <PlanPage key={plan.id} sheet rid={plan.id} day={plan.day} move={plan.move} back="" onClose={() => set({ planFor: null })} />}
       <DishDefs />
       <AhMenu />
       {s.toast && (

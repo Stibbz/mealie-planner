@@ -29,6 +29,8 @@ export interface Recipe {
   ings: Ing[];
   steps: Step[];
   stamp: string;
+  /** The day it was cooked last, from Mealie. */
+  made?: string;
 }
 
 export interface Food {
@@ -38,6 +40,12 @@ export interface Food {
   cat?: string;
 }
 
+/** Mealie keeps "last made" in UTC, often without saying so; this is the day here. */
+export function madeOn(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const d = new Date(/T.*(Z|[+-]\d\d:?\d\d)$/.test(raw) || !raw.includes('T') ? raw : `${raw}Z`);
+  return Number.isNaN(+d) ? undefined : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 export const stampOf = (r: RecipeSummary) => r.dateUpdated ?? r.updatedAt ?? r.updateAt ?? '';
 
 // Mealie times are free text ("30 minuten", "1 uur 15 min", "PT45M", "45").
@@ -94,6 +102,7 @@ export function normalize(r: RecipeFull): Recipe {
       .filter((s) => s.text?.trim())
       .map((s) => ({ title: (s.title ?? '').trim(), text: s.text.trim() })),
     stamp: stampOf(r),
+    made: madeOn(r.lastMade),
   };
 }
 

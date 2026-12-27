@@ -101,6 +101,7 @@ function useDragPlan(drop: (rid: string, from: number | null, to: number) => voi
 
 /** Puts a recipe on a day; a recipe already there swaps to where this one came from. */
 function useDrop() {
+  const today = Math.max(0, useToday());
   const { s, byId, applyPlan } = useApp();
   return (rid: string, from: number | null, to: number) => {
     const plan: Plan = { ...s.plan };
@@ -109,7 +110,7 @@ function useDrop() {
       delete plan[from];
       if (there) plan[from] = { recipeId: there.recipeId };
     } else {
-      Object.keys(plan).forEach((d) => plan[+d].recipeId === rid && delete plan[+d]);
+      Object.keys(plan).forEach((d) => +d >= today && plan[+d].recipeId === rid && delete plan[+d]);
     }
     plan[to] = { recipeId: rid };
     void applyPlan(plan, `${byId.get(rid)?.t ?? 'Recept'} staat op ${DAYS_LONG[to]}`);
@@ -180,6 +181,7 @@ export function Week() {
           const r = rid ? byId.get(rid) ?? null : null;
           const e = r ? evalR(r) : null;
           const past = i < t;
+          const gone = past && r && s.plan[i].entryId != null ? { iso: dt.iso, recipeId: r.id, entryId: s.plan[i].entryId! } : undefined;
           const over = drag?.over === i && !past;
           const rec = r && (
             <button type="button" className={`wrec ${drag?.rid === r.id ? 'lifted' : ''}`} onPointerDown={(ev) => !past && begin(ev, r.id, i)} aria-keyshortcuts={past ? undefined : 'Alt+ArrowUp Alt+ArrowDown'} onKeyDown={(ev) => !past && nudge(ev, r.id, i)} onClick={() => openRecipe(r.id, 'week')}>
@@ -195,18 +197,18 @@ export function Week() {
           const remove = () => {
             const p = { ...s.plan };
             delete p[i];
-            void applyPlan(p, `${r!.t} is uit het plan`);
+            void applyPlan(p, `${r!.t} is uit het plan`, gone);
           };
           return (
             <li key={i} data-day={past ? undefined : i} className={`wday ${i === t ? 'today' : ''} ${past ? 'past' : ''} ${over ? 'over' : ''} ${r ? 'has' : ''}`}>
               <div className="wday-d">
                 <span className="wday-n">{i === t ? 'Vandaag' : DAYS_LONG[i]}</span>
-                <span className="wday-dt">{DAYS[i]} {dt.date}</span>
+                <span className="wday-dt">{DAYS[i]} {dt.date}{past && r ? ' · verstreken' : ''}</span>
               </div>
               {r ? (
                 <div className="wday-r">
-                  {past ? rec : desktop ? <>{rec}<button type="button" className="row-act with-t" aria-label={`${r.t}: verplaatsen`} onClick={() => plan(r.id)}><I n="swap" s={15} w={2.2} /> Verplaatsen</button><HoldButton compact label="Weghalen" onConfirm={remove} /></> : (
-                    <SwipeRow key={r.id} desktop={false} still={!!drag} label={r.t} second={{ label: 'Verplaatsen', icon: 'swap', run: () => plan(r.id) }} onRemove={remove}>{rec}</SwipeRow>
+                  {desktop ? <>{rec}<button type="button" className="row-act with-t" aria-label={`${r.t}: andere dag`} onClick={() => plan(r.id, undefined, gone)}><I n="week" s={15} w={2.2} /> Andere dag</button><HoldButton compact label="Weghalen" onConfirm={remove} /></> : (
+                    <SwipeRow key={r.id} desktop={false} still={!!drag} label={r.t} second={{ label: 'Andere dag', icon: 'week', run: () => plan(r.id, undefined, gone) }} onRemove={remove}>{rec}</SwipeRow>
                   )}
                 </div>
               ) : past ? (
@@ -223,7 +225,7 @@ export function Week() {
       </ol>
       <p className="help">{desktop
         ? 'Sleep een idee of een gepland recept naar een andere dag; staat er al iets, dan wisselen ze. Met het toetsenbord: Alt en een pijltje. Weghalen doe je door de knop vast te houden of twee keer te tikken.'
-        : 'Houd een recept vast en sleep het naar een andere dag; staat er al iets, dan wisselen ze. Schuif het naar links voor Verplaatsen en Weghalen.'}</p>
+        : 'Houd een recept vast en sleep het naar een andere dag; staat er al iets, dan wisselen ze. Schuif het naar links voor een andere dag of om het weg te halen.'}</p>
       {drag && dragged && (
         <div ref={ghost} className="ghost" style={{ left: drag.x, top: drag.y }} aria-hidden="true">
           <Photo r={dragged} h={34} />

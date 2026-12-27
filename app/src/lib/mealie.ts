@@ -104,6 +104,7 @@ export interface RecipeSummary {
   dateUpdated?: string | null;
   updatedAt?: string | null;
   updateAt?: string | null;
+  lastMade?: string | null;
 }
 
 export interface RecipeFull extends RecipeSummary {

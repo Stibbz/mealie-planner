@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useCounter } from '../lib/counter';
+import { todayIso, useCounter } from '../lib/counter';
 import { draft, keepDraft } from '../lib/keep';
 import { sendToShoppingList } from '../lib/mealie';
 import { amountOf, DAYS_LONG, daysLeftN, evalR, inHuis, status, toggleIng, type Ing, type Recipe } from '../lib/model';
 import { fuzzy } from '../lib/search';
 import { useShop } from '../lib/shop';
-import { useApp } from '../state';
+import { useApp, type PastPlan } from '../state';
 import { useUi } from '../ui/ctx';
 import { BarActions, Btn, HoldButton, type MenuItem, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
@@ -14,9 +14,9 @@ import { fly, MainBar, Unfold, useGlide } from '../ui/motion';
 import { Dot, Empty, Header } from '../ui/parts';
 
 export function Lijst() {
-  const { s, set, say, snap, byId, foods, lab, conn, onError } = useApp();
-  const { go, desktop } = useUi();
-  const { ids, open: items } = useShop();
+  const { s, set, say, snap, byId, foods, lab, conn, onError, week, applyPlan } = useApp();
+  const { go, desktop, plan } = useUi();
+  const { ids, past, today, open: items } = useShop();
   const [full, setFull] = useState<string | null>(null);
   const [add, setAdd0] = useState(() => draft<string>('lijst') ?? '');
   const setAdd = (v: string) => (keepDraft('lijst', v || undefined), setAdd0(v));
@@ -25,13 +25,12 @@ export function Lijst() {
   const bought = Object.keys(s.bought);
   const groups: [string, string, string, typeof items][] = [];
   const of = (group: string) => items.filter((x) => x.group === group);
-  const today = (new Date().getDay() + 6) % 7;
+  const longDay = (iso: string) => new Date(`${iso}T12:00`).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'short' }).replace('.', '');
+  const dayName = (d: number) => `${DAYS_LONG[d]} ${week[d].date}`;
   // Every recipe still to cook is here, also with everything in the house, so you can check it.
   for (const id of ids) {
-    const days = Object.entries(s.plan).filter(([, p]) => p.recipeId === id).map(([d]) => +d);
-    const d = days.find((x) => x >= today) ?? days[0];
-    if (!of(id).length && s.picked !== id && !(d >= today)) continue;
-    groups.push([id, byId.get(id)?.t ?? 'Recept', d != null ? DAYS_LONG[d] : 'gekozen', of(id)]);
+    const d = [...Array(7).keys()].find((x) => x >= today && s.plan[x]?.recipeId === id);
+    groups.push([id, byId.get(id)?.t ?? 'Recept', d == null ? 'gekozen' : week[d].iso === todayIso() ? 'vandaag' : dayName(d), of(id)]);
   }
   if (of('vast').length) groups.push(['vast', 'Vaste voorraad aanvullen', 'Op uit Meestal in huis', of('vast')]);
   if (of('los').length) groups.push(['los', 'Zelf toegevoegd', '', of('los')]);
@@ -82,7 +81,7 @@ export function Lijst() {
     });
 
   /** In or out of stock, from a recipe's full list. Out of stock puts it on the list, also when you had taken it off. */
-  const stock = (i: Ing) => {
+  const stock = (i: Ing, listed = true) => {
     const u = snap();
     const had = inHuis(s, i.k);
     set((x) => {
@@ -92,7 +91,7 @@ export function Lijst() {
       delete b[i.k];
       return { ...toggleIng(x, i.k), dismissed, bought: b };
     });
-    say(had ? `${i.label} staat op je lijst` : `${i.label} staat in je keukenkast`, u);
+    say(had ? `${i.label} ${listed ? 'staat op je lijst' : 'is niet op voorraad'}` : `${i.label} staat in je keukenkast`, u);
   };
 
   const drop = (i: (typeof items)[number]) => {
@@ -104,6 +103,20 @@ export function Lijst() {
     });
     say(`${i.label} van de lijst gehaald`, u);
   };
+
+  /** Takes a recipe out of the plan: on this one day that has passed, or on every day still to come. */
+  const unplan = (r: Recipe, day?: PastPlan) => {
+    if (day) return void applyPlan({ ...s.plan }, `${r.t} is uit het plan`, day);
+    const u = { ...snap(), plan: s.plan };
+    if (s.picked === r.id) set({ picked: null });
+    void applyPlan(Object.fromEntries(Object.entries(s.plan).filter(([d, p]) => +d < today || p.recipeId !== r.id)), null);
+    say(`${r.t} is uit het plan`, u);
+  };
+  const head = (r: Recipe, day: string, todo: number, key: string, day0?: PastPlan) => (
+    <SwipeRow desktop={desktop} label={r.t} second={{ label: 'Andere dag', icon: 'week', run: () => plan(r.id, undefined, day0) }} onRemove={() => unplan(r, day0)}>
+      <RecipeHead r={r} day={day} todo={todo} open={full === key} onToggle={() => setFull(full === key ? null : key)} />
+    </SwipeRow>
+  );
 
   const [adding, setAdding] = useState(false);
   // Drawn at once: iOS only brings up the keyboard straight from the tap.
@@ -141,14 +154,14 @@ export function Lijst() {
           )}
         </form>
       </Unfold>
-      {groups.length === 0 && bought.length === 0 ? (
+      {groups.length === 0 && bought.length === 0 && past.length === 0 ? (
         <Empty icon="bag" title="Niets te halen" text="Plan een recept in; wat ontbreekt, en wat uit Meestal in huis op is, komt hier vanzelf." action={<Btn variant="ghost" onClick={() => go('week')}>Naar Weekplanner</Btn>} />
       ) : (
         <div className={desktop ? 'lgroups' : 'lgroups lone'} ref={box}>
           {groups.map(([k, t, sub, g]) => (
             <section key={k} className="lgroup">
               {byId.has(k) ? (
-                <RecipeHead r={byId.get(k)!} day={sub} todo={g.length} open={full === k} onToggle={() => setFull(full === k ? null : k)} />
+                head(byId.get(k)!, sub, g.length, k)
               ) : (
                 <h2 className="ghead">
                   <span className="gh-t"><I n={k === 'vast' ? 'infinity' : 'plus'} s={15} />{t}</span>
@@ -179,6 +192,20 @@ export function Lijst() {
               </ul>}
             </section>
           ))}
+          {past.length > 0 && (
+            <section className="lgroup l-past">
+              <h2 className="ghead"><span className="gh-t"><I n="clock" s={15} />Verstreken</span><span>Telt niet mee op je lijst</span></h2>
+              {past.map((p) => {
+                const r = byId.get(p.recipeId)!, key = `past-${p.iso}`;
+                return (
+                  <div key={`${key}-${r.id}`}>
+                    {head(r, longDay(p.iso), 0, key, p)}
+                    <Unfold open={full === key}><AllIngs r={r} onStock={(i) => stock(i, ids.some((x) => byId.get(x)!.ings.some((j) => j.k === i.k)))} /></Unfold>
+                  </div>
+                );
+              })}
+            </section>
+          )}
           {bought.length > 0 && (
             <section className="lgroup">
               <h2 className="ghead"><span className="gh-t"><I n="check" s={15} w={2.6} />Gekocht · staat in je keukenkast</span></h2>
@@ -196,7 +223,7 @@ export function Lijst() {
           )}
         </div>
       )}
-      {!desktop && items.length > 0 && <p className="help">Tik aan wat je hebt gekocht. Tik op een recept om alles te zien wat erin gaat en wat je in huis hebt.</p>}
+      {!desktop && (ids.length > 0 || past.length > 0) && <p className="help">Tik aan wat je hebt gekocht. Tik op een recept om alles te zien wat erin gaat. Schuif het naar links voor een andere dag of om het weg te halen.</p>}
       {!adding && !desktop && <MainBar desktop={false}><BarActions main={addBtn} more={more} /></MainBar>}
       {desktop && <MainBar desktop><BarActions
         second={<><Btn

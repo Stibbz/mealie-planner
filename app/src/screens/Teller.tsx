@@ -2,13 +2,12 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError, changeOwnRecipe, counterRecipes, dayMacros, dropEntry, dropRecipe, isOwn, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
   mealMacros, newId, newOwnId, OWN_TAG, ownAsRecipe, pickVariant, putEntry, recipeEntry, recipeOf, replaceByRecipe, saveOwnRecipe, servingFor, setTargets, syncWeek, thisWeek, todayIso, unvalued,
-  useCounter, type Entry, type M, type MealKey,
-} from '../lib/counter';
+  useCounter, type Entry, type M, type MealKey, itemsOf } from '../lib/counter';
 import { DAYS, DAYS_LONG, daysLeftN, evalR, fmtQty, inHuis, status, toggleIng, type Pantry, type Recipe } from '../lib/model';
 import { draft, keepDraft } from '../lib/keep';
 import { pieceLine } from '../lib/piece';
 import { fuzzy } from '../lib/search';
-import { roomFor, suggest } from '../lib/suggest';
+import { DAY_FILLED, roomFor, suggest } from '../lib/suggest';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
 import { BarActions, Btn, Nested, PillTabs, reduced, SwipeMenu, SwipeRow, Toggle } from '../ui/fx';
@@ -60,7 +59,6 @@ const goTo = (id: string) => {
 };
 /** Above the save button, once you tried to save: what is still missing. */
 const Foot = ({ problem }: { problem: string }) => (problem ? <p className="cp-foot err" role="alert"><I n="info" s={16} w={2.4} /> {problem}</p> : null);
-const itemsOf = (es: Entry[]) => es.flatMap((e) => (e.k ? [{ k: e.k, label: e.label ?? e.k }] : ingsOf(e).map((i) => ({ k: i.k, label: i.label }))));
 
 const posNum = (v: string) => { const n = Number(v.replace(',', '.')); return v.trim() !== '' && n >= 0.25 && n <= 100 ? n : null; };
 /** What the recipe makes and what you eat of it: two numbers you type, both free to be 1,33. Without `eaten` only what it makes. */
@@ -137,7 +135,7 @@ export function Teller() {
   const day = pg.day ?? todayIso();
   const setDay = (d: string) => setPg({ day: d });
   useEffect(() => void loadCounter(isos[0], isos[6]), [s.token]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (s.dinner) syncWeek(day, s.dinner[day]); }, [day, s.dinner, c.loaded, s.recipes]);
+  useEffect(() => { if (s.dinner) syncWeek(day, s.dinner[day], Object.values(s.dinner).includes(c.weekRid[day])); }, [day, s.dinner, c.loaded, s.recipes]);
   const d = c.days[day] ?? emptyDay();
   // Right after a refresh the recipe to change is not loaded yet.
   const ready = !pg.recipe || !!recipeOf(pg.recipe);
@@ -184,7 +182,8 @@ export function Teller() {
   const h = new Date().getHours();
   const now = day === todayIso() ? (h < 11 ? 'Ontbijt' : h < 15 ? 'Lunch' : h < 21 ? 'Diner' : 'Tussendoortjes') : null;
   const next = MEAL_LIST.find((x) => (now ? x.label === now : !d[x.k].length)) ?? MEAL_LIST[2];
-  const mainBtn = pageKey == null && <Btn variant="primary" icon="plus" full onClick={() => setPg({ meal: next.k })}>{next.label} {d[next.k].length ? 'aanvullen' : 'invullen'}</Btn>;
+  const enough = total.kcal >= tg.kcal * DAY_FILLED;
+  const mainBtn = pageKey == null && <Btn variant={pg.sug && enough ? 'ghost' : 'primary'} icon="plus" full onClick={() => setPg({ meal: next.k })}>{next.label} {d[next.k].length ? 'aanvullen' : 'invullen'}</Btn>;
 
   if (!c.available)
     return (
@@ -251,10 +250,16 @@ export function Teller() {
             );
           })}
         </div>
-        {mainBtn && <MainBar desktop={desktop}>{mainBtn}</MainBar>}
+        {mainBtn && <MainBar desktop={desktop}>{pg.sug ? (enough ? <BarActions second={mainBtn} main={<BackToSug main />} /> : <BarActions second={<BackToSug />} main={mainBtn} />) : mainBtn}</MainBar>}
       </div>
     </Nested>
   );
+}
+
+/** Back to the suggestions, for who came from their day filter. Everything on the day is saved already. */
+function BackToSug({ main }: { main?: boolean }) {
+  const { go } = useUi();
+  return <Btn variant={main ? 'primary' : 'ghost'} icon={main ? 'koken' : undefined} full onClick={() => go('suggesties')}>Naar suggesties</Btn>;
 }
 
 /** One meal: what is in it and how much each item adds, food to add, and what would fit. */
@@ -262,7 +267,8 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
   const tick = useTick();
   const { s, say } = useApp();
   const c = useCounter();
-  const { desktop, setPg } = useUi();
+  const { desktop, pg, setPg } = useUi();
+  const enough = !!pg.sug && dayMacros(c.days[day] ?? emptyDay()).kcal >= c.targets.kcal * DAY_FILLED;
   const ml = MEAL_LIST.find((x) => x.k === meal)!;
   const list = c.days[day]?.[meal] ?? [];
   const mm = mealMacros(list);
@@ -277,7 +283,10 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
   };
   return (
     <NestPage back="Caloriënteller" onBack={onBack} title={ml.label} sub={`${dayName(day)} ${fmtDate(dateOf(day))}`} className="meal-page"
-      foot={<BarActions
+      foot={pg.sug ? <BarActions
+        second={enough ? <Btn variant="secondary" full onClick={() => setPg({ adding: meal })}>Eten toevoegen</Btn> : <BackToSug />}
+        main={enough ? <BackToSug main /> : <Btn variant="primary" icon="plus" full onClick={() => setPg({ adding: meal })}>Eten toevoegen</Btn>}
+        more={list.length > 1 ? [{ label: 'Bewaar als recept', icon: 'copy', onSelect: () => setPg({ saving: meal }) }] : []} /> : <BarActions
         second={list.length > 1 && <Btn variant="secondary" full onClick={() => setPg({ saving: meal })}>Bewaar als recept</Btn>}
         main={<Btn variant="primary" icon="plus" full onClick={() => setPg({ adding: meal })}>Eten toevoegen</Btn>} />}>
       {list.length > 0 && (

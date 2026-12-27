@@ -7,6 +7,8 @@ import type { Entry, MealKey } from './counter';
 /** Pages open inside a tab. `day` belongs to the screen but is no step of its own. */
 export interface Pages {
   day?: string;
+  /** You came from the day filter in Suggesties to fill in your day: the bar has a button back. */
+  sug?: boolean;
   goal?: boolean;
   /** The page of one meal; adding to it and opening an item lie on top of it. */
   meal?: MealKey;
@@ -28,7 +30,7 @@ export interface Nav {
   origin: Tab | null;
   waardes: boolean;
   settings: boolean;
-  planFor: { id: string; day?: number; from?: string } | null;
+  planFor: { id: string; day?: number; from?: string; move?: { iso: string; recipeId: string; entryId: number } } | null;
   pg: Pages;
 }
 

@@ -60,3 +60,15 @@ export function suggest<T>(list: Candidate<T>[], r: Room, n = 4): Candidate<T>[]
     .slice(0, n)
     .map(({ x }) => x);
 }
+
+/** How much of your day must be filled in before "what still fits" says anything: half of the calories. */
+export const DAY_FILLED = 0.5;
+export interface Fit { portion: 1 | 0.75; /** What a whole portion would put you over, most over first. */ over: { k: keyof SM; n: number }[] }
+/** Does a recipe still fit in what is left of the day, whole or as 0.75 portion? Null: not even that. */
+export function dayFit(m: SM, left: SM): Fit | null {
+  const over = (x: number) => MACROS.map((k) => ({ k, n: Math.round(m[k] * x) - Math.round(left[k]) })).filter((o) => o.n > 0);
+  const whole = over(1);
+  if (!whole.length) return { portion: 1, over: [] };
+  if (over(0.75).length) return null;
+  return { portion: 0.75, over: whole.sort((a, b) => b.n / Math.max(1, left[b.k]) - a.n / Math.max(1, left[a.k])) };
+}

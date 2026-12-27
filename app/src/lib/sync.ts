@@ -1,5 +1,5 @@
 import { favoriteIds, getRecipe, listRecipes, type Conn } from './mealie';
-import { normalize, stampOf, type Recipe } from './model';
+import { madeOn, normalize, stampOf, type Recipe } from './model';
 
 // Summaries carry no ingredients, so every recipe needs its own detail call.
 // Only recipes whose update stamp changed since the cached copy are refetched.
@@ -10,7 +10,7 @@ export async function syncRecipes(conn: Conn, cached: Recipe[]): Promise<{ recip
   const todo: number[] = [];
   summaries.forEach((s, i) => {
     const c = bySlug.get(s.slug);
-    if (c && c.stamp && c.stamp === stampOf(s)) out[i] = c;
+    if (c && c.stamp && c.stamp === stampOf(s)) out[i] = c.made === madeOn(s.lastMade) ? c : { ...c, made: madeOn(s.lastMade) };
     else todo.push(i);
   });
   let next = 0;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useApp } from '../state';
+import { useApp, type PastPlan } from '../state';
 import { backTo, type Pages } from '../lib/nav';
 import type { Tab } from '../lib/route';
 import { morph } from './motion';
@@ -30,8 +30,9 @@ export function useUi() {
       land?.();
     },
     origin: s.origin,
-    plan: (id: string, day?: number) =>
-      set((st) => ({ settings: false, planFor: { id, day, from: st.tab === 'suggesties' && st.open === id ? st.recipes.find((r) => r.id === id)?.t : undefined } })),
+    /** Pick a day for a recipe. `move`: the passed day it comes from. */
+    plan: (id: string, day?: number, move?: PastPlan) =>
+      set((st) => ({ settings: false, planFor: { id, day, move, from: st.tab === 'suggesties' && st.open === id ? st.recipes.find((r) => r.id === id)?.t : undefined } })),
     settings: () => set({ settings: true, planFor: null }),
   } as {
     desktop: boolean;
@@ -46,7 +47,7 @@ export function useUi() {
     recipe: string | null;
     openRecipe: (id: string | null, from?: Tab) => void;
     origin: Tab | null;
-    plan: (id: string, day?: number) => void;
+    plan: (id: string, day?: number, move?: PastPlan) => void;
     settings: () => void;
   };
 }

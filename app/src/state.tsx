@@ -12,10 +12,13 @@ import { syncRecipes } from './lib/sync';
 
 export type { Tab };
 export type Plan = Record<number, { recipeId: string; entryId?: number }>;
+/** A recipe planned on a day that has passed. */
+export interface PastPlan { iso: string; recipeId: string; entryId: number }
 
 export interface Undo {
   pantry?: Partial<Pantry> & { picked?: string | null; bought?: Record<string, true>; dismissed?: Record<string, true>; added?: Record<string, number> };
   plan?: Plan;
+  past?: PastPlan;
   favs?: string[];
   run?: () => void;
 }
@@ -41,6 +44,8 @@ export interface State extends Saved {
   loading: boolean;
   offline: boolean;
   plan: Plan;
+  // Planned on one of the six days before today, whichever week the planner shows.
+  past: PastPlan[];
   // Dinner per date from Mealie, for the Caloriënteller (its week can differ from the planner's).
   dinner: Record<string, string> | null;
   // Recipe opened in Suggesties. Lives in the URL, so every browser tab can show its own.
@@ -53,7 +58,7 @@ export interface State extends Saved {
   prefs: Prefs;
   waardes: boolean;
   settings: boolean;
-  planFor: { id: string; day?: number; from?: string } | null;
+  planFor: { id: string; day?: number; from?: string; move?: PastPlan } | null;
   pg: Pages; // pages open inside the tab
   toast: string | null;
   toastId: number;
@@ -105,6 +110,7 @@ function initial(): State {
     loading: !!token && !cache,
     offline: false,
     plan: {},
+    past: [],
     dinner: null, // not known until Mealie has answered
     open: route.id,
     origin: null,
@@ -209,8 +215,10 @@ function useAppState() {
   );
 
   const loadPlan = useCallback(async () => {
-    const own = thisWeek()[0];
-    const start = isoOf(own) < week[0].iso ? isoOf(own) : week[0].iso;
+    const now = new Date();
+    const today = isoOf(now);
+    const ago = isoOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6));
+    const start = [isoOf(thisWeek()[0]), week[0].iso, ago].sort()[0];
     const entries = await api.getMealplans(conn(), start, week[6].iso);
     const dinner: Record<string, string> = {};
     entries
@@ -225,7 +233,12 @@ function useAppState() {
         const d = week.findIndex((w) => w.iso === e.date);
         if (d >= 0 && !plan[d]) plan[d] = { recipeId: e.recipeId!, entryId: e.id };
       });
-    set({ plan, dinner });
+    const past = entries
+      .filter((e) => e.recipeId && e.date < today && e.date >= ago)
+      .sort((a, b) => a.date.localeCompare(b.date) || rank(a.entryType) - rank(b.entryType))
+      .filter((e, i, all) => all.findIndex((x) => x.date === e.date) === i)
+      .map((e) => ({ iso: e.date, recipeId: e.recipeId!, entryId: e.id }));
+    set({ plan, past, dinner });
   }, [conn, week, set]);
 
   // Only the configured Mealie server can vouch for who a token belongs to.
@@ -391,10 +404,13 @@ function useAppState() {
   );
 
   const applyPlan = useCallback(
-    async (next: Plan, msg: string | null) => {
+    // `gone`: a day that has passed and leaves the plan too; it can be of last week.
+    async (next: Plan, msg: string | null, gone?: PastPlan) => {
       const prev = ref.current.plan;
-      set({ plan: next });
-      if (msg) say(msg, { plan: prev });
+      const at = gone ? week.findIndex((w) => w.iso === gone.iso) : -1;
+      if (at >= 0) delete (next = { ...next })[at];
+      set((st) => ({ plan: next, past: gone ? st.past.filter((p) => p.iso !== gone.iso) : st.past }));
+      if (msg) say(msg, { plan: prev, past: at < 0 ? gone : undefined });
       try {
         const c = conn();
         for (let d = 0; d < 7; d++) {
@@ -404,6 +420,7 @@ function useAppState() {
           if (a?.entryId != null) await api.deleteMealplan(c, a.entryId);
           if (b) await api.createMealplan(c, week[d].iso, b.recipeId);
         }
+        if (gone && at < 0) await api.deleteMealplan(c, gone.entryId);
         await loadPlan();
       } catch (e) {
         onError(e, 'Het weekplan kon niet in Mealie worden opgeslagen');
@@ -446,10 +463,13 @@ function useAppState() {
     if (!u) return;
     window.clearTimeout(toastTimer.current);
     set({ ...(u.pantry ?? {}), toast: null, undo: null });
-    if (u.plan) void applyPlan(u.plan, null);
+    // A day of last week is not in the plan, so it goes back by itself.
+    const back = u.past;
+    if (back) void api.createMealplan(conn(), back.iso, back.recipeId).then(() => applyPlan(u.plan ?? ref.current.plan, null)).catch((e) => onError(e, 'Het weekplan kon niet in Mealie worden opgeslagen'));
+    else if (u.plan) void applyPlan(u.plan, null);
     if (u.favs) void setFavs(u.favs);
     u.run?.();
-  }, [set, applyPlan, setFavs]);
+  }, [set, applyPlan, setFavs, conn, onError]);
 
   const snap = useCallback((): Undo => {
     const st = ref.current;
@@ -482,8 +502,8 @@ function useAppState() {
   const cooked = useCallback(
     (r: Recipe) => {
       const u = snap();
-      set((st) => ({ ...consumeIngs(st, r.ings.map((i) => i.k)), picked: st.picked === r.id ? null : st.picked }));
-      say(`${r.t} gekookt · gebruikte ingrediënten opgeruimd`, u);
+      set((st) => ({ ...consumeIngs(st, r.ings.map((i) => i.k)), picked: st.picked === r.id ? null : st.picked, recipes: st.recipes.map((x) => (x.id === r.id ? { ...x, made: isoOf(new Date()) } : x)) }));
+      say(`${r.t} gekookt · gebruikte ingrediënten opgeruimd`, { ...u, run: () => set((st) => ({ recipes: st.recipes.map((x) => (x.id === r.id ? { ...x, made: r.made } : x)) })) });
       api.markLastMade(conn(), r.slug).catch((err) => onError(err, 'Mealie kon niet bijwerken wanneer je dit voor het laatst kookte'));
     },
     [snap, set, say, conn, onError],
@@ -495,7 +515,7 @@ function useAppState() {
       const from = ref.current;
       // Back on a screen you find it as you left it; its own tab once more goes to its first page, at the top.
       if (from.tab === tab) pane?.scrollTo({ top: 0 });
-      else if (!Object.entries(from.pg).some(([k, v]) => k !== 'day' && v != null) && !from.settings && !from.waardes && !from.planFor) tabScroll[from.tab] = pane?.scrollTop ?? 0;
+      else if (!Object.entries(from.pg).some(([k, v]) => k !== 'day' && k !== 'sug' && v != null) && !from.settings && !from.waardes && !from.planFor) tabScroll[from.tab] = pane?.scrollTop ?? 0;
       set((st) => ({
         tab,
         origin: null,
