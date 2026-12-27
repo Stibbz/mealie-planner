@@ -11,7 +11,7 @@ import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
 import { FormBar } from '../ui/motion';
 import { useUi } from '../ui/ctx';
-import { Btn, reduced } from '../ui/fx';
+import { Btn, reduced, SwipeRow } from '../ui/fx';
 import { ahIdOf } from '../ui/ahmenu';
 import { I, type IconName } from '../ui/icons';
 import { Kcal, MacroLine } from '../ui/wheel';
@@ -683,6 +683,7 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
   q?: string; setQ?: (v: string) => void; id: string; label?: string; onPick: (k: string, label: string, key: string | null) => void; exclude?: string[]; suggest?: boolean;
 }) {
   const { foods } = useApp();
+  const { desktop } = useUi();
   const c = useCounter();
   const [qOwn, setQOwn] = useState('');
   const qp = q ?? qOwn;
@@ -730,12 +731,12 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
               const e = foodEntry(i.k, i.label, v?.key);
               const shown = v ?? pickVariant(i.k);
               return (
-                <li key={i.k}>
+                <li key={i.k}><SwipeRow none desktop={desktop} label={i.label}>
                   <button type="button" className="pick-r" onClick={() => pick(i.k, i.label, v?.key ?? null)}>
                     <Card ah={ahIdOf(shown.key)} title={shown.source === 'none' ? i.label : dName(shown)} m={shown.source === 'none' && adds ? null : entryMacros(e)} icon={adds ? 'plus' : 'chevronRight'}
                       left={<>{fmtQ(e.grams!)} g{shown.source === 'none' ? ` · ${MISSING.toLowerCase()}` : (!adds || qp) && <SrcTag src={shown.source} edited={shown.edited} k={shown.key} />}</>} />
                   </button>
-                </li>
+                </SwipeRow></li>
               );
             })}
           </ul>

@@ -357,11 +357,12 @@ const BEFORE_N = 6;
 /**
  * Food for this meal. First everything you had at this kind of meal before, then recipes meant for it that you
  * have not had there yet; both sorted by what fits best in the day (lib/suggest.ts). What a tap does is up to the page.
- * `short`: only the few best, for the window in which you add.
+ * `short`: only the few best products, for the tab Producten in the window in which you add.
  */
 function Suggestions({ day, meal, skip = [], short, onAdd }: { day: string; meal: MealKey; skip?: string[]; short?: boolean; onAdd: (e: Entry, from: Element | null) => void }) {
   const { s, foods } = useApp();
   const c = useCounter();
+  const { desktop } = useUi();
   const [all, setAll] = useState(false);
   const ml = MEAL_LIST.find((x) => x.k === meal)!;
   const d = c.days[day] ?? emptyDay();
@@ -413,18 +414,18 @@ function Suggestions({ day, meal, skip = [], short, onAdd }: { day: string; meal
       {l.map(({ item, m }) => {
         const no = unvalued(item.e).length > 0;
         return (
-          <li key={item.id}>
+          <li key={item.id}><SwipeRow none desktop={desktop} label={item.name}>
             <button type="button" className="pick-r" aria-label={`${item.name} toevoegen`} onClick={(ev) => onAdd({ ...item.e, id: newId() }, ev.currentTarget.querySelector('.card-b > svg'))}>
               <Card ah={item.e.k ? ahIdOf(pickVariant(item.e.k).key) : null} thumb={item.r && <Thumb r={item.r} />} title={item.name} m={no && item.e.k ? null : m} icon="plus"
                 left={<>{portion(item.e)}{no ? <span className="st-miss">{MISSING}</span> : past ? null : item.miss ? <span className="st-miss">{item.e.k ? 'Niet op voorraad' : missText(item.miss)}</span> : <span className="st-ok">In huis</span>}</>} />
             </button>
-          </li>
+          </SwipeRow></li>
         );
       })}
     </ul>
   );
   if (short) {
-    const few = [...suggest(before, room), ...fresh].slice(0, 4);
+    const few = suggest(before.filter((x) => x.item.e.k), room);
     return few.length ? <section className="mp-sug"><h3 className="as-h">Suggesties</h3>{list(few)}</section> : null;
   }
   if (!before.length && !fresh.length && left >= 50) return null;
