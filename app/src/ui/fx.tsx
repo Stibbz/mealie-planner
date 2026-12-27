@@ -628,7 +628,7 @@ const SWIPE_OPEN = 'swiperow-open';
  * so it must not slide as well. `right`: something harmless a swipe to the right does at once (left stays
  * reserved for removing); the caller offers undo.
  */
-export function SwipeRow({ onRemove, desktop, label, still = false, right, del: delL = 'Weghalen', delIcon = 'trash', second, children }: { delIcon?: IconName; /** Another action for this row, uncovered beside the one that removes. */ second?: RowAction; /** The words on the button that removes. */ del?: string; right?: { label: string; icon: IconName; run: () => void }; onRemove: () => unknown; desktop: boolean; label: string; still?: boolean; children: ReactNode | ((del: ReactNode) => ReactNode) }) {
+export function SwipeRow({ none = false, onRemove = () => undefined, desktop, label, still = false, right, del: delL = 'Weghalen', delIcon = 'trash', second, children }: { /** Nothing under this row: it gives a little and springs back, so you feel that it has no actions (Chad). */ none?: boolean; delIcon?: IconName; /** Another action for this row, uncovered beside the one that removes. */ second?: RowAction; /** The words on the button that removes. */ del?: string; right?: { label: string; icon: IconName; run: () => void }; onRemove?: () => unknown; desktop: boolean; label: string; still?: boolean; children: ReactNode | ((del: ReactNode) => ReactNode) }) {
   const box = useRef<HTMLDivElement>(null);
   const me = useRef(Math.random());
   const g = useRef<{ x: number; y: number; id: number; lock: boolean | null; base: number } | null>(null);
@@ -658,6 +658,7 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, del: 
     // Did it fail (offline), then the row comes back.
     window.setTimeout(() => void Promise.resolve(onRemove()).catch(() => { setGone(false); setDx(0); if (el) el.style.height = ''; }), reduced() ? 0 : 380);
   };
+  if (desktop && none) return <>{typeof children === 'function' ? children(null) : children}</>;
   if (desktop) {
     return (
       <div ref={box} className={`swipe desk-row ${gone ? 'gone' : ''}`}>
@@ -675,6 +676,7 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, del: 
     setDrag(false);
     if (!s?.lock) return;
     swiped.current = Date.now();
+    if (none) return setDx(0);
     if (right && dxRef.current > 108 * 0.6) {
       setDx(0);
       navigator.vibrate?.(8);
@@ -689,7 +691,7 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, del: 
       ref={box}
       className={`swipe ${gone ? 'gone' : ''}`}
       onKeyDown={(e) => {
-        if ((e.target as HTMLElement).closest('input')) return;
+        if (none || (e.target as HTMLElement).closest('input')) return;
         if (e.key === 'Delete' || e.key === 'Backspace') (e.preventDefault(), reveal());
         else if (e.key === 'Escape' && dxRef.current !== 0) (e.preventDefault(), e.stopPropagation(), setDx(0), box.current?.querySelector<HTMLElement>('.swipe-fg button')?.focus());
       }}
@@ -711,7 +713,7 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, del: 
         }
         const x = s.base + mx;
         // Past the button it only gives a little, so it never feels like it will delete by itself.
-        setDx(x > 0 ? (right ? Math.min(x, 108 + (x - 108) / 4) : x / 6) : x < -REVEAL ? -REVEAL + (x + REVEAL) / 4 : x);
+        setDx(none ? Math.max(-32, Math.min(32, x / 5)) : x > 0 ? (right ? Math.min(x, 108 + (x - 108) / 4) : x / 6) : x < -REVEAL ? -REVEAL + (x + REVEAL) / 4 : x);
       }}
       onPointerUp={end}
       onPointerCancel={end}
@@ -724,13 +726,13 @@ export function SwipeRow({ onRemove, desktop, label, still = false, right, del: 
       {right && (
         <div className={`swipe-in ${dx > 108 * 0.6 ? 'go' : ''}`} style={{ opacity: Math.max(0, Math.min(1, dx / 40)) }} aria-hidden="true"><span><I n={right.icon} s={18} w={2.6} />{right.label}</span></div>
       )}
-      <div className="swipe-bg" style={{ opacity: Math.min(1, -dx / 40) }}>
+      {!none && <div className="swipe-bg" style={{ opacity: Math.min(1, -dx / 40) }}>
         {second && <button type="button" className="swipe-act" aria-label={`${label}: ${second.label.toLowerCase()}`} tabIndex={isOpen ? 0 : -1} onClick={() => (setDx(0), second.run())}><I n={second.icon} s={17} w={2.2} /><span>{second.label}</span></button>}
         <HoldButton icon={delIcon} className="swipe-del" label={delL} aria={`${label}: ${delL.toLowerCase()}`} holdText="Houd vast…" tabIndex={isOpen ? 0 : -1} onConfirm={remove} />
-      </div>
+      </div>}
       <div className="swipe-fg" style={{ transform: gone ? 'translateX(-105%)' : `translateX(${dx}px)`, transition: drag ? 'none' : undefined }}>
         {typeof children === 'function' ? children(null) : children}
-        {!isOpen && <button type="button" className="swipe-kb" onClick={reveal}><I n={second ? 'pencil' : delIcon} s={15} /><span>{second ? 'Opties' : delL}<span className="sr">: {label}</span></span></button>}
+        {!none && !isOpen && <button type="button" className="swipe-kb" onClick={reveal}><I n={second ? 'pencil' : delIcon} s={15} /><span>{second ? 'Opties' : delL}<span className="sr">: {label}</span></span></button>}
       </div>
     </div>
   );

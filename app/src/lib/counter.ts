@@ -65,6 +65,7 @@ export interface M {
   f: number;
 }
 
+export interface Before { rid?: string; k?: string; label?: string; first: string }
 interface CState {
   available: boolean; // the server has counter storage
   products: boolean; // the server has the nutrition database
@@ -76,6 +77,8 @@ interface CState {
   lastUse: Record<string, { amounts: Record<string, number>; made: number; eaten: number }>;
   lastVariant: Record<string, string>;
   lastGrams: Record<string, number>;
+  /** What you had at each meal, most recent first; `first` is the first day you had it there. */
+  before: Partial<Record<MealKey, Before[]>>;
   info: Record<string, IngInfo>;
   own: OwnRecipe[];
 }
@@ -105,6 +108,7 @@ let state: CState = {
   lastUse: {},
   lastVariant: {},
   lastGrams: {},
+  before: {},
   info: {},
   own: [],
 };
@@ -214,6 +218,7 @@ export async function loadCounter(from: string, to: string, force = false) {
       lastUse: CState['lastUse'];
       lastVariant: Record<string, string>;
       lastGrams: Record<string, number>;
+      before?: CState['before'];
       recipes?: OwnRecipe[];
     }>('GET', `/api/counter?from=${from}&to=${to}`);
     const days: Record<string, DayPlan> = {};
@@ -231,6 +236,7 @@ export async function loadCounter(from: string, to: string, force = false) {
       lastUse: r.lastUse,
       lastVariant: r.lastVariant,
       lastGrams: r.lastGrams,
+      before: r.before ?? {},
       own: r.recipes ?? s.own,
     }));
   } catch (e) {

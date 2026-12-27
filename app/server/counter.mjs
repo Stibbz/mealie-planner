@@ -82,6 +82,9 @@ export function createCounter(db, nutrition) {
       ON CONFLICT(user_id) DO UPDATE SET kcal = excluded.kcal, carb = excluded.carb, protein = excluded.protein,
         fat = excluded.fat, updated_at = datetime('now')`),
     entries: db.prepare(`SELECT * FROM counter_entry WHERE user_id = ? AND day BETWEEN ? AND ? ORDER BY day, meal, pos, rowid`),
+    // Everything you ever had at each meal, most recent first.
+    before: db.prepare(`SELECT meal, recipe_id, food_key, food_label, MIN(day) AS first, MAX(day) AS last FROM counter_entry
+      WHERE user_id = ? GROUP BY meal, recipe_id, food_key ORDER BY last DESC`),
     days: db.prepare('SELECT day, week_recipe FROM counter_day WHERE user_id = ? AND day BETWEEN ? AND ?'),
     uses: db.prepare('SELECT recipe_id, amounts, made, eaten FROM counter_recipe_use WHERE user_id = ?'),
     ings: db.prepare('SELECT ing_key, variant, grams FROM counter_ingredient WHERE user_id = ?'),
@@ -137,6 +140,11 @@ export function createCounter(db, nutrition) {
       if (i.variant) lastVariant[i.ing_key] = i.variant;
       if (i.grams != null) lastGrams[i.ing_key] = i.grams;
     }
+    const before = {};
+    for (const b of q.before.all(userId)) {
+      const l = (before[b.meal] ??= []);
+      if (l.length < 60) l.push({ ...(b.recipe_id ? { rid: b.recipe_id } : { k: b.food_key, label: b.food_label ?? b.food_key }), first: b.first });
+    }
     const weekRid = {};
     for (const d of q.days.all(userId, from, to)) weekRid[d.day] = d.week_recipe;
     return {
@@ -146,6 +154,7 @@ export function createCounter(db, nutrition) {
       lastUse,
       lastVariant,
       lastGrams,
+      before,
       recipes: q.recipes.all(userId).map((r) => ({ id: r.id, name: r.name, made: r.made, meal: r.meal, ings: json(r.ings, []), ...(r.gone_at ? { gone: true } : {}) })),
     };
   }

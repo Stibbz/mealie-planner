@@ -1,6 +1,6 @@
-// What to eat next, ranked for one meal. Early in the day there is plenty of room, so what is in the house
-// and what has protein comes first. As the meals ahead run out, the ranking shifts to what fits the
-// calories and macros that are left. Only meals from this one on count as ahead: a skipped breakfast
+// What to eat next, ranked for one meal. Once something is in the day, what fits best in the calories and
+// macros that are left comes first (Chad). With nothing filled in yet there is little to fit, so what is in the
+// house and what has protein comes first, shifting to what fits as the meals ahead run out. Only meals from this one on count as ahead: a skipped breakfast
 // stays skipped, and what it would have had goes to the rest of the day.
 // No imports that run, so the prototype and the tests can use this file as it is.
 
@@ -14,6 +14,8 @@ export interface Room {
   budget: SM;
   /** 0 with the whole day ahead, 1 when this is the last meal. */
   tight: number;
+  /** Another meal has something in it, so there is a day to fit into. */
+  begun: boolean;
 }
 
 const ORDER: SMeal[] = ['ontbijt', 'lunch', 'diner'];
@@ -32,7 +34,8 @@ export function roomFor(meal: SMeal, day: Record<SMeal, SM>, target: SM, hour: n
   const share = WEIGHT[meal] / (WEIGHT[meal] + later);
   // What this meal already holds is part of its share.
   const budget = map((k) => Math.max(0, Math.min(left[k], (left[k] + day[meal][k]) * share - day[meal][k])));
-  return { left, budget, tight: Math.min(1, Math.max(0, (share - 0.3) / 0.7)) };
+  const begun = (Object.keys(day) as SMeal[]).some((x) => x !== meal && day[x].kcal > 0);
+  return { left, budget, begun, tight: Math.min(1, Math.max(0, (share - 0.3) / 0.7)) };
 }
 
 export function score<T>(x: Candidate<T>, r: Room): number {
@@ -45,20 +48,25 @@ export function score<T>(x: Candidate<T>, r: Room): number {
     const d = (m[k] - r.budget[k]) / Math.max(r.budget[k], k === 'kcal' ? 80 : 8);
     return n + Math.min(1.5, d > 0 ? d * 2 : -d) * (k === 'kcal' ? 0.4 : 0.2);
   }, 0);
-  const fit = Math.max(0, 1 - off);
   const over = Math.max(0, m.kcal - Math.max(0, r.left.kcal)) / Math.max(150, r.left.kcal);
+  // Stock only decides between things that fit about as well.
+  if (r.begun) return 1 - off / 1.5 + 0.1 * x.stock - Math.min(1, over);
+  const fit = Math.max(0, 1 - off);
   return 0.45 * x.stock + 0.55 * ((1 - r.tight) * protein + r.tight * fit) + (x.fits ? 0.15 : 0) - Math.min(1, over);
+}
+
+/** All of them, best first. What has no values can't be compared and goes last. */
+export function rank<T>(list: Candidate<T>[], r: Room): Candidate<T>[] {
+  return list
+    .map((x) => ({ x, s: x.m.kcal > 0 ? score(x, r) : -Infinity }))
+    .sort((a, b) => (a.s === b.s ? 0 : b.s - a.s))
+    .map(({ x }) => x);
 }
 
 /** The best few, or none when the day is full. */
 export function suggest<T>(list: Candidate<T>[], r: Room, n = 4): Candidate<T>[] {
   if (r.left.kcal < 50) return [];
-  return list
-    .filter((x) => x.m.kcal > 0 && x.m.kcal <= r.left.kcal * 1.1)
-    .map((x) => ({ x, s: score(x, r) }))
-    .sort((a, b) => b.s - a.s)
-    .slice(0, n)
-    .map(({ x }) => x);
+  return rank(list.filter((x) => x.m.kcal > 0 && x.m.kcal <= r.left.kcal * 1.1), r).slice(0, n);
 }
 
 /** How much of your day must be filled in before "what still fits" says anything: half of the calories. */

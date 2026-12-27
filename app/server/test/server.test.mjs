@@ -136,6 +136,13 @@ test('another user cannot see or overwrite it', async () => {
 
 test('removing an entry and remembering the week dinner', async () => {
   await call('DELETE', '/api/counter/entry/e2');
+  // What was had at a meal comes back whatever week you look at, once each, with the first day.
+  await call('PUT', '/api/counter/entry', { id: 'b1', day: '2026-11-02', meal: 'snack', k: 'peer', label: 'Peer', grams: 150, variants: {} });
+  await call('PUT', '/api/counter/entry', { id: 'b2', day: '2026-11-05', meal: 'snack', k: 'peer', label: 'Peer', grams: 150, variants: {} });
+  const had = (await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18')).body.before;
+  assert.deepEqual(had.snack, [{ k: 'peer', label: 'Peer', first: '2026-11-02' }]);
+  await call('DELETE', '/api/counter/entry/b1');
+  await call('DELETE', '/api/counter/entry/b2');
   await call('PUT', '/api/counter/day', { day: '2026-12-18', weekRid: 'r-curry' });
   const r = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18');
   assert.equal(r.body.entries.length, 1);

@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ApiError, changeOwnRecipe, counterRecipes, dayMacros, dropEntry, dropRecipe, isOwn, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
+  ApiError, changeOwnRecipe, counterRecipes, dayMacros, dropEntry, dropRecipe, isOwn, macrosLoading, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
   mealMacros, newId, newOwnId, OWN_TAG, ownAsRecipe, pickVariant, putEntry, recipeEntry, recipeOf, replaceByRecipe, saveOwnRecipe, servingFor, setTargets, syncWeek, thisWeek, todayIso, unvalued,
-  useCounter, type Entry, type M, type MealKey, itemsOf } from '../lib/counter';
+  useCounter, type Before, type Entry, type M, type MealKey, itemsOf } from '../lib/counter';
 import { DAYS, DAYS_LONG, daysLeftN, evalR, fmtQty, inHuis, status, toggleIng, type Pantry, type Recipe } from '../lib/model';
 import { draft, keepDraft } from '../lib/keep';
 import { pieceLine } from '../lib/piece';
 import { fuzzy } from '../lib/search';
-import { DAY_FILLED, roomFor, suggest } from '../lib/suggest';
+import { DAY_FILLED, rank, roomFor, suggest } from '../lib/suggest';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
 import { BarActions, Btn, Nested, PillTabs, reduced, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
-import { DraftNote, fly, MainBar, useGlide } from '../ui/motion';
+import { DraftNote, fly, MainBar, Unfold, useGlide } from '../ui/motion';
 import { Dot, Empty, Header, NestPage, Sum, underSum } from '../ui/parts';
 import { COL, HalfWheel, MacroBars, MacroLine, NAME } from '../ui/wheel';
 import { Card, MakeRow, MISSING, ProductPicker, SearchInput, Thumb, VariantPick } from './Products';
@@ -338,8 +338,10 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
           })}
         </ul>
       )}
-      {!list.length && <p className="meta mp-none">{future ? 'Nog niets gepland.' : 'Niets ingevuld. Je kunt dit nog aanvullen.'}</p>}
-      {!list.length && future && <Suggestions day={day} meal={meal} onAdd={(e, from) => {
+      {!list.length && (
+        <button type="button" className="mp-empty" onClick={() => setPg({ adding: meal })}><span className="mp-empty-p"><I n="plus" s={20} w={2.4} /></span>Voeg eten toe</button>
+      )}
+      {!list.length && <Suggestions day={day} meal={meal} onAdd={(e, from) => {
         fly(from, () => [...document.querySelectorAll('.mp-list > li')].pop(), e.rid);
         putEntry(day, meal, e, false);
         say(`${nameOf(e)} staat bij ${ml.label.toLowerCase()} · ${kc(entryMacros(e).kcal)} kcal`, { run: () => dropEntry(day, meal, e.id) });
@@ -350,51 +352,95 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
 /** What the missing ingredients of a recipe are called in a list: always in words, never a bare number. */
 const missText = (n: number) => `Mist ${n} ${n === 1 ? 'ingrediënt' : 'ingrediënten'}`;
 
-/** Food for this meal, given what the rest of the day looks like (lib/suggest.ts). What a tap does is up to the page. */
+/** How many of the things you had at this meal before show at once; the rest unfolds. */
+const BEFORE_N = 6;
+/**
+ * Food for this meal. First everything you had at this kind of meal before, then recipes meant for it that you
+ * have not had there yet; both sorted by what fits best in the day (lib/suggest.ts). What a tap does is up to the page.
+ * `short`: only the few best, for the window in which you add.
+ */
 function Suggestions({ day, meal, skip = [], short, onAdd }: { day: string; meal: MealKey; skip?: string[]; short?: boolean; onAdd: (e: Entry, from: Element | null) => void }) {
   const { s, foods } = useApp();
   const c = useCounter();
+  const [all, setAll] = useState(false);
   const ml = MEAL_LIST.find((x) => x.k === meal)!;
   const d = c.days[day] ?? emptyDay();
-  const stockOf = (r: Recipe) => { const e = evalR(s, r); return e.req.length ? e.haveN / e.req.length : 0; };
+  const today = todayIso();
+  // For a day that has passed it no longer matters what is in the house.
+  const past = day < today;
+  const stockOf = (r: Recipe) => { const e = evalR(s, r); return past ? 1 : e.req.length ? e.haveN / e.req.length : 0; };
   const fits = (r: Recipe) => r.tags.some((t) => ml.tags.includes(t.toLowerCase()) || t === ml.label);
-  // Recipes for this meal, the ones you can make first; and products you have eaten loose before.
-  const recipes = useMemo(() => counterRecipes(s.recipes).filter((r) => r.ings.length > 0 && fits(r)).sort((a, b) => stockOf(b) - stockOf(a)).slice(0, 24), [s.recipes, c.own, meal, s.have, s.staples, s.out]); // eslint-disable-line react-hooks/exhaustive-deps
-  const loose = useMemo(() => Object.keys(c.lastGrams).map((k) => ({ k, label: foods.find((f) => f.k === k)?.label ?? k.charAt(0).toUpperCase() + k.slice(1) })).slice(0, 40), [c.lastGrams, foods]);
-  useEffect(() => void ensureInfo([...recipes.flatMap((r) => r.ings.map((i) => ({ k: i.k, label: i.label }))), ...loose]), [recipes, loose]);
-  const planned = new Set([...skip, ...MEAL_LIST.flatMap((x) => d[x.k].map((e) => e.k ?? e.rid))]);
+  const known = useMemo(() => counterRecipes(s.recipes).filter((r) => r.ings.length > 0), [s.recipes, c.own]);
+  // Had at this meal before: from the server, plus what was added since.
+  const had = useMemo(() => {
+    const here: Before[] = [...Object.entries(c.days).filter(([iso]) => iso <= today && iso !== day).flatMap(([iso, x]) => x[meal].map((e) => ({ rid: e.rid, k: e.k, label: e.label, first: iso }))), ...(c.before[meal] ?? []).filter((x) => x.first <= today)];
+    const rs = new Map<string, Recipe>(), ks = new Map<string, string>();
+    for (const x of here) {
+      if (x.k) ks.has(x.k) || ks.set(x.k, foods.find((f) => f.k === x.k)?.label ?? x.label ?? x.k);
+      else {
+        // An own recipe that was changed since has a new id under the same name.
+        const old = c.own.find((o) => o.id === x.rid && o.gone);
+        const r = known.find((r) => (old ? r.id.startsWith('own-') && r.t === old.name : r.id === x.rid));
+        if (r) rs.set(r.id, r);
+      }
+    }
+    return { rs, ks };
+  }, [c.days, c.before, c.own, known, foods, meal, day, today]);
+  // Then recipes for this meal, the ones you can make first.
+  const others = useMemo(() => known.filter((r) => fits(r) && !had.rs.has(r.id)).sort((a, b) => stockOf(b) - stockOf(a)).slice(0, 24), [known, had, meal, s.have, s.staples, s.out]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => void ensureInfo([...[...had.rs.values(), ...others].flatMap((r) => r.ings.map((i) => ({ k: i.k, label: i.label }))), ...[...had.ks].map(([k, label]) => ({ k, label }))]), [had, others]);
+  const inMeal = new Set([...skip, ...d[meal].map((e) => e.k ?? e.rid)]);
+  const planned = new Set([...inMeal, ...MEAL_LIST.flatMap((x) => d[x.k].map((e) => e.k ?? e.rid))]);
   const sum = Object.fromEntries(MEAL_LIST.map((x) => [x.k, mealMacros(d[x.k])])) as Record<MealKey, M>;
-  const room = roomFor(meal, sum, c.targets, day === todayIso() ? new Date().getHours() : null);
-  // Eaten at this meal before (in the loaded week): a product then fits it.
-  const here = new Set(Object.values(c.days).flatMap((x) => x[meal].map((e) => e.k)));
-  const picks = suggest([
-    ...recipes.filter((r) => !planned.has(r.id) && r.ings.filter((i) => pickVariant(i.k).kcal > 0).length >= r.ings.length * 0.6).map((r) => {
-      const e = recipeEntry(r);
-      return { item: { id: r.id, name: r.t, e, r: r as Recipe | undefined, miss: evalR(s, r).missing.length }, m: entryMacros(e), stock: stockOf(r), fits: true };
-    }),
-    ...loose.filter((x) => !planned.has(x.k)).map((x) => {
-      const e = foodEntry(x.k, x.label);
-      const have = inHuis(s, x.k);
-      return { item: { id: x.k, name: x.label, e, r: undefined, miss: Number(!have) }, m: entryMacros(e), stock: Number(have), fits: here.has(x.k) };
+  const room = roomFor(meal, sum, c.targets, day === today ? new Date().getHours() : null);
+  const ofRecipe = (r: Recipe) => {
+    const e = recipeEntry(r);
+    return { item: { id: r.id, name: r.t, e, r: r as Recipe | undefined, miss: past ? 0 : evalR(s, r).missing.length }, m: entryMacros(e), stock: stockOf(r), fits: true };
+  };
+  const before = rank([
+    ...[...had.rs.values()].filter((r) => !inMeal.has(r.id) && !(c.products && macrosLoading(r))).map(ofRecipe),
+    ...[...had.ks].filter(([k]) => !inMeal.has(k) && (!c.products || c.info[k])).map(([k, label]) => {
+      const e = foodEntry(k, label);
+      const have = past || inHuis(s, k);
+      return { item: { id: k, name: label, e, r: undefined, miss: Number(!have) }, m: entryMacros(e), stock: Number(have), fits: true };
     }),
   ], room);
+  const fresh = suggest(others.filter((r) => !planned.has(r.id) && r.ings.filter((i) => pickVariant(i.k).kcal > 0).length >= r.ings.length * 0.6).map(ofRecipe), room);
   const left = Math.round(room.left.kcal);
-  const why = left < 50 ? 'Je dagdoel is al vol.' : room.tight < 0.5 ? 'Nog genoeg ruimte vandaag: eerst wat je in huis hebt, met veel eiwitten.' : `Nog ${kc(left)} kcal over: eerst wat daar het best in past.`;
-  if (!picks.length && (short || left >= 50)) return null;
+  const why = left < 50 ? 'Je dagdoel is al vol.' : room.begun || room.tight >= 0.5 ? `Nog ${kc(left)} kcal over. Wat daar het best in past staat bovenaan.` : 'Nog genoeg ruimte: bovenaan staat wat je in huis hebt, met veel eiwitten.';
+  const list = (l: typeof before) => (
+    <ul className="pick">
+      {l.map(({ item, m }) => {
+        const no = unvalued(item.e).length > 0;
+        return (
+          <li key={item.id}>
+            <button type="button" className="pick-r" aria-label={`${item.name} toevoegen`} onClick={(ev) => onAdd({ ...item.e, id: newId() }, ev.currentTarget.querySelector('.card-b > svg'))}>
+              <Card ah={item.e.k ? ahIdOf(pickVariant(item.e.k).key) : null} thumb={item.r && <Thumb r={item.r} />} title={item.name} m={no && item.e.k ? null : m} icon="plus"
+                left={<>{portion(item.e)}{no ? <span className="st-miss">{MISSING}</span> : past ? null : item.miss ? <span className="st-miss">{item.e.k ? 'Niet op voorraad' : missText(item.miss)}</span> : <span className="st-ok">In huis</span>}</>} />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+  if (short) {
+    const few = [...suggest(before, room), ...fresh].slice(0, 4);
+    return few.length ? <section className="mp-sug"><h3 className="as-h">Suggesties</h3>{list(few)}</section> : null;
+  }
+  if (!before.length && !fresh.length && left >= 50) return null;
+  const more = before.length - BEFORE_N;
   return (
     <section className="mp-sug">
       <h3 className="as-h">Suggesties</h3>
-      {!short && <p className="meta">{day === todayIso() ? why : why.replace(' vandaag', '')}</p>}
-      <ul className="pick">
-        {picks.map(({ item, m }) => (
-          <li key={item.id}>
-            <button type="button" className="pick-r" aria-label={`${item.name} toevoegen`} onClick={(ev) => onAdd({ ...item.e, id: newId() }, ev.currentTarget.querySelector('.card-b > svg'))}>
-              <Card ah={item.e.k ? ahIdOf(pickVariant(item.e.k).key) : null} thumb={item.r && <Thumb r={item.r} />} title={item.name} m={m} icon="plus"
-                left={<>{portion(item.e)}{item.miss ? <span className="st-miss">{item.e.k ? 'Niet op voorraad' : missText(item.miss)}</span> : <span className="st-ok">In huis</span>}</>} />
-            </button>
-          </li>
-        ))}
-      </ul>
+      <p className="meta">{why}</p>
+      {before.length > 0 && (
+        <>
+          <h4 className="mp-sug-h">{`Eerder bij ${ml.label.toLowerCase()}`}</h4>
+          {list(before.slice(0, BEFORE_N))}
+          {more > 0 && <><Unfold open={all}>{list(before.slice(BEFORE_N))}</Unfold><button type="button" className="mp-sug-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Minder tonen' : `Nog ${more} van eerder`}<I n="chevronDown" s={16} /></button></>}
+        </>
+      )}
+      {fresh.length > 0 && <>{before.length > 0 && <h4 className="mp-sug-h">{`Andere recepten voor ${ml.label.toLowerCase()}`}</h4>}{list(fresh)}</>}
     </section>
   );
 }
@@ -555,7 +601,7 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
                     {isOwn(r) ? (
                       <SwipeRow desktop={desktop} label={r.t} del="Verwijderen" second={{ label: 'Aanpassen', icon: 'pencil', run: () => onCompose(r.t, r.id) }}
                         onRemove={() => say(`${r.t} is verwijderd uit je recepten`, { run: dropRecipe(r.id) })}>{row}</SwipeRow>
-                    ) : row}
+                    ) : <SwipeRow none desktop={desktop} label={r.t}>{row}</SwipeRow>}
                   </li>
                 );
               })}
