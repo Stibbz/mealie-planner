@@ -568,7 +568,6 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
       )}
     </section>
   );
-  const idle = <>{chosen}{day >= todayIso() && <Suggestions short day={day} meal={meal} skip={[...has] as string[]} onAdd={put} />}</>;
   return (
     <NestPage back={back} onBack={onBack} title={`${ml.label} aanvullen`} sub={`${dayName(day)} ${fmtDate(dateOf(day))}`} className="add-page"
       top={list.length > 0 && <Sum m={m} label={empty ? <span className="st-miss">{MISSING}</span> : `${list.length} gekozen`} />}
@@ -581,7 +580,8 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
         items={[{ k: 'prod', label: 'Producten' }, { k: 'rec', label: 'Recepten', badge: tab === 'prod' && qr.trim().length > 1 ? found.length : 0 }]} />
       <div className="ap-cols">
         {tab === 'prod' ? (
-          <section role="tabpanel" aria-label="Producten"><ProductPicker id="ap-prod" adds exclude={list.flatMap((e) => e.k ?? [])} between={<>{idle}<h3 className="as-h">Producten</h3></>} onPick={(k, label, key) => put(foodEntry(k, label, key))} q={qr} setQ={setQr} /></section>
+          <section role="tabpanel" aria-label="Producten"><ProductPicker id="ap-prod" adds exclude={list.flatMap((e) => e.k ?? [])} between={<>{chosen}<h3 className="as-h">Producten</h3></>}
+            after={(shown) => <Suggestions short day={day} meal={meal} skip={[...has, ...shown] as string[]} onAdd={put} />} onPick={(k, label, key) => put(foodEntry(k, label, key))} q={qr} setQ={setQr} /></section>
         ) : (
           <section role="tabpanel" aria-label="Recepten">
             <div className="vadd-in"><I n="search" s={16} />

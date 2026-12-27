@@ -676,9 +676,11 @@ const slug = (x: string) => x.trim().toLowerCase();
  * products), then Albert Heijn and your own database, or make a product of your own. Picking
  * hands back the ingredient and, when the hit was a specific product, its variant.
  */
-export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = true, q, setQ, between, adds }: {
+export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = true, q, setQ, between, after, adds }: {
   /** `between` stands under the search field until you search; `adds`: tapping a product adds it here, no page opens. */
-  between?: ReactNode; adds?: boolean;
+  between?: ReactNode;
+  /** Stands under the list until you search; gets the products that are in the list already. */
+  after?: (shown: string[]) => ReactNode; adds?: boolean;
   /** `q` and `setQ`: the search is shared with another list, which then also says what this is. */
   q?: string; setQ?: (v: string) => void; id: string; label?: string; onPick: (k: string, label: string, key: string | null) => void; exclude?: string[]; suggest?: boolean;
 }) {
@@ -693,8 +695,8 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
   const pool = [...recent.filter((k) => !foods.some((f) => f.k === k)).map((k) => ({ k, label: k.charAt(0).toUpperCase() + k.slice(1) })), ...foods];
   const hits = (qp
     ? pool.map((i) => ({ i, v: fuzzy(qp, i.label) ? null : variants(i.k).find((v) => fuzzy(qp, vLabel(v))) ?? undefined })).filter((x) => x.v !== undefined)
-    : suggest ? pool.filter((i) => recent.includes(i.k)).concat(pool.filter((i) => !recent.includes(i.k))).slice(0, 12).map((i) => ({ i, v: null as Variant | null })) : []
-  ).filter((x) => !exclude.includes(x.i.k)).slice(0, 12);
+    : suggest ? pool.filter((i) => recent.includes(i.k)).concat(pool.filter((i) => !recent.includes(i.k))).map((i) => ({ i, v: null as Variant | null })) : []
+  ).filter((x) => !exclude.includes(x.i.k)).slice(0, qp ? 12 : 10);
   useEffect(() => void ensureInfo(hits.map((x) => ({ k: x.i.k, label: x.i.label }))), [qp, foods.length]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The ingredient a product belongs to: one of yours with that name, else the longest one that it is, else a new one. */
   const ingFor = (title: string) => {
@@ -740,6 +742,7 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
               );
             })}
           </ul>
+          {!qp.trim() && after?.(hits.map((x) => x.i.k))}
           {qp && qp.trim().length < 3 && !hits.length && <p className="meta">Nog niet in je database.</p>}
           {qp.trim().length >= 3 && (
             <div className="ap-ah">
