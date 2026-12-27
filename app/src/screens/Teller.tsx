@@ -10,7 +10,7 @@ import { fuzzy } from '../lib/search';
 import { DAY_FILLED, roomFor, suggest } from '../lib/suggest';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
-import { BarActions, Btn, Nested, PillTabs, reduced, SwipeMenu, SwipeRow, Toggle } from '../ui/fx';
+import { BarActions, Btn, Nested, PillTabs, reduced, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
 import { DraftNote, fly, MainBar, useGlide } from '../ui/motion';
 import { Dot, Empty, Header, NestPage, Sum, underSum } from '../ui/parts';
@@ -553,10 +553,8 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
                 return (
                   <li key={r.id} className={isOwn(r) ? '' : 'no-act'}>
                     {isOwn(r) ? (
-                      <SwipeMenu desktop={desktop} label={r.t} actions={[
-                        { label: 'Aanpassen', icon: 'pencil', run: () => onCompose(r.t, r.id) },
-                        { label: 'Verwijderen', icon: 'trash', hold: true, run: () => say(`${r.t} is verwijderd uit je recepten`, { run: dropRecipe(r.id) }) },
-                      ]}>{row}</SwipeMenu>
+                      <SwipeRow desktop={desktop} label={r.t} del="Verwijderen" second={{ label: 'Aanpassen', icon: 'pencil', run: () => onCompose(r.t, r.id) }}
+                        onRemove={() => say(`${r.t} is verwijderd uit je recepten`, { run: dropRecipe(r.id) })}>{row}</SwipeRow>
                     ) : row}
                   </li>
                 );
