@@ -8,7 +8,7 @@ import { fuzzy } from '../lib/search';
 import { useShop } from '../lib/shop';
 import { useApp, type PastPlan } from '../state';
 import { useUi } from '../ui/ctx';
-import { BarActions, Btn, HoldButton, type MenuItem, SwipeRow, Toggle } from '../ui/fx';
+import { BarActions, Btn, HoldButton, type MenuItem, SkelRows, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
 import { fly, MainBar, Unfold, useGlide } from '../ui/motion';
 import { Dot, Empty, Header } from '../ui/parts';
@@ -23,6 +23,7 @@ export function Lijst() {
   const box = useRef<HTMLDivElement>(null);
   useGlide(box);
   const bought = Object.keys(s.bought);
+  const loading = s.loading || (s.dinner === null && !s.offline);
   const groups: [string, string, string, typeof items][] = [];
   const of = (group: string) => items.filter((x) => x.group === group);
   const longDay = (iso: string) => new Date(`${iso}T12:00`).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'short' }).replace('.', '');
@@ -135,7 +136,7 @@ export function Lijst() {
   const more: MenuItem[] = bought.length > 0 ? [{ label: 'Gekocht leegmaken', icon: 'trash', hold: true, onSelect: emptyBought }] : [];
   return (
     <div className="screen fill">
-      <Header title="Boodschappenlijst" sub={`${items.length} te halen${bought.length ? ` · ${bought.length} gekocht` : ''}`} />
+      <Header title="Boodschappenlijst" sub={loading ? 'Laden…' : `${items.length} te halen${bought.length ? ` · ${bought.length} gekocht` : ''}`} />
       <Unfold open={adding}>
         <form className="addf" onSubmit={(e) => (e.preventDefault(), doAdd(key))}>
           <div className="addf-h"><label htmlFor="add" className="addf-l">Iets toevoegen</label><button type="button" className="link" onClick={() => (setAdd(''), setAdding(false))}>Klaar</button></div>
@@ -154,7 +155,7 @@ export function Lijst() {
           )}
         </form>
       </Unfold>
-      {groups.length === 0 && bought.length === 0 && past.length === 0 ? (
+      {loading ? <div className="t-load" role="status" aria-label="De lijst wordt geladen"><SkelRows n={6} h={52} /></div> : groups.length === 0 && bought.length === 0 && past.length === 0 ? (
         <Empty icon="bag" title="Niets te halen" text="Plan een recept in; wat ontbreekt, en wat uit Meestal in huis op is, komt hier vanzelf." action={<Btn variant="ghost" onClick={() => go('week')}>Naar Weekplanner</Btn>} />
       ) : (
         <div className={desktop ? 'lgroups' : 'lgroups lone'} ref={box}>
@@ -323,7 +324,7 @@ export function Settings() {
       <Toggle id="t2" on={s.prefs.onlyFull} onChange={pref('onlyFull')} label="Alleen wat je nu kunt maken" hint="Verbergt recepten waarvoor iets ontbreekt." />
       <p className="meta">Keukenkast, lijst en weekplan worden gedeeld met je huishouden in Mealie. Je Caloriënteller is van jou en staat op al je apparaten.</p>
       <div className="set-danger">
-        <HoldButton icon="user" label="Afmelden op dit apparaat" onConfirm={logout} />
+        <HoldButton icon="user" label="Afmelden op dit apparaat" onConfirm={() => void logout()} />
       </div>
     </div>
   );

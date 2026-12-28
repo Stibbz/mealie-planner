@@ -8,6 +8,8 @@ const RECIPES_KEY = 'keukenkast:recipes:v2';
 export interface Saved extends Shared {
   server: string;
   token: string;
+  /** Mealie's id of that token when this app made it at login, to withdraw it when you log out. */
+  tokenId: number | null;
   groupSlug: string;
   syncBase: Shared | null;
   owner: Owner | null;
@@ -26,6 +28,15 @@ export function save(s: Saved) {
     localStorage.setItem(KEY, JSON.stringify(s));
   } catch {
     /* private mode or quota: state just won't survive a reload */
+  }
+}
+
+/** Logging out: the recipes go off this device too. */
+export function forgetRecipes() {
+  try {
+    localStorage.removeItem(RECIPES_KEY);
+  } catch {
+    /* nothing stored */
   }
 }
 

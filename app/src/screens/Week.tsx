@@ -5,7 +5,7 @@ import { recents } from '../lib/keep';
 import { fuzzy, meant } from '../lib/search';
 import { useApp, type Plan } from '../state';
 import { useUi } from '../ui/ctx';
-import { Btn, HoldButton, Nested, reduced, SearchExpand, SwipeRow } from '../ui/fx';
+import { Btn, HoldButton, Nested, reduced, Reveal, SearchExpand, SkelRows, SwipeRow } from '../ui/fx';
 import { I } from '../ui/icons';
 import { fly, MainBar } from '../ui/motion';
 import { Header, NestPage, Photo } from '../ui/parts';
@@ -133,7 +133,9 @@ export function Week() {
     .slice(0, 6);
   const shopN = useShop().open.length;
   const free = week.filter((_, i) => i >= t && !s.plan[i]).length;
-  const next = week.findIndex((_, i) => i >= t && !s.plan[i]);
+  // Until Mealie has answered, an empty day may well have a recipe.
+  const loading = s.dinner === null && !s.offline;
+  const next = loading ? -1 : week.findIndex((_, i) => i >= t && !s.plan[i]);
   const mainBtn = next >= 0 && pick == null && <Btn variant="primary" icon="plus" full onClick={() => setPick(next)}>Recept kiezen voor {next === t ? 'vandaag' : DAYS_LONG[next]}</Btn>;
   /** Alt and an arrow moves a recipe a day, for who can't drag. */
   const nudge = (ev: React.KeyboardEvent, rid: string, i: number) => {
@@ -150,7 +152,7 @@ export function Week() {
   return (
     <Nested pageKey={pick != null ? `pick-${pick}` : null} page={page} onBack={() => setPick(null)}>
     <div className={`screen fill ${drag ? 'is-dragging' : ''}`}>
-      <Header title="Weekplanner" sub={`${weekRange(week)} · ${Object.keys(s.plan).length} gepland · ${free} vrij`}>
+      <Header title="Weekplanner" sub={loading ? `${weekRange(week)} · weekplan laden…` : `${weekRange(week)} · ${Object.keys(s.plan).length} gepland · ${free} vrij`}>
         {desktop && (
           <button type="button" className="icon-btn with-l" onClick={() => go('lijst')}>
             <I n="lijst" s={18} />
@@ -175,6 +177,7 @@ export function Week() {
           ))}
         </ul>
       </section>}
+      <Reveal ready={!loading} label="Het weekplan wordt geladen" skeleton={<div className="t-load"><SkelRows n={7} h={76} /></div>}>
       <ol className="wdays">
         {week.map((dt, i) => {
           const rid = s.plan[i]?.recipeId;
@@ -223,6 +226,7 @@ export function Week() {
           );
         })}
       </ol>
+      </Reveal>
       <p className="help">{desktop
         ? 'Sleep een idee of een gepland recept naar een andere dag; staat er al iets, dan wisselen ze. Met het toetsenbord: Alt en een pijltje. Weghalen doe je door de knop vast te houden of twee keer te tikken.'
         : 'Houd een recept vast en sleep het naar een andere dag; staat er al iets, dan wisselen ze. Schuif het naar links voor een andere dag of om het weg te halen.'}</p>

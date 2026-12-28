@@ -8,7 +8,7 @@ services:
     security_opt:
       - no-new-privileges:true
     volumes:
-      # Household and account state; must exist and be writable by PUID.
+      # Everything the app stores, with a copy of the last 7 days in backups/; must exist and be writable by PUID.
       - ${USERDIR}/Docker/mealie-planner/data:/data
     environment:
       # /mealie/* is proxied to this address, so the browser never calls Mealie cross-origin.
@@ -16,6 +16,9 @@ services:
       MEALIE_URL: http://mealie:9000
       # Used for "Openen in Mealie" links and as the default server on the connect screen.
       MEALIE_PUBLIC_URL: https://mealie.$DOMAINNAME_CLOUD_SERVER
+      # Optional: an ntfy topic (or anything that takes plain text) that hears about errors, a failed
+      # backup and Mealie being away. Empty = only in the container log.
+      NOTIFY_URL: ${FOODPLANNER_NOTIFY_URL:-}
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
       interval: 30s

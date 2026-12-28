@@ -10,6 +10,8 @@ import { lookupBarcode } from './barcode.mjs';
 import { cleanEan } from './off.mjs';
 import { CounterError, createCounter } from './counter.mjs';
 import { migrate } from './migrations.mjs';
+import { backup } from './backup.mjs';
+import { createNotify, createWatch } from './notify.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
 const required = (name) => {
@@ -26,6 +28,9 @@ const MEALIE_PUBLIC_URL = required('MEALIE_PUBLIC_URL');
 const PORT = Number(process.env.PORT ?? 8080);
 const DATA_DIR = resolve(process.env.DATA_DIR ?? '/data');
 const STATIC_DIR = resolve(process.env.STATIC_DIR ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'dist'));
+
+const BACKUP_DIR = resolve(process.env.BACKUP_DIR ?? join(DATA_DIR, 'backups'));
+const notify = createNotify(process.env.NOTIFY_URL);
 
 const PROXY_LIMIT = 2 * 1024 * 1024;
 const STATE_LIMIT = 256 * 1024;
@@ -53,6 +58,7 @@ try {
   }
 } catch (e) {
   console.error(`nutrition database at ${NUTRITION_DB} could not be opened:`, e.message);
+  void notify('De voedingsdatabase kan niet worden geopend.');
 }
 
 // The Caloriënteller keeps its data in the same database. Without the nutrition
@@ -66,6 +72,7 @@ try {
   counter = createCounter(appDb, nutrition);
 } catch (e) {
   console.error('caloriënteller storage unavailable:', e.message);
+  void notify('De Caloriënteller kan niets opslaan.');
 }
 
 class HttpError extends Error {
@@ -374,6 +381,8 @@ function proxy(req, res) {
       timeout: 60_000,
     },
     (from) => {
+      // A token was withdrawn: whoever used it has to be looked up again at once.
+      if (req.method === 'DELETE' && req.url.startsWith('/mealie/api/users/api-tokens/')) selves.clear();
       res.writeHead(from.statusCode ?? 502, from.headers);
       from.pipe(res);
       from.on('error', () => res.destroy());
@@ -459,7 +468,10 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     const known = e instanceof HttpError || e instanceof NutritionError || e instanceof CounterError;
     const status = known ? e.status : 500;
-    if (status === 500) console.error(e);
+    if (status === 500) {
+      console.error(e);
+      void notify(`Fout in Foodplanner bij ${req.method} ${(req.url ?? '').split('?')[0].split('/').slice(0, 4).join('/')}.`);
+    }
     if (res.headersSent) res.destroy();
     else sendJson(res, status, {
       error: known ? e.message : 'internal error',
@@ -468,5 +480,28 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => console.log(`mealie-planner listening on :${PORT}`));
+
+// ---------- looking after itself ----------
+
+function daily() {
+  try {
+    const made = backup(appDb, DATA_DIR, BACKUP_DIR);
+    if (made) console.log(`backup: ${made}`);
+  } catch (e) {
+    console.error('backup failed:', e.message);
+    void notify('De dagelijkse back-up van Foodplanner is mislukt.');
+  }
+}
+daily();
+setInterval(daily, 3600_000).unref();
+
+if (process.env.NOTIFY_URL) {
+  const watch = createWatch(async () => {
+    const r = await fetch(`${MEALIE.origin}${basePath}/api/app/about`, { signal: AbortSignal.timeout(10_000) });
+    return r.status < 500;
+  }, notify);
+  void watch();
+  setInterval(watch, 5 * 60_000).unref();
+}
 
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(0));

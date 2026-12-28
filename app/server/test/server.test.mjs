@@ -134,6 +134,30 @@ test('another user cannot see or overwrite it', async () => {
   assert.equal(w.status, 403);
 });
 
+test('nothing is served without a login', async () => {
+  const from = '?from=2026-12-14&to=2026-12-20';
+  for (const [m, p] of [['GET', '/api/state'], ['PATCH', '/api/state'], ['GET', `/api/counter${from}`], ['PUT', '/api/counter/entry'], ['DELETE', '/api/counter/entry/e1'],
+    ['PUT', '/api/counter/targets'], ['PUT', '/api/counter/day'], ['PUT', '/api/counter/recipe'], ['DELETE', '/api/counter/recipe/own-1'], ['POST', '/api/counter/product'],
+    ['PATCH', '/api/counter/product'], ['GET', '/api/counter/search?q=ei'], ['GET', '/api/nutrition/summary'], ['POST', '/api/nutrition/food/1'], ['GET', '/api/nutrition/ah?q=ei']]) {
+    for (const who of [undefined, 'Bearer ', 'Bearer nobody', 'Basic a']) {
+      const r = await fetch(`http://127.0.0.1:${PORT}${p}`, { method: m, headers: who ? { Authorization: who } : {}, body: m === 'GET' || m === 'DELETE' ? undefined : '{}' });
+      assert.equal(r.status, 401, `${m} ${p} as ${who}`);
+    }
+  }
+});
+
+test('something taken out of the pantry is gone, the rest stays', async () => {
+  await call('PATCH', '/api/state', { have: { melk: 1, kaas: 2 }, staples: { zout: true } });
+  const r = await call('PATCH', '/api/state', { have: { melk: null } });
+  assert.deepEqual(r.body.household.have, { kaas: 2 });
+  assert.deepEqual(r.body.household.staples, { zout: true });
+  await call('PATCH', '/api/state', { have: { kaas: null }, staples: { zout: null } });
+});
+
+test('a day that does not exist is refused', async () => {
+  for (const day of ['2026-99-99', '2026-02-30']) assert.equal((await call('PUT', '/api/counter/entry', { id: 'bad', day, meal: 'lunch', k: 'x', grams: 1 })).status, 400);
+});
+
 test('removing an entry and remembering the week dinner', async () => {
   await call('DELETE', '/api/counter/entry/e2');
   // What was had at a meal comes back whatever week you look at, once each, with the first day.
@@ -382,4 +406,16 @@ test('every product keeps the serving you fill in, and only a serving is no edit
   // Without a serving in the change it stays.
   assert.equal(of(await call('PATCH', '/api/counter/product', { key: add.body.key, title: 'Scharrelei', kcal: 141, c: 1, p: 12, f: 9 })).serving, 58);
   assert.equal((await call('PATCH', '/api/counter/product', { key: add.body.key, serving_g: -1 })).status, 400);
+});
+
+test('another user cannot remove your entry or recipe', async () => {
+  const mine = { id: 'own-mine', name: 'Van mij', made: 1, ings: [{ k: 'ei', label: 'Ei', q: 60 }] };
+  await call('PUT', '/api/counter/recipe', mine);
+  await call('PUT', '/api/counter/entry', { id: 'mine', day: '2026-12-18', meal: 'snack', k: 'ei', grams: 60 });
+  await call('DELETE', '/api/counter/entry/mine', null, 'Bearer b');
+  await call('DELETE', '/api/counter/recipe/own-mine', null, 'Bearer b');
+  await call('PUT', '/api/counter/recipe', { ...mine, id: 'own-theirs', replaces: 'own-mine' }, 'Bearer b');
+  const r = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18');
+  assert.ok(r.body.entries.some((e) => e.id === 'mine'));
+  assert.ok(r.body.recipes.some((x) => x.id === 'own-mine' && !x.gone));
 });

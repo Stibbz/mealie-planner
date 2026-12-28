@@ -7,6 +7,9 @@ const MEALS = new Set(['ontbijt', 'lunch', 'diner', 'snack']);
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MATCH_MIN = 0.72;
 
+/** A day that exists: 2026-02-30 has the right shape but is none. */
+const isDay = (v) => DAY_RE.test(v) && !Number.isNaN(Date.parse(`${v}T00:00Z`)) && new Date(`${v}T00:00Z`).toISOString().slice(0, 10) === v;
+
 export class CounterError extends Error {
   constructor(status, message) {
     super(message);
@@ -130,7 +133,7 @@ export function createCounter(db, nutrition) {
   });
 
   function load(userId, from, to) {
-    if (!DAY_RE.test(from) || !DAY_RE.test(to)) bad('bad range');
+    if (!isDay(from) || !isDay(to)) bad('bad range');
     const t = q.target.get(userId);
     const lastUse = {};
     for (const u of q.uses.all(userId)) lastUse[u.recipe_id] = { amounts: json(u.amounts, {}), made: u.made, eaten: u.eaten };
@@ -212,7 +215,7 @@ export function createCounter(db, nutrition) {
     const owner = q.entryOwner.get(id);
     if (owner && owner.user_id !== userId) throw new CounterError(403, 'not your entry');
     const day = text(b.day, 'day', 10);
-    if (!DAY_RE.test(day)) bad('bad day');
+    if (!isDay(day)) bad('bad day');
     if (!MEALS.has(b.meal)) bad('bad meal');
     const rid = text(b.rid, 'rid', 64, true);
     const k = rid ? null : text(b.k, 'k', 200);
@@ -247,7 +250,7 @@ export function createCounter(db, nutrition) {
 
   function putDay(userId, b) {
     const day = text(b.day, 'day', 10);
-    if (!DAY_RE.test(day)) bad('bad day');
+    if (!isDay(day)) bad('bad day');
     q.putDay.run(userId, day, text(b.weekRid ?? '', 'weekRid', 64, true) ?? '');
   }
 

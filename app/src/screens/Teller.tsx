@@ -10,7 +10,7 @@ import { fuzzy } from '../lib/search';
 import { DAY_FILLED, rank, roomFor, suggest } from '../lib/suggest';
 import { useApp } from '../state';
 import { useUi } from '../ui/ctx';
-import { BarActions, Btn, Nested, PillTabs, reduced, SwipeRow, Toggle } from '../ui/fx';
+import { BarActions, Btn, Nested, PillTabs, reduced, Reveal, SkelRows, SwipeRow, Toggle } from '../ui/fx';
 import { I } from '../ui/icons';
 import { DraftNote, fly, MainBar, Unfold, useGlide } from '../ui/motion';
 import { Dot, Empty, Header, NestPage, Sum, underSum } from '../ui/parts';
@@ -130,11 +130,12 @@ export function Teller() {
   const c = useCounter();
   const { setQ, waardes, setWaardes, desktop, pg, setPg } = useUi();
   const { adding, composing, saving, meal } = pg;
-  const days = useMemo(() => thisWeek(), []);
+  const now0 = todayIso();
+  const days = useMemo(() => thisWeek(), [now0]);
   const isos = days.map(isoOf);
   const day = pg.day ?? todayIso();
   const setDay = (d: string) => setPg({ day: d });
-  useEffect(() => void loadCounter(isos[0], isos[6]), [s.token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => void loadCounter(isos[0], isos[6]), [s.token, isos[0]]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (s.dinner) syncWeek(day, s.dinner[day], Object.values(s.dinner).includes(c.weekRid[day])); }, [day, s.dinner, c.loaded, s.recipes]);
   const d = c.days[day] ?? emptyDay();
   // Right after a refresh the recipe to change is not loaded yet.
@@ -208,8 +209,14 @@ export function Teller() {
           <PillTabs label="Dag" role="radiogroup" className="pills-days" value={day} onChange={setDay}
             items={days.map((dt, i) => ({ k: isos[i], label: `${DAYS[i]} ${dt.getDate()}`, dot: MEAL_LIST.some((x) => c.days[isos[i]]?.[x.k]?.length) ? 'heeft maaltijden' : undefined }))} />
         </div>
-        {c.error && <p className="banner warn"><I n="x" s={16} />De Caloriënteller is niet bereikbaar. Wat je nu ziet, is misschien niet bijgewerkt.</p>}
-        {!c.products && <p className="banner warn"><I n="voeding" s={16} />Er is geen voedingsdatabase op de server, dus alles telt als 0 kcal.</p>}
+        {!c.products && <p className="banner warn"><I n="voeding" s={18} /><span>Er is geen voedingsdatabase op de server, dus alles telt als 0 kcal.</span></p>}
+        {(c.error || c.unsent > 0) && (
+          <p className="banner warn" role="status"><I n="wifiOff" s={18} /><span>
+            {c.error && <>De Caloriënteller is niet bereikbaar. Dit is wat dit apparaat het laatst had. </>}
+            {c.unsent > 0 && <>{c.unsent === 1 ? '1 wijziging is' : `${c.unsent} wijzigingen zijn`} nog niet verstuurd. Dat gaat vanzelf zodra er verbinding is.</>}
+          </span></p>
+        )}
+        <Reveal ready={c.loaded} label="Je dag wordt geladen" skeleton={<div className="t-load"><span className="sk t-load-b" /><SkelRows n={4} h={64} /></div>}>
         <section className="t-band" aria-label="Samenvatting van de dag">
           <HalfWheel key={day} m={total} t={tg} kcalTarget={tg.kcal} compact />
           <MacroBars m={total} t={tg} />
@@ -234,7 +241,7 @@ export function Teller() {
                   <span className="meal-t">
                     <h2>{ml.label}</h2>
                     {empty.length ? <span className="st-miss">{MISSING}</span>
-                      : <span>{list.length ? `${Math.round((mm.kcal / (tg.kcal || 1)) * 100)}% van je dag` : 'Nog niets gepland'}</span>}
+                      : <span>{list.length ? `${Math.round((mm.kcal / (tg.kcal || 1)) * 100)}% van je dag` : ml.k === 'diner' && s.dinner === null && !s.offline ? 'Weekplan laden…' : 'Nog niets gepland'}</span>}
                   </span>
                   {list.length > 0 && <MacroLine m={mm} />}
                   <I n="chevronRight" s={17} w={2.4} />
@@ -250,6 +257,7 @@ export function Teller() {
             );
           })}
         </div>
+        </Reveal>
         {mainBtn && <MainBar desktop={desktop}>{pg.sug ? (enough ? <BarActions second={mainBtn} main={<BackToSug main />} /> : <BarActions second={<BackToSug />} main={mainBtn} />) : mainBtn}</MainBar>}
       </div>
     </Nested>

@@ -66,10 +66,43 @@ export async function login(base: string, username: string, password: string): P
 
 // Session tokens expire after a couple of days; an API token lasts years and can
 // be revoked in the Mealie profile.
-export async function createApiToken(c: Conn): Promise<string> {
+export async function createApiToken(c: Conn): Promise<{ token: string; id: number | null }> {
   const name = `Foodplanner ${new Date().toISOString().slice(0, 10)}`;
-  const res = await call<{ token: string }>(c, '/api/users/api-tokens', { method: 'POST', body: JSON.stringify({ name }) });
-  return res.token;
+  const res = await call<{ token: string; id?: number }>(c, '/api/users/api-tokens', { method: 'POST', body: JSON.stringify({ name }) });
+  return { token: res.token, id: res.id ?? null };
+}
+
+/** The name inside a token this app made at login; a session token or one you pasted yourself gives null. */
+export function ownTokenName(token: string): string | null {
+  try {
+    const p = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))) as { long_token?: boolean; name?: string };
+    return p.long_token && /^(Foodplanner|Keukenkast) \d{4}-\d\d-\d\d$/.test(p.name ?? '') ? p.name! : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Withdraws the token this app made at login. Logins from before its id was kept are found by name, if only
+ * one has that name. False when it still works afterwards and you have to remove it in Mealie yourself.
+ */
+export async function revokeToken(c: Conn, id: number | null): Promise<boolean> {
+  try {
+    if (id == null) {
+      const name = ownTokenName(c.token);
+      if (!name) return true;
+      const same = ((await getSelf(c)).tokens ?? []).filter((t) => t.name === name);
+      if (same.length !== 1) return false;
+      id = same[0].id;
+    }
+    await call<unknown>(c, `/api/users/api-tokens/${id}`, { method: 'DELETE' });
+    return true;
+  } catch (e) {
+    // Withdrawn or expired already.
+    if (e instanceof MealieError && (e.status === 401 || e.status === 404)) return true;
+    if (e instanceof MealieError && e.status > 0) return false;
+    throw e;
+  }
 }
 
 export interface MealieUser {
@@ -77,6 +110,7 @@ export interface MealieUser {
   username?: string;
   fullName?: string;
   groupSlug?: string;
+  tokens?: { id: number; name: string }[] | null;
 }
 
 export const getSelf = (c: Conn) => call<MealieUser>(c, '/api/users/self');
