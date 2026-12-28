@@ -108,6 +108,7 @@ async function main() {
       try {
         return await fn();
       } catch (e) {
+        if (e.upstream === 403) throw new Error('ah.nl blocks requests from this server (403)', { cause: e });
         console.log(`  ah.nl: ${e.message}; again in ${pause} s`);
         await wait(process.env.PAUSE_MS === '0' ? 0 : pause * 1000);
       }
@@ -170,7 +171,9 @@ async function main() {
         row.options = options.map((o) => `${o.id} ${o.title} ${o.kcal} kcal`).join(' | ');
       } catch (e) {
         row.status = 'error';
-        if (++misses === 3) stopped = true;
+        // Asking on after a refusal only makes it last longer.
+        if (e.cause?.upstream === 403) console.log(`  ${e.message}`);
+        if (++misses === 3 || e.cause?.upstream === 403) stopped = true;
       }
       console.log(`${String(n + 1).padStart(4)}/${todo.length} ${row.status.padEnd(5)} ${i.label}${row.product ? ` = ${row.product}` : ''}`);
       await wait(PAUSE);
@@ -201,17 +204,16 @@ async function main() {
       const have = (info[i.k]?.variants ?? []).find((v) => v.source === 'ah' && v.key.endsWith(`:ah:${id}`));
       if (have && (have.edited || have.fav)) throw new Error(`${p.title} is already there with your own changes; pick it in the app`);
       if (have) await call('POST', `/api/nutrition/food/${food}`, { action: 'remove', source: 'ah', source_ref: id });
-      const r = await call('POST', '/api/counter/product', {
+      await call('POST', '/api/counter/product', {
         k: i.k, label: i.label, kind: 'ah', food_id: food, ah_id: p.id, title: p.title, brand: p.brand, sales_unit_size: p.sales_unit_size, gtin: p.gtin,
         serving_g: p.serving_g, unit: p.basis_unit, kcal: p.kcal, c: p.carb, p: p.protein, f: p.fat, sugar: p.sugar, fiber: p.fiber, satfat: p.satfat,
       });
-      // Nobody has looked at the label, so it should not say so ("Label niet gecheckt").
-      if (!have?.approved) await call('POST', `/api/nutrition/food/${r.food.id}`, { action: 'unapprove', source: 'ah', source_ref: id });
       saved++;
       console.log(`saved  ${i.label} = ${p.title} (${p.kcal} kcal)`);
     } catch (e) {
       failed++;
       console.log(`FAILED ${i.label}: ${e.message}`);
+      if (e.cause?.upstream === 403) break;
     }
     await wait(PAUSE);
   }

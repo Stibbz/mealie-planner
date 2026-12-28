@@ -15,9 +15,10 @@ const detailQuery = (x) => `query P($id: Int!){ product(id:$id){ id title salesU
   tradeItem{ gtin${x.contents ? ' contents{ servingSize }' : ''} nutritions{ basisQuantity servingSize preparationState nutrients{ value type } } } }}`;
 
 export class AhError extends Error {
-  constructor(status, message) {
+  constructor(status, message, upstream = null) {
     super(message);
     this.status = status;
+    this.upstream = upstream; // what ah.nl itself answered; 403 = it blocks this server
   }
 }
 
@@ -33,7 +34,7 @@ async function token() {
     body: JSON.stringify({ clientId: 'appie-android' }),
     signal: AbortSignal.timeout(8000),
   });
-  if (!r.ok) throw new AhError(502, `ah token ${r.status}`);
+  if (!r.ok) throw new AhError(502, `ah token ${r.status}`, r.status);
   const j = await r.json();
   const ttl = Math.min(Number(j.expires_in) || 1800, 6 * 3600);
   cached = { token: j.access_token, until: Date.now() + (ttl - 60) * 1000 };
@@ -48,7 +49,7 @@ async function gql(query, variables) {
     signal: AbortSignal.timeout(8000),
   });
   if (r.status === 401) cached = { token: null, until: 0 };
-  if (!r.ok) throw new AhError(502, `ah ${r.status}`);
+  if (!r.ok) throw new AhError(502, `ah ${r.status}`, r.status);
   const j = await r.json();
   if (j.errors) throw new AhError(502, j.errors.map((e) => e.message).join('; ').slice(0, 200));
   return j.data;
@@ -170,7 +171,8 @@ export async function searchAh(term) {
   const items = await Promise.all(hits.map(async (h) => {
     try {
       return itemOf(await product(h.id), h);
-    } catch {
+    } catch (e) {
+      if (e.upstream === 403) throw e;
       // `failed`: AH did not answer, which is not the same as a product without values.
       return { id: h.id, title: h.title, brand: brandOf(h), sales_unit_size: h.salesUnitSize ?? null,
                category: h.category ?? null, has_nutrition: false, failed: true };

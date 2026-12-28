@@ -22,7 +22,7 @@ const AH = [
   [7, 'AH Rode paprika', 30, 1, 5, 0.3], [8, 'AH Puntpaprika rood', 32, 1, 5, 0.3], [9, 'AH Pindakaas', 627, 25, 10, 53],
 ];
 const FIND = { Banaan: [1, 2], Spinazie: [3], Ei: [5, 4], Feta: [6], Paprika: [8, 7], Pindakaas: [9] };
-let ah, mealie, app, env, down = false;
+let ah, mealie, app, env, down = 0, asked = 0;
 
 before(async () => {
   buildFoods(join(dir, 'foods.db'));
@@ -30,7 +30,8 @@ before(async () => {
   ah = http.createServer(async (req, res) => {
     let b = '';
     for await (const c of req) b += c;
-    if (down) return res.writeHead(429).end();
+    asked++;
+    if (down) return res.writeHead(down).end();
     if (req.url.startsWith('/mobile-auth')) return res.end(JSON.stringify({ access_token: 'x', expires_in: 1000 }));
     const { query, variables } = JSON.parse(b);
     if (variables.input) return res.end(JSON.stringify({ data: { searchProductsExperimental: { products: (FIND[variables.input.query] ?? []).map((id) => ({ id, title: AH[id - 1][1] })) } } }));
@@ -90,7 +91,7 @@ test('looking up writes a list and saves nothing', async () => {
   assert.ok(!(await variants('banaan', 'Banaan')).some((v) => v.source === 'ah'));
 });
 
-test('apply saves what has a number, as the product in use and not as checked', async () => {
+test('apply saves what has a number, as the product in use', async () => {
   const text = readFileSync(FILE, 'utf8').replace('check\tPaprika\t', 'check\tPaprika\twi7').replace('ok\tEi\t4', 'ok\tEi\t-');
   writeFileSync(FILE, text);
   const r = await run('--apply');
@@ -98,7 +99,7 @@ test('apply saves what has a number, as the product in use and not as checked', 
   assert.match(r.out, /3 saved, 0 failed/);
   const { lastVariant } = await call('GET', '/api/counter?from=2026-12-28&to=2026-12-28');
   const banana = (await variants('banaan', 'Banaan')).find((v) => v.key === lastVariant.banaan);
-  assert.deepEqual([banana.source, banana.kcal, banana.approved, banana.serving], ['ah', 93, false, 30]);
+  assert.deepEqual([banana.source, banana.kcal, banana.approved, banana.serving], ['ah', 93, true, 30]);
   assert.equal(lastVariant.banaan, '2:ah:2'); // under the food that was there, so its piece weight stays
   assert.match(lastVariant.paprika, /:ah:7$/);
   assert.equal(lastVariant.ei, undefined);
@@ -107,13 +108,25 @@ test('apply saves what has a number, as the product in use and not as checked', 
 });
 
 test('ah.nl that stops answering is not mistaken for "not at AH", and keeps your choices', async () => {
-  down = true;
+  down = 429;
   const r = await run();
-  down = false;
+  down = 0;
   assert.equal(r.code, 1);
   assert.match(r.out, /goes on where it was/);
   assert.equal(list().Spinazie.status, 'error');
   assert.equal(list().Ei.ah_id, '-');
   await run();
   assert.equal(list().Spinazie.status, 'none');
+});
+
+test('a refusal by ah.nl stops it at once', async () => {
+  rmSync(FILE);
+  down = 403;
+  asked = 0;
+  const r = await run();
+  down = 0;
+  assert.equal(r.code, 1);
+  assert.match(r.out, /blocks requests from this server/);
+  assert.equal(asked, 1);
+  assert.ok(Object.values(list()).every((x) => x.status === 'error'));
 });

@@ -61,7 +61,7 @@ Leaving the old `-wal` file in place would damage the restored database. The fil
    sudo docker exec -it mealie-planner node server/fill-ah.mjs --apply
    ```
 
-Both steps can be run again: looking up keeps what is in the list, saving skips what is on ah.nl already. Products you made, changed or hearted are left alone. What the script saves says "Label niet gecheckt" until you check it. The choice counts for the account of the token. Days you already filled in can shift a little where an ingredient had NEVO values before.
+Both steps can be run again: looking up keeps what is in the list, saving skips what is on ah.nl already. Products you made, changed or hearted are left alone. What the script saves counts as checked, like every product from ah.nl, so look the list over first. The choice counts for the account of the token. Days you already filled in can shift a little where an ingredient had NEVO values before.
 
 ## Going back to an older version
 
