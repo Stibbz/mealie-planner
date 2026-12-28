@@ -116,10 +116,12 @@ export function servingGrams(product) {
 
 async function product(id) {
   for (;;) {
+    // Products are looked up side by side: another one may have switched a field off since this one asked.
+    const asked = { ...extra };
     try {
-      return (await gql(detailQuery(extra), { id })).product;
+      return (await gql(detailQuery(asked), { id })).product;
     } catch (e) {
-      const refused = Object.keys(extra).find((f) => extra[f] && new RegExp(f, 'i').test(e.message));
+      const refused = Object.keys(asked).find((f) => asked[f] && new RegExp(f, 'i').test(e.message));
       if (!refused) throw e;
       extra[refused] = false;
     }
@@ -136,6 +138,28 @@ export async function ahServing(id) {
 const brandOf = (p) =>
   (typeof p.brand === 'string' && p.brand) || p.brand?.name || (/^AH\b/.test(p.title) ? 'AH' : null);
 
+/** One AH product with its values, as the search gives it. */
+function itemOf(p, h = p) {
+  const m = macros(p);
+  return {
+    id: h.id,
+    title: p.title ?? h.title,
+    brand: brandOf(p),
+    sales_unit_size: p.salesUnitSize ?? h.salesUnitSize ?? null,
+    gtin: p.tradeItem?.gtin ?? null,
+    serving_g: servingGrams(p),
+    category: h.category ?? null,
+    has_nutrition: !!m,
+    ...(m ?? {}),
+  };
+}
+
+/** One product by its number on ah.nl, or null when AH doesn't have it. */
+export async function ahItem(id) {
+  const p = await product(id);
+  return p ? itemOf(p) : null;
+}
+
 export async function searchAh(term) {
   const query = String(term ?? '').trim().slice(0, 80);
   if (query.length < 2) throw new AhError(400, 'query too short');
@@ -145,22 +169,11 @@ export async function searchAh(term) {
     .slice(0, 6);
   const items = await Promise.all(hits.map(async (h) => {
     try {
-      const p = await product(h.id);
-      const m = macros(p);
-      return {
-        id: h.id,
-        title: p.title ?? h.title,
-        brand: brandOf(p),
-        sales_unit_size: p.salesUnitSize ?? h.salesUnitSize ?? null,
-        gtin: p.tradeItem?.gtin ?? null,
-        serving_g: servingGrams(p),
-        category: h.category ?? null,
-        has_nutrition: !!m,
-        ...(m ?? {}),
-      };
+      return itemOf(await product(h.id), h);
     } catch {
+      // `failed`: AH did not answer, which is not the same as a product without values.
       return { id: h.id, title: h.title, brand: brandOf(h), sales_unit_size: h.salesUnitSize ?? null,
-               category: h.category ?? null, has_nutrition: false };
+               category: h.category ?? null, has_nutrition: false, failed: true };
     }
   }));
   return { items };

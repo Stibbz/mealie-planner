@@ -44,6 +44,25 @@ sudo docker compose start mealie-planner
 
 Leaving the old `-wal` file in place would damage the restored database. The files must stay writable by the container's user. Recipes and the week plan are Mealie's, so they are in Mealie's backup.
 
+## Fill your recipes with ah.nl products
+
+`fill-ah.mjs` looks up every ingredient of your recipes at ah.nl and makes that product the one the app counts with. It needs the app running and an API token of your own Mealie account (in Mealie: your profile, API Tokens). It asks for the token.
+
+1. Look everything up. This changes nothing; it writes a list to `~/Docker/mealie-planner/data/ah-fill.tsv`:
+
+   ```sh
+   sudo docker exec -it mealie-planner node server/fill-ah.mjs
+   ```
+
+2. Open the list in a spreadsheet or editor and look it over. `ok` has a product filled in. For `check`, copy a number from `options` (or from the address of a product on ah.nl) into `ah_id`. Put `-` there to leave an ingredient as it is. Save it tab separated.
+3. Save the products that have a number:
+
+   ```sh
+   sudo docker exec -it mealie-planner node server/fill-ah.mjs --apply
+   ```
+
+Both steps can be run again: looking up keeps what is in the list, saving skips what is on ah.nl already. Products you made, changed or hearted are left alone. What the script saves says "Label niet gecheckt" until you check it. The choice counts for the account of the token. Days you already filled in can shift a little where an ingredient had NEVO values before.
+
 ## Going back to an older version
 
 `git checkout <commit>` in `~/Docker/mealie-planner`, then build again as above. `git checkout main` brings you back.
