@@ -10,6 +10,9 @@ const MATCH_MIN = 0.72;
 /** A day that exists: 2026-02-30 has the right shape but is none. */
 const isDay = (v) => DAY_RE.test(v) && !Number.isNaN(Date.parse(`${v}T00:00Z`)) && new Date(`${v}T00:00Z`).toISOString().slice(0, 10) === v;
 
+/** Plain water, also as recipes write it: "Warm water", "Water voor de rijst". */
+export const isWater = (label) => /^((lauw)?warm|heet|koud|kokend|lauw)?\s*water(\s+voor\s.+)?$/i.test(label.trim());
+
 export class CounterError extends Error {
   constructor(status, message) {
     super(message);
@@ -391,7 +394,8 @@ export function createCounter(db, nutrition) {
     const out = {};
     for (const it of items.slice(0, 300)) {
       const k = text(it?.k, 'k', 200);
-      const label = text(it?.label ?? k, 'label', 200);
+      const named = text(it?.label ?? k, 'label', 200);
+      const label = isWater(named) ? 'Water' : named;
       const last = q.lastVariant.get(userId, k)?.variant;
       let root = foodIdOfKey(last);
       if (root != null) root = p.rootOf.get(root)?.root ?? null;

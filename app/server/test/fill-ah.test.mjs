@@ -7,7 +7,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agrees, choose, fromTsv, idOf, toTsv } from '../fill-ah.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { agrees, belongs, choose, fromTsv, idOf, toTsv } from '../fill-ah.mjs';
 import { buildFoods } from './fixture.mjs';
 import { fakeMealie } from './fake-mealie.mjs';
 
@@ -76,6 +77,16 @@ test('the list survives a spreadsheet', () => {
   assert.deepEqual(['wi12', '12', '-', 'x1', ''].map(idOf), ['12', '12', null, null, null]);
 });
 
+test('a product joins a food only when the ingredient names it', () => {
+  for (const [i, f] of [['Rode ui', 'Ui'], ['Tomaten', 'Tomaat'], ['Magere kwark', 'Kwark']]) assert.ok(belongs(i, f), i);
+  for (const [i, f] of [['Sinaasappel', 'Appel'], ['Aardappel', 'Appel'], ['Kruidenkaas', 'Kaas'], ['Kwark', 'Magere kwark']]) assert.ok(!belongs(i, f), i);
+});
+
+test('water in any wording has values: none', async () => {
+  for (const label of ['Water', 'Warm water', 'Water voor de rijst']) assert.equal((await variants(label.toLowerCase(), label))[0]?.kcal, 0, label);
+  assert.notEqual((await variants('watermeloen', 'Watermeloen'))[0]?.name, 'Water kraan-');
+});
+
 test('looking up writes a list and saves nothing', async () => {
   await call('POST', '/api/counter/product', { k: 'feta', label: 'Feta', kind: 'manual', title: 'Mijn feta', kcal: 260, c: 1, p: 15, f: 21 });
   const r = await run();
@@ -105,6 +116,23 @@ test('apply saves what has a number, as the product in use', async () => {
   assert.equal(lastVariant.ei, undefined);
   assert.match(lastVariant.feta, /:manual:/);
   assert.match((await run('--apply')).out, /0 saved, 0 failed/);
+});
+
+test('basmati rice, matched on part of its name, does not end up under rice', async () => {
+  const db = new DatabaseSync(join(dir, 'foods.db'));
+  db.exec(`INSERT INTO food (id, slug, name, class, base_unit) VALUES (90, 'rijst', 'Rijst', 'generic', 'g');
+    INSERT INTO food_source (food_id, source, source_ref, source_name, kcal, protein, carb, fat) VALUES (90, 'nevo', '640', 'Rijst witte', 350, 7, 78, 0.6)`);
+  db.close();
+  await call('PATCH', '/api/counter/product', { key: '2:nevo:201', serving_g: 120 }); // makes the app read its foods again
+  assert.match((await variants('basmatirijst', 'Basmatirijst'))[0].key, /^90:/);
+  const before = readFileSync(FILE, 'utf8');
+  writeFileSync(FILE, 'ingredient\tah_id\nBasmatirijst\t7\n');
+  const r = await run('--apply');
+  writeFileSync(FILE, before);
+  assert.match(r.out, /1 saved, 0 failed/);
+  const { lastVariant } = await call('GET', '/api/counter?from=2026-12-28&to=2026-12-28');
+  assert.match(lastVariant.basmatirijst, /^(?!90:)\d+:ah:7$/);
+  assert.ok((await variants('rijst', 'Rijst')).every((v) => v.source !== 'ah'));
 });
 
 test('ah.nl that stops answering is not mistaken for "not at AH", and keeps your choices', async () => {

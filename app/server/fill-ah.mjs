@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 import { ahItem, searchAh } from './ah.mjs';
+import { isWater } from './counter.mjs';
 
 const COLUMNS = ['status', 'ingredient', 'ah_id', 'product', 'kcal', 'now', 'options'];
 const RANK = { manual: 0, ah: 1, nevo: 2, yazio: 3 };
@@ -60,6 +61,16 @@ export function inUse(variants, last) {
     ?? [...variants].sort((a, b) => Number(b.approved) - Number(a.approved) || RANK[a.source] - RANK[b.source])[0] ?? null;
 }
 export const keeps = (v) => !!v && (v.source === 'ah' || v.source === 'manual' || v.fav || v.edited);
+
+/**
+ * A product goes under the food the app matched only when the ingredient names it ("Rode ui" under "Ui").
+ * That match also takes parts of words, and "Sinaasappel" is no "Appel".
+ */
+export const belongs = (label, food) => {
+  const own = telling(label);
+  const theirs = telling(food);
+  return theirs.length > 0 && theirs.every((w) => own.includes(w));
+};
 
 const cell = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 export const toTsv = (rows) => [COLUMNS, ...rows.map((r) => COLUMNS.map((c) => cell(r[c])))].map((r) => r.join('\t')).join('\n') + '\n';
@@ -128,7 +139,7 @@ async function main() {
     for (const [k, label] of names) note(k, label);
   }
   for (const r of counter.recipes ?? []) if (!r.gone) for (const i of r.ings) note(i.k, i.label);
-  ings.delete('water');
+  for (const [k, i] of ings) if (isWater(i.label)) ings.delete(k);
 
   const info = {};
   const all = [...ings.values()].sort((a, b) => b.n - a.n || a.label.localeCompare(b.label, 'nl'));
@@ -200,8 +211,9 @@ async function main() {
       const p = await patiently(() => ahItem(Number(id)));
       if (!p) throw new Error(`AH has no product ${id}`);
       if (!complete(p)) throw new Error(`${p.title} has no complete values at AH`);
-      const food = info[i.k]?.food?.id ?? null;
-      const have = (info[i.k]?.variants ?? []).find((v) => v.source === 'ah' && v.key.endsWith(`:ah:${id}`));
+      const match = info[i.k]?.food;
+      const food = match && belongs(i.label, match.name) ? match.id : null;
+      const have = food != null && (info[i.k]?.variants ?? []).find((v) => v.source === 'ah' && v.key.endsWith(`:ah:${id}`));
       if (have && (have.edited || have.fav)) throw new Error(`${p.title} is already there with your own changes; pick it in the app`);
       if (have) await call('POST', `/api/nutrition/food/${food}`, { action: 'remove', source: 'ah', source_ref: id });
       await call('POST', '/api/counter/product', {

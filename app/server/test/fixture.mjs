@@ -27,7 +27,8 @@ export function buildFoods(path) {
       (2, 'nevo', '201', 'Banaan', NULL, 'g', 95, 1.2, 20.4, 0.3, 1);
     INSERT INTO nevo_food (nevocode, name, basis_unit, kcal, protein, carb, fat) VALUES
       ('120', 'Ei kippen- gekookt', 'g', 139, 12.5, 0.3, 9.9),
-      ('640', 'Rijst witte ongekookt', 'g', 350, 7, 78, 0.6);
+      ('640', 'Rijst witte ongekookt', 'g', 350, 7, 78, 0.6),
+      ('1400', 'Water kraan-', 'g', 0, 0, 0, 0);
   `);
   d.close();
 }
