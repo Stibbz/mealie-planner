@@ -6,6 +6,7 @@ import { sendToShoppingList } from '../lib/mealie';
 import { amountOf, DAYS_LONG, daysLeftN, evalR, inHuis, status, toggleIng, type Ing, type Recipe } from '../lib/model';
 import { fuzzy } from '../lib/search';
 import { useShop } from '../lib/shop';
+import { shopList } from '../lib/shoplist';
 import { useApp, type PastPlan } from '../state';
 import { useUi } from '../ui/ctx';
 import { BarActions, Btn, HoldButton, type MenuItem, SkelRows, SwipeRow, Toggle } from '../ui/fx';
@@ -16,13 +17,12 @@ import { Dot, Empty, Header } from '../ui/parts';
 export function Lijst() {
   const { s, set, say, snap, byId, foods, lab, conn, onError, week, applyPlan } = useApp();
   const { go, desktop, plan } = useUi();
-  const { ids, past, today, open: items } = useShop();
+  const { ids, past, today, open: items, got: bought } = useShop();
   const [full, setFull] = useState<string | null>(null);
   const [add, setAdd0] = useState(() => draft<string>('lijst') ?? '');
   const setAdd = (v: string) => (keepDraft('lijst', v || undefined), setAdd0(v));
   const box = useRef<HTMLDivElement>(null);
   useGlide(box);
-  const bought = Object.keys(s.bought);
   const loading = s.loading || (s.dinner === null && !s.offline);
   const groups: [string, string, string, typeof items][] = [];
   const of = (group: string) => items.filter((x) => x.group === group);
@@ -31,16 +31,18 @@ export function Lijst() {
   // Every recipe still to cook is here, also with everything in the house, so you can check it.
   for (const id of ids) {
     const d = [...Array(7).keys()].find((x) => x >= today && s.plan[x]?.recipeId === id);
-    groups.push([id, byId.get(id)?.t ?? 'Recept', d == null ? 'gekozen' : week[d].iso === todayIso() ? 'vandaag' : dayName(d), of(id)]);
+    groups.push([id, byId.get(id)?.t ?? 'Recept', d == null ? (s.tonight?.recipeId === id ? 'vandaag' : 'gekozen') : week[d].iso === todayIso() ? 'vandaag' : dayName(d), of(id)]);
   }
   if (of('vast').length) groups.push(['vast', 'Vaste voorraad aanvullen', 'Op uit Meestal in huis', of('vast')]);
   if (of('los').length) groups.push(['los', 'Zelf toegevoegd', '', of('los')]);
 
   // Inline validation for the add field.
   const term = add.trim();
-  const hits = term.length >= 2 ? foods.filter((f) => fuzzy(term, f.label, f.cat)).slice(0, 4) : [];
-  const best = hits[0];
-  const key = best?.k ?? term.toLowerCase();
+  // What you typed is what goes on the list ("melk" is no Kokosmelk); what looks like it is one tap away.
+  const key = term.toLowerCase();
+  const best = foods.find((f) => f.k === key);
+  const hits = term.length >= 2 && !best
+    ? foods.filter((f) => fuzzy(term, f.label, f.cat)).sort((a, b) => Number(b.k.startsWith(key)) - Number(a.k.startsWith(key))).slice(0, 4) : [];
   const onList = items.some((i) => i.k === key);
   const st = best ? status(s, best.k) : 'none';
   const msg = !term
@@ -72,13 +74,16 @@ export function Lijst() {
       }
       return inHuis(st2, k) || !foods.some((f) => f.k === k) ? { bought: b } : { ...toggleIng(st2, k), bought: b };
     });
+  /** Not bought after all: back on the list, also when no recipe asks for it any more. */
   const unbuy = (k: string) =>
     set((st2) => {
       const b = { ...st2.bought };
       delete b[k];
       const have = { ...st2.have };
       delete have[k];
-      return { bought: b, have };
+      const next = { ...st2, bought: b, have, out: st2.staples[k] ? { ...st2.out, [k]: true as const } : st2.out };
+      const back = shopList(next, byId, week.map((w) => w.iso), todayIso(), lab, st2.tonight?.recipeId).open.some((i) => i.k === k);
+      return { bought: b, have, out: next.out, added: back ? st2.added : { ...st2.added, [k]: Date.now() } };
     });
 
   /** In or out of stock, from a recipe's full list. Out of stock puts it on the list, also when you had taken it off. */
@@ -162,7 +167,7 @@ export function Lijst() {
           {groups.map(([k, t, sub, g]) => (
             <section key={k} className="lgroup">
               {byId.has(k) ? (
-                head(byId.get(k)!, sub, g.length, k)
+                head(byId.get(k)!, sub, g.length, k, s.tonight?.recipeId === k && !Object.entries(s.plan).some(([d, p]) => +d >= today && p.recipeId === k) ? s.tonight : undefined)
               ) : (
                 <h2 className="ghead">
                   <span className="gh-t"><I n={k === 'vast' ? 'infinity' : 'plus'} s={15} />{t}</span>

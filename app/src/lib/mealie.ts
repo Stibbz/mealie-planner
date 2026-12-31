@@ -1,5 +1,5 @@
 // Thin client for the Mealie REST API (v2+, households). Calls go through the
-// same-origin nginx proxy (/mealie) when the server is the configured one, and
+// same-origin proxy (/mealie) when the server is the configured one, and
 // straight to the server otherwise.
 import type { Patch, Remote } from './shared';
 
@@ -201,10 +201,12 @@ export async function setFavorite(c: Conn, userId: string, slug: string, on: boo
   }
 }
 
-export const markLastMade = (c: Conn, slug: string) =>
+/** `keepalive`: it is also sent when the app is being closed. */
+export const markLastMade = (c: Conn, slug: string, at: Date) =>
   call<void>(c, `/api/recipes/${encodeURIComponent(slug)}/last-made`, {
     method: 'PATCH',
-    body: JSON.stringify({ timestamp: new Date().toISOString() }),
+    keepalive: true,
+    body: JSON.stringify({ timestamp: at.toISOString() }),
   });
 
 export interface ShopItemIn {

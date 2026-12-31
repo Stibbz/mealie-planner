@@ -2,8 +2,8 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from '
 import { flushSync } from 'react-dom';
 import { dnum } from './Products';
 import { dayFit, DAY_FILLED, type Fit } from '../lib/suggest';
-import { ensureInfo, ensureRecipe, isoOf, itemsOf, loadCounter, MEAL_LIST, mealMacros, syncWeek, thisWeek, unvalued, ZERO, macrosLoading, macrosPartial, pickVariant, recipeMacros, todayIso, useCounter, type M } from '../lib/counter';
-import { DAYS, DAYS_LONG, daysLeftN, fmtQty, inHuis, PROT, status, toggleIng, type Recipe } from '../lib/model';
+import { counterRange, ensureInfo, ensureRecipe, itemsOf, loadCounter, MEAL_LIST, mealMacros, syncWeek, unvalued, ZERO, macrosLoading, macrosPartial, pickVariant, recipeMacros, todayIso, useCounter, type M } from '../lib/counter';
+import { amountOf, DAYS, DAYS_LONG, daysLeftN, fmtQty, inHuis, PROT, status, toggleIng, type Recipe } from '../lib/model';
 import { recents, sawRecipe, useKeep } from '../lib/keep';
 import { TAB_LABEL } from '../lib/route';
 import { fuzzy, meant } from '../lib/search';
@@ -43,7 +43,7 @@ function useDayLeft(on: boolean) {
   const iso = todayIso();
   const d = c.days[iso];
   const usable = c.available && c.products;
-  useEffect(() => { if (on && usable) { const w = thisWeek(); void loadCounter(isoOf(w[0]), isoOf(w[6])); } }, [on, usable]);
+  useEffect(() => { if (on && usable) void loadCounter(...counterRange()); }, [on, usable]);
   useEffect(() => { if (on && s.dinner) syncWeek(iso, s.dinner[iso], Object.values(s.dinner).includes(c.weekRid[iso])); }, [on, s.dinner, c.loaded, s.recipes]); // eslint-disable-line react-hooks/exhaustive-deps
   const es = d ? MEAL_LIST.flatMap((x) => d[x.k]) : [];
   const items = itemsOf(es);
@@ -456,7 +456,9 @@ export function Detail({ r }: { r: Recipe }) {
   const e = evalR(r);
   const f = r.srv ? serv / r.srv : 1;
   const day = plannedDay(s.plan, r.id, t);
-  const tonight = day != null && day === t;
+  // On Sunday the planner shows next week, and today's recipe stands apart.
+  const sunday = day == null && s.tonight?.recipeId === r.id ? s.tonight : undefined;
+  const tonight = !!sunday || (day != null && day === t);
   const fav = s.favs.includes(r.id);
   const nm = recipeMacros(r);
   const [dayOn] = useKeep('suggesties.day', false);
@@ -558,18 +560,28 @@ export function Detail({ r }: { r: Recipe }) {
       </div>
       <div className="action-bar rec-bar">
         <BarActions
-          second={tonight ? <Btn variant="ghost" icon="swap" full onClick={() => plan(r.id)}>Andere dag</Btn>
+          second={tonight ? <Btn variant="ghost" icon="swap" full onClick={() => plan(r.id, undefined, sunday)}>Andere dag</Btn>
             : <Btn variant="ghost" icon="check" full onClick={() => (cooked(r), openRecipe(null))}>Gekookt</Btn>}
           main={tonight ? <Btn variant="primary" icon="check" full onClick={() => (cooked(r), openRecipe(null))}>Gekookt</Btn>
             : <Btn variant="primary" icon="week" full onClick={() => plan(r.id)}>{day != null ? 'Andere dag' : 'Inplannen'}</Btn>}
           more={[
             { label: 'Openen in Mealie', icon: 'external', onSelect: () => void window.open(recipeUrl(r), '_blank', 'noopener') },
-            { label: 'Ingrediënten kopiëren', icon: 'copy', onSelect: () => (navigator.clipboard?.writeText(r.ings.map((i) => `${i.q != null ? `${fmtQty(i.q, f)} ${i.unit} ` : ''}${i.label}`.trim()).join('\n')).catch(() => undefined), say('Ingrediënten gekopieerd')) },
+            { label: 'Ingrediënten kopiëren', icon: 'copy', onSelect: () => void copyText(r.ings.map((i) => `${amountOf(i, f)} ${i.label}`.trim()).join('\n')).then((ok) => say(ok ? 'Ingrediënten gekopieerd' : 'Kopiëren mag niet in deze browser')) },
           ]} />
       </div>
     </div>
   );
 }
+
+/** Without https a browser has no clipboard. */
+const copyText = async (t: string) => {
+  try {
+    await navigator.clipboard.writeText(t);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /** Pick a day for a recipe. Starts on the first free day from today. */
 export function PlanPage({ rid, day: fixed, move, back, onClose, sheet }: { /** The passed day it comes from. */ move?: PastPlan; rid: string; day?: number; back: string; onClose: () => void; sheet?: boolean }) {

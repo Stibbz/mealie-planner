@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ApiError, changeOwnRecipe, counterRecipes, dayMacros, dropEntry, dropRecipe, isOwn, macrosLoading, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
+  ApiError, changeOwnRecipe, counterRange, counterRecipes, dayMacros, dropEntry, dropRecipe, isOwn, macrosLoading, MAX_G, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
   mealMacros, newId, newOwnId, OWN_TAG, ownAsRecipe, pickVariant, putEntry, recipeEntry, recipeOf, replaceByRecipe, saveOwnRecipe, servingFor, setTargets, syncWeek, thisWeek, todayIso, unvalued,
   useCounter, type Before, type Entry, type M, type MealKey, itemsOf } from '../lib/counter';
 import { DAYS, DAYS_LONG, daysLeftN, evalR, fmtQty, inHuis, status, toggleIng, type Pantry, type Recipe } from '../lib/model';
@@ -21,7 +21,8 @@ import { Voeding } from './Voeding';
 import { ahIdOf } from '../ui/ahmenu';
 
 export const kc = (n: number) => Math.round(n).toLocaleString('nl-NL');
-export const fmtQ = (q: number) => (Math.round(q * 10) / 10).toString().replace('.', ',');
+/** One decimal, small amounts two: 0,25 tl must not read as 0,3. */
+export const fmtQ = (q: number) => (Math.abs(q) < 10 ? Math.round(q * 100) / 100 : Math.round(q * 10) / 10).toString().replace('.', ',');
 const MONTHS = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
 const fmtDate = (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 const dateOf = (iso: string) => new Date(`${iso}T12:00:00`);
@@ -135,7 +136,7 @@ export function Teller() {
   const isos = days.map(isoOf);
   const day = pg.day ?? todayIso();
   const setDay = (d: string) => setPg({ day: d });
-  useEffect(() => void loadCounter(isos[0], isos[6]), [s.token, isos[0]]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => void loadCounter(...counterRange()), [s.token, isos[0]]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (s.dinner) syncWeek(day, s.dinner[day], Object.values(s.dinner).includes(c.weekRid[day])); }, [day, s.dinner, c.loaded, s.recipes]);
   const d = c.days[day] ?? emptyDay();
   // Right after a refresh the recipe to change is not loaded yet.
@@ -147,7 +148,7 @@ export function Teller() {
   // Products of everything planned today (and yesterday, for "Zelfde als gisteren"), for the numbers.
   useEffect(() => {
     void ensureInfo([...MEAL_LIST.flatMap((ml) => itemsOf(d[ml.k])), ...(prevDay ? MEAL_LIST.flatMap((ml) => itemsOf(prevDay[ml.k])) : [])]);
-  }, [d, prevDay, s.recipes, c.own]);
+  }, [d, prevDay, s.recipes, c.own, !Object.keys(c.info).length]); // eslint-disable-line react-hooks/exhaustive-deps
   const tg = c.targets;
   const total = dayMacros(d);
   const addLabel = adding ? `${MEAL_LIST.find((x) => x.k === adding)!.label} aanvullen` : '';
@@ -503,7 +504,7 @@ function AddPage({ day, meal, back, onBack, onCompose }: { day: string; meal: Me
     if (tab === 'rec') void ensureInfo(recipes.flatMap((r) => r.ings.map((i) => ({ k: i.k, label: i.label }))));
   }, [tab, qr, s.recipes.length, c.own.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const num = (e: Entry, v: string) => { const n = Number(v.replace(',', '.')); return v.trim() === '' || !Number.isFinite(n) ? null : e.k ? (n >= 0 ? n : null) : posNum(v); };
+  const num = (e: Entry, v: string) => { const n = Number(v.replace(',', '.')); return v.trim() === '' || !Number.isFinite(n) ? null : e.k ? (n >= 0 && n <= MAX_G ? n : null) : posNum(v); };
   const bad = list.find((e) => raw[e.id] != null && num(e, raw[e.id]) == null);
   const lines = linesOf(list);
   const canKeep = lines.length > 1 && (list.length > 1 || !!list[0]?.k);
@@ -631,6 +632,8 @@ function PieceHint({ k, label, v }: { k: string; label: string; v?: string }) {
   const g = servingFor(k, x);
   return g ? <span className="meta">{pieceLine(label, g)}</span> : null;
 }
+/** The most the server takes for an amount in the recipe's own unit. */
+const MAX_Q = 100000;
 const portions = (n: number) => `${fmtP(n)} ${n === 1 ? 'portie' : 'porties'}`;
 
 /** Everything in these entries as single products with grams, the ingredients of recipes included, for the portion you eat. */
@@ -645,7 +648,7 @@ function linesOf(es: Entry[]) {
     if (e.k) put(e.k, e.label ?? e.k, e.grams ?? 0, e.variants[e.k]);
     else {
       const share = (e.eaten ?? 1) / (e.made ?? 1);
-      ingsOf(e).forEach((i) => put(i.k, i.label, gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0) * share, e.variants[i.k]));
+      ingsOf(e).forEach((i) => put(i.k, i.label, gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0, e.variants[i.k]) * share, e.variants[i.k]));
     }
   }
   return [...acc.values()].map((x) => ({ ...x, g: Math.round(x.g * 10) / 10 }));
@@ -669,7 +672,7 @@ function SaveAsRecipe({ day, meal, back, onBack, onDone }: { day: string; meal: 
   const [tried, setTried] = useState(false);
   const [taken, setTaken] = useState('');
   const [busy, setBusy] = useState(false);
-  const qn = (v: string) => { const n = Number(v.replace(',', '.')); return v.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : null; };
+  const qn = (v: string) => { const n = Number(v.replace(',', '.')); return v.trim() !== '' && Number.isFinite(n) && n >= 0 && n <= MAX_G ? n : null; };
   const val = (l: (typeof lines)[number]) => raw[l.k] ?? fmtQ(l.g);
   const chosen = lines.filter((l) => !off.has(l.k));
   const lower = name.trim().toLowerCase();
@@ -790,7 +793,7 @@ function ComposePage({ day, meal, name: name0, edit, inMeal, back, onBack, onDon
   const showName = tried || touched;
   const [taken, setTaken] = useState('');
   const [busy, setBusy] = useState(false);
-  const qn = (raw: string) => { const n = Number(raw.replace(',', '.')); return raw.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : null; };
+  const qn = (raw: string) => { const n = Number(raw.replace(',', '.')); return raw.trim() !== '' && Number.isFinite(n) && n >= 0 && n <= MAX_G ? n : null; };
   const add = (k: string, label: string, key: string | null) => {
     if (!ings.some((i) => i.k === k)) setIngs((x) => [...x, { k, label, raw: fmtQ(foodEntry(k, label, key).grams!) }]);
     setVars((v) => ({ ...v, [k]: key ?? v[k] ?? pickVariant(k).key }));
@@ -929,11 +932,11 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
   const setAmt = (k: string, v: string) => {
     setRaw((x) => ({ ...x, [k]: v }));
     const n = Number(v.replace(',', '.'));
-    if (v.trim() !== '' && Number.isFinite(n) && n >= 0) setE((x) => ({ ...x, amounts: { ...x.amounts, [k]: n } }));
+    if (v.trim() !== '' && n >= 0 && n <= MAX_Q) setE((x) => ({ ...x, amounts: { ...x.amounts, [k]: n } }));
   };
   const bad = Object.values(raw).some((v) => {
     const n = Number(v.replace(',', '.'));
-    return v.trim() === '' || !Number.isFinite(n) || n < 0;
+    return v.trim() === '' || !(n >= 0 && n <= MAX_Q);
   });
   const name = nameOf(e);
   const ml = MEAL_LIST.find((x) => x.k === meal)!;
@@ -966,7 +969,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
   // What you need for the amounts filled in here; optional ingredients are not missed.
   const stock = rows.filter((x) => !x.ri.opt).map(({ k, label, ri }) => {
     const v = pickVariant(k, e.variants[k]);
-    const g = gramsOf(k, ri.unit, e.amounts?.[k] ?? 0) / 100;
+    const g = gramsOf(k, ri.unit, e.amounts?.[k] ?? 0, e.variants[k]) / 100;
     return { k, label, ah: ahIdOf(v.key), m: v.source === 'none' ? null : { kcal: v.kcal * g, c: v.c * g, p: v.p * g, f: v.f * g } };
   });
   return (
@@ -993,10 +996,10 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
             {rows.map(({ k, label, ri }, idx) => {
               const val = raw[k] ?? fmtQ(e.amounts?.[k] ?? 0);
               const n = Number(val.replace(',', '.'));
-              const err = val.trim() === '' ? 'Vul een hoeveelheid in, 0 mag' : !Number.isFinite(n) || n < 0 ? 'Gebruik een getal, zoals 1,5' : '';
+              const err = val.trim() === '' ? 'Vul een hoeveelheid in, 0 mag' : !(n >= 0 && n <= MAX_Q) ? 'Gebruik een getal, zoals 1,5' : '';
               const u = unitText(ri.unit, n, ri.unitPlural);
               const changed = ri.q != null && ri.q !== (e.amounts?.[k] ?? ri.q);
-              const grams = gramsOf(k, ri.unit, n || 0);
+              const grams = gramsOf(k, ri.unit, n || 0, e.variants[k]);
               const hint = changed ? `recept: ${fmtQty(ri.q)}${ri.unit ? ' ' + ri.unit : ''}` : !isWeightUnit(ri.unit) && n ? `≈ ${kc(grams)} g` : '';
               return (
                 <li key={k} className={err ? 'bad' : ''}>
@@ -1047,7 +1050,7 @@ export function DayTarget() {
   const { s } = useApp();
   const { loaded } = useCounter();
   // Instellingen opens from every screen, so the counter may not have been loaded yet.
-  useEffect(() => { if (!loaded) { const d = thisWeek().map(isoOf); void loadCounter(d[0], d[6]); } }, [s.token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!loaded) void loadCounter(...counterRange()); }, [s.token]); // eslint-disable-line react-hooks/exhaustive-deps
   return <Targets key={loaded ? 'l' : 'd'} />;
 }
 function Targets() {
@@ -1056,13 +1059,15 @@ function Targets() {
   const [pct, setPct] = useState<Record<MK, number>>(() => {
     const raw = MAC.map((m) => (tg[m.k] * m.per * 100) / (tg.kcal || 1));
     const tot = raw.reduce((a, b) => a + b, 0) || 1;
+    // Rounded grams rarely make exactly 100. Left at 90% on purpose it stays 90%: opening this page changes nothing.
+    if (Math.abs(tot - 100) > 1.5) return { c: Math.round(raw[0]), p: Math.round(raw[1]), f: Math.round(raw[2]) };
     const o = { c: Math.round((raw[0] / tot) * 100), p: Math.round((raw[1] / tot) * 100), f: 0 } as Record<MK, number>;
     o.f = 100 - o.c - o.p;
     return o;
   });
   const [typing, setTyping] = useState<{ k: MK; v: string } | null>(null);
   const K = num(kcal);
-  const kOk = Number.isFinite(K) && K > 0;
+  const kOk = K >= 1 && K <= 20000;
   const sumP = pct.c + pct.p + pct.f;
   /** Dragging goes in steps of 5%, or to exactly what is left of the 100% when that is next to it; arrow keys go per 1%. */
   const drag = useRef(false);
@@ -1082,7 +1087,9 @@ function Targets() {
     const n = num(typing.v);
     return !Number.isFinite(n) ? 'Vul een getal in' : n < 0 ? 'Niet negatief' : kOk && n * MAC.find((m) => m.k === k)!.per > K ? 'Meer dan je hele dagdoel' : '';
   };
+  const first = useRef(true);
   useEffect(() => {
+    if (first.current) return void (first.current = false);
     if (!kOk) return;
     const next = { kcal: K, c: grams('c'), p: grams('p'), f: grams('f') };
     if (next.kcal !== tg.kcal || next.c !== tg.c || next.p !== tg.p || next.f !== tg.f) setTargets(next);
@@ -1092,7 +1099,7 @@ function Targets() {
       <div className={`tg-step field ${kOk ? '' : 'bad'}`}>
         <label htmlFor="tg-kcal"><span className="tg-n">1</span>Hoeveel kcal per dag?</label>
         <div className="es-amt tg-kcal"><input id="tg-kcal" inputMode="decimal" value={kcal} aria-invalid={!kOk} onChange={(ev) => setKcal(ev.target.value)} /><span>kcal</span></div>
-        <span className="field-msg err">{kOk ? '' : 'Vul je dagdoel in, bijvoorbeeld 2200'}</span>
+        <span className="field-msg err">{kOk ? '' : K > 20000 ? 'Dat is te veel, vul hooguit 20000 in' : 'Vul je dagdoel in, bijvoorbeeld 2200'}</span>
       </div>
       <div className="tg-step">
         <p className="tg-h"><span className="tg-n">2</span>Hoe verdeel je dat?</p>

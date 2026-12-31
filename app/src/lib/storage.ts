@@ -2,8 +2,13 @@ import type { Recipe } from './model';
 import type { Owner, Shared } from './shared';
 
 const KEY = 'keukenkast:v1';
-// v2: ingredients carry their Mealie food label (category).
-const RECIPES_KEY = 'keukenkast:recipes:v2';
+// v3: a food that is in a recipe twice has both amounts.
+const RECIPES_KEY = 'keukenkast:recipes:v3';
+try {
+  localStorage.removeItem('keukenkast:recipes:v2');
+} catch {
+  /* nothing stored */
+}
 
 export interface Saved extends Shared {
   server: string;

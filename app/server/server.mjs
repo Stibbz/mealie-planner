@@ -365,11 +365,15 @@ async function counterRoute(req, res, pathname, search) {
 
 // ---------- Mealie passthrough ----------
 
-// The browser supplies its own Bearer token; this server holds no credentials.
+// The browser supplies its own Bearer token; this server holds no credentials. Mealie's login cookie is
+// kept out both ways: it would still be a login after logging out here, and one any site could use.
+// What Mealie serves (also files people uploaded there) comes from the app's own address, where the
+// token is kept, so nothing in it may run: `sandbox`.
 function proxy(req, res) {
   if (Number(req.headers['content-length'] ?? 0) > PROXY_LIMIT) throw new HttpError(413, 'body too large');
   const headers = { ...req.headers, host: MEALIE.host, 'x-real-ip': req.socket.remoteAddress ?? '' };
   delete headers.connection;
+  delete headers.cookie;
   const out = upstream.request(
     {
       protocol: MEALIE.protocol,
@@ -383,7 +387,8 @@ function proxy(req, res) {
     (from) => {
       // A token was withdrawn: whoever used it has to be looked up again at once.
       if (req.method === 'DELETE' && req.url.startsWith('/mealie/api/users/api-tokens/')) selves.clear();
-      res.writeHead(from.statusCode ?? 502, from.headers);
+      const { 'set-cookie': _, ...back } = from.headers;
+      res.writeHead(from.statusCode ?? 502, { ...back, 'content-security-policy': "sandbox; default-src 'none'", 'x-content-type-options': 'nosniff' });
       from.pipe(res);
       from.on('error', () => res.destroy());
     },
@@ -391,6 +396,7 @@ function proxy(req, res) {
   out.on('timeout', () => out.destroy(new Error('timeout')));
   out.on('error', () => {
     if (res.headersSent) res.destroy();
+    else if (size > PROXY_LIMIT) sendJson(res, 413, { error: 'body too large' });
     else sendJson(res, 502, { error: 'mealie unreachable' });
   });
   let size = 0;
@@ -430,11 +436,12 @@ const isFile = (p) => {
 
 function serveStatic(req, res, pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method not allowed');
-  let file;
+  // An address with broken signs in it is no file; the app then opens on its first page.
+  let file = STATIC_DIR;
   try {
     file = resolve(STATIC_DIR, '.' + decodeURIComponent(pathname));
   } catch {
-    throw new HttpError(400, 'bad path');
+    /* stays the folder, which is no file */
   }
   const asset = pathname.startsWith('/assets/');
   if (!file.startsWith(STATIC_DIR + sep) || !isFile(file)) {
@@ -452,7 +459,16 @@ function serveStatic(req, res, pathname) {
 
 // ---------- server ----------
 
+/** Scripts only from the app itself. Pictures and connections are wider: the app may use another Mealie server. */
+const HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
+    + "img-src 'self' https: http: data: blob:; media-src 'self' blob:; connect-src 'self' https: http:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+};
+
 const server = http.createServer(async (req, res) => {
+  for (const [k, v] of Object.entries(HEADERS)) res.setHeader(k, v);
   try {
     const pathname = (req.url ?? '/').split('?')[0];
     if (pathname.startsWith('/mealie/')) proxy(req, res);

@@ -195,20 +195,45 @@ export function createNutrition(db) {
     nevoRow: db.prepare(`SELECT * FROM nevo_food WHERE nevocode = ?`),
     sourceRow: db.prepare(`SELECT s.* FROM food_source s JOIN food_root r ON r.food_id = s.food_id
                            WHERE r.root_id = ? AND s.source = ? AND s.source_ref IS ?`),
-    upsertSource: db.prepare(`INSERT OR REPLACE INTO food_source
+    // A product that is on this food already keeps its heart, its serving and the values you changed by hand.
+    upsertSource: db.prepare(`INSERT INTO food_source
       (food_id,source,source_ref,source_name,basis_unit,kcal,protein,carb,fat,satfat,sugar,fiber,salt,
        sales_unit_size,gtin,match_status,match_score,macro_delta,is_substitute)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`),
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
+      ON CONFLICT(food_id, source, source_ref) DO UPDATE SET is_substitute = 0, match_status = excluded.match_status,
+        source_name = CASE WHEN edited = 1 AND source <> 'manual' THEN source_name ELSE excluded.source_name END,
+        basis_unit = CASE WHEN edited = 1 AND source <> 'manual' THEN basis_unit ELSE excluded.basis_unit END,
+        kcal = CASE WHEN edited = 1 AND source <> 'manual' THEN kcal ELSE excluded.kcal END,
+        protein = CASE WHEN edited = 1 AND source <> 'manual' THEN protein ELSE excluded.protein END,
+        carb = CASE WHEN edited = 1 AND source <> 'manual' THEN carb ELSE excluded.carb END,
+        fat = CASE WHEN edited = 1 AND source <> 'manual' THEN fat ELSE excluded.fat END,
+        satfat = CASE WHEN edited = 1 AND source <> 'manual' THEN satfat ELSE excluded.satfat END,
+        sugar = CASE WHEN edited = 1 AND source <> 'manual' THEN sugar ELSE excluded.sugar END,
+        fiber = CASE WHEN edited = 1 AND source <> 'manual' THEN fiber ELSE excluded.fiber END,
+        salt = CASE WHEN edited = 1 AND source <> 'manual' THEN salt ELSE excluded.salt END`),
     clearSubstitute: db.prepare(`UPDATE food_source SET is_substitute = 0
       WHERE source = ? AND source_ref IS ?
         AND food_id IN (SELECT food_id FROM food_root WHERE root_id = ?)`),
     demoteOthers: db.prepare(`UPDATE food_source SET is_substitute = 1
       WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?)
         AND NOT (source = ? AND source_ref IS ?) AND source <> 'yazio'`),
-    insertEntry: db.prepare(`INSERT OR REPLACE INTO food_source
+    insertEntry: db.prepare(`INSERT INTO food_source
       (food_id,source,source_ref,source_name,brand,basis_unit,kcal,protein,carb,fat,satfat,sugar,fiber,salt,
        sales_unit_size,gtin,match_status,is_substitute,approved)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,1)`),
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,1)
+      ON CONFLICT(food_id, source, source_ref) DO UPDATE SET is_substitute = 0, approved = 1, match_status = excluded.match_status,
+        sales_unit_size = COALESCE(excluded.sales_unit_size, sales_unit_size), gtin = COALESCE(excluded.gtin, gtin),
+        source_name = CASE WHEN edited = 1 THEN source_name ELSE excluded.source_name END,
+        brand = CASE WHEN edited = 1 THEN brand ELSE excluded.brand END,
+        basis_unit = CASE WHEN edited = 1 THEN basis_unit ELSE excluded.basis_unit END,
+        kcal = CASE WHEN edited = 1 THEN kcal ELSE excluded.kcal END,
+        protein = CASE WHEN edited = 1 THEN protein ELSE excluded.protein END,
+        carb = CASE WHEN edited = 1 THEN carb ELSE excluded.carb END,
+        fat = CASE WHEN edited = 1 THEN fat ELSE excluded.fat END,
+        satfat = CASE WHEN edited = 1 THEN satfat ELSE excluded.satfat END,
+        sugar = CASE WHEN edited = 1 THEN sugar ELSE excluded.sugar END,
+        fiber = CASE WHEN edited = 1 THEN fiber ELSE excluded.fiber END,
+        salt = CASE WHEN edited = 1 THEN salt ELSE excluded.salt END`),
     setFavorite: db.prepare(`UPDATE food_source SET favorite = ?
       WHERE source = ? AND source_ref IS ?
         AND food_id IN (SELECT food_id FROM food_root WHERE root_id = ?)`),
@@ -313,7 +338,7 @@ export function createNutrition(db) {
       if (source === 'nevo') {
         const n = q.nevoRow.get(ref);
         if (!n) throw new NutritionError(400, 'no such nevo food');
-        q.upsertSource.run(id, 'nevo', n.nevocode, n.name, n.basis_unit,
+        q.upsertSource.run(q.sourceRow.get(id, 'nevo', n.nevocode)?.food_id ?? id, 'nevo', n.nevocode, n.name, n.basis_unit,
           n.kcal, n.protein, n.carb, n.fat, n.satfat, n.sugar, n.fiber, n.salt,
           null, null, 'confirmed', null, null);
       } else {
@@ -390,7 +415,8 @@ export function createNutrition(db) {
       const offEan = !ahId && body.off && /^\d{8,14}$/.test(String(body.gtin ?? '')) ? String(body.gtin) : null;
       const ref = ahId ? String(ahId) : offEan ? `off-${offEan}` : `hand-${Date.now()}`;
       const opt = (v, max) => (v == null || v === '' ? null : String(v).slice(0, max));
-      q.insertEntry.run(id, source, ref, title, brand, unit, ...vals,
+      // It can also hang under a food that was merged into this one.
+      q.insertEntry.run(q.sourceRow.get(id, source, ref)?.food_id ?? id, source, ref, title, brand, unit, ...vals,
         opt(body.sales_unit_size, 60), opt(body.gtin, 20), ahId ? 'ah_lookup' : 'manual');
       q.demoteOthers.run(id, source, ref);
       q.setState.run('confirmed', id);

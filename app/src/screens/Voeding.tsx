@@ -34,7 +34,11 @@ function Badge({ it, short = false }: { it: Pick<QueueItem, 'macro_source' | 'ap
   return it.approved ? <span className="badge ok"><I n="check" s={12} w={3} />Label gecheckt</span> : <span className="badge warn">Label niet gecheckt</span>;
 }
 
+/** How many products the server gives at once. */
+const PAGE = 500;
+
 export function Voeding({ onBack }: { onBack?: () => void }) {
+  const { say } = useApp();
   const { q, setQ, desktop, pg, setPg } = useUi();
   const openId = pg.food ?? null;
   const setOpenId = (id: number | null) => setPg({ food: id ?? undefined });
@@ -43,32 +47,55 @@ export function Voeding({ onBack }: { onBack?: () => void }) {
   const [merges, setMerges] = useState<MergeSuggestions | null>(null);
   const [view, setView] = useState('todo');
   const [detail, setDetail] = useState<FoodDetail | null>(null);
+  const [down, setDown] = useState(false);
   const load = useCallback(async () => {
-    const [a, b] = await Promise.all([getNutritionSummary(currentToken()), getNutritionQueue(currentToken(), 'all', 500, 0)]);
-    setSum(a);
-    setItems(b.items);
+    try {
+      const [a, first] = await Promise.all([getNutritionSummary(currentToken()), getNutritionQueue(currentToken(), 'all', PAGE, 0)]);
+      const all = [...first.items];
+      // The server gives them in parts.
+      for (let n = first.items.length; n === PAGE; ) {
+        const next = await getNutritionQueue(currentToken(), 'all', PAGE, all.length);
+        all.push(...next.items);
+        n = next.items.length;
+      }
+      setSum(a);
+      setItems(all);
+      setDown(false);
+    } catch {
+      setDown(true);
+    }
   }, []);
+  const loadMerges = useCallback(() => getMergeSuggestions(currentToken()).then(setMerges).catch(() => setDown(true)), []);
   useEffect(() => {
     const t = setTimeout(() => void load(), 700);
-    void getMergeSuggestions(currentToken()).then(setMerges);
+    void loadMerges();
     return () => clearTimeout(t);
-  }, [load]);
+  }, [load, loadMerges]);
   useEffect(() => {
     if (openId == null) return setDetail(null);
     let live = true;
-    void getNutritionFood(currentToken(), openId).then((d) => live && setDetail(d));
+    void getNutritionFood(currentToken(), openId).then((d) => live && setDetail(d)).catch(() => {
+      if (!live) return;
+      say('Dit product kon niet worden geladen');
+      setOpenId(null);
+    });
     return () => { live = false; };
-  }, [openId]);
+  }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [full, setFull] = useState(false);
   const pick = usePick<number>(openId, setOpenId, () => setOpenId(null), setFull);
 
   const act = async (body: FoodAction, id = openId) => {
     if (id == null) return;
-    const d = await actOnFood(currentToken(), id, body);
+    let d: FoodDetail;
+    try {
+      d = await actOnFood(currentToken(), id, body);
+    } catch (err) {
+      say('Dat lukte niet. Probeer het nog eens');
+      throw err;
+    }
     if (id === openId) setDetail(d);
     forgetFood();
-    setMerges(await getMergeSuggestions(currentToken()));
-    await load();
+    await Promise.all([loadMerges(), load()]);
   };
 
   const shown = useMemo(
@@ -82,7 +109,8 @@ export function Voeding({ onBack }: { onBack?: () => void }) {
   const list = (
     <Reveal ready={!!items} label="Voedingswaarden laden" skeleton={<SkelRows n={8} h={62} />}>
       {shown.length === 0 ? (
-        <Empty icon="voeding" title={q ? `Niets gevonden voor “${q}”` : 'Alles is gecontroleerd'} text={q ? 'Zoek op productnaam of merk.' : 'Nieuwe producten uit je log verschijnen hier vanzelf.'} />
+        <Empty icon="voeding" title={q ? `Niets gevonden voor “${q}”` : !items?.length ? 'Nog geen producten' : view === 'ok' ? 'Nog niets gecheckt' : 'Alles is gecontroleerd'}
+          text={q ? 'Zoek op productnaam of merk.' : items?.length && view === 'ok' ? 'Klopt het label van een product, tik dan op het vinkje.' : 'Nieuwe producten uit je log verschijnen hier vanzelf.'} />
       ) : (
         <><MacroKey className="mkey-list" note="per 100 g" /><ul className="flist">
           {shown.map((it) => (
@@ -98,9 +126,9 @@ export function Voeding({ onBack }: { onBack?: () => void }) {
   );
 
   const reload = async (id: number) => {
-    const d = await getNutritionFood(currentToken(), id);
-    if (id === openId) setDetail(d);
     forgetFood();
+    const d = await getNutritionFood(currentToken(), id).catch(() => null);
+    if (d && id === openId) setDetail(d);
     await load();
   };
   const detailEl = detail && <Detail key={detail.food.id} d={detail} items={items ?? []} act={act} reload={() => reload(detail.food.id)} onBack={() => setOpenId(null)} />;
@@ -126,7 +154,10 @@ export function Voeding({ onBack }: { onBack?: () => void }) {
             return desktop ? <PillTabs label="Weergave" value={view} onChange={onView} items={views} /> : <ViewSelect views={views} value={view} onChange={onView} />;
           })()}
         </div>
-        {view === 'merge' ? <MergeView data={merges} act={act} /> : list}
+        {down && (
+          <p className="banner warn" role="status"><I n="wifiOff" s={18} /><span>De voedingswaardes konden niet worden geladen. <button type="button" className="link" onClick={() => (void load(), void loadMerges())}>Probeer opnieuw</button></span></p>
+        )}
+        {view === 'merge' ? (merges || !down) && <MergeView data={merges} act={act} /> : (items || !down) && list}
       </div>
   );
   const shownId = view !== 'merge' ? openId : null;
@@ -228,7 +259,7 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
                     <span className="vcard-n">{src.source_name ?? '–'}{src.brand && <span className="meta"> · {src.brand}</span>}</span>
                     {inUse && <span className="tag tag-plan">{why === 'laatst' ? 'Laatst gebruikt' : 'Standaard'}</span>}
                     {src.kcal != null && (
-                      <button type="button" className={`vcheck ${src.approved ? 'on' : ''}`} aria-pressed={!!src.approved} onClick={() => void act({ action: src.approved ? 'unapprove' : 'approve', ...ref })}>
+                      <button type="button" className={`vcheck ${src.approved ? 'on' : ''}`} aria-pressed={!!src.approved} onClick={() => void act({ action: src.approved ? 'unapprove' : 'approve', ...ref }).catch(() => undefined)}>
                         <span className="vcheck-i"><I n="check" s={13} w={3} /></span>
                         <span>{src.approved ? 'Label gecheckt' : 'Label checken'}</span>
                       </button>
@@ -239,7 +270,7 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
                     const u = ing ? usesOf(ing, vkey) : { meals: 0, recipes: 0 };
                     const parts = [u.meals && `${u.meals} ${u.meals === 1 ? 'maaltijd' : 'maaltijden'}`, u.recipes && `${u.recipes} ${u.recipes === 1 ? 'recept' : 'recepten'}`].filter(Boolean);
                     return (
-                      <ProductForm heading={<>{src.source_name} aanpassen</>} grams={100} submitLabel="Waarden bewaren" editing autoFocus="name"
+                      <ProductForm heading={<>{src.source_name} aanpassen</>} grams={100} submitLabel="Waarden bewaren" editing unit={src.basis_unit === 'ml' ? 'ml' : 'g'} autoFocus="name"
                         initial={draftOfValues({ name: src.source_name ?? food.name, brand: src.brand ?? null, kcal: src.kcal, c: src.carb, p: src.protein, f: src.fat, sugar: src.sugar, fiber: src.fiber, sat: src.satfat, unsat: src.unsatfat, serving: src.serving_g })}
                         note={parts.length ? <>In gebruik in {parts.join(' en ')}. Nieuwe waarden gelden daar ook; de hoeveelheden blijven per maaltijd.</> : undefined}
                         onCancel={() => setEditing(null)}
@@ -256,7 +287,7 @@ function Detail({ d, items, act, reload, onBack }: { d: FoodDetail; items: Queue
                   {src.vs_yazio?.kcal != null && <p className="meta">Tegenover Yazio: {pct(src.vs_yazio.kcal)} kcal, {pct(src.vs_yazio.protein)} eiwitten</p>}
                   {src.sales_unit_size && <p className="meta">Verpakking: {src.sales_unit_size}</p>}
                   <div className="vcard-a">
-                    <Heart on={!!src.favorite} label={['Voorkeur', 'Voorkeur maken']} onToggle={() => void act({ action: src.favorite ? 'unfavorite' : 'favorite', ...ref })} />
+                    <Heart on={!!src.favorite} label={['Voorkeur', 'Voorkeur maken']} onToggle={() => void act({ action: src.favorite ? 'unfavorite' : 'favorite', ...ref }).catch(() => undefined)} />
                     {del}
                   </div>
                   </div>}</SwipeRow>

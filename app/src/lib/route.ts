@@ -21,8 +21,17 @@ const SEGMENT: Record<Tab, string> = {
   lijst: 'boodschappen',
 };
 
+/** An address someone mangled must not keep the app from opening. */
+const decode = (x: string) => {
+  try {
+    return decodeURIComponent(x);
+  } catch {
+    return '';
+  }
+};
+
 export function parseRoute(path: string): Route {
-  const [first = '', second = ''] = path.split('/').filter(Boolean).map(decodeURIComponent);
+  const [first = '', second = ''] = path.split('/').filter(Boolean).map(decode);
   const tab = (Object.keys(SEGMENT) as Tab[]).find((t) => SEGMENT[t] === first) ?? 'teller';
   return { tab, id: tab === 'suggesties' ? second || null : null };
 }

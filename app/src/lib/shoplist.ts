@@ -21,10 +21,14 @@ interface Input extends Pantry {
 // staples marked "op", and what was added by hand. Each food appears once,
 // under the first recipe that needs it. A recipe whose day has passed needs nothing any more:
 // it comes back on its own in `past`, to give another day or take away.
-export function shopList(s: Input, byId: Map<string, Recipe>, isos: string[], iso: string, lab: (k: string) => string) {
+// `tonight`: today's dinner when the planner shows next week already (on Sunday).
+// What you bought is in the house; needed again once it is used up, it is on the list again. Only what you
+// added yourself has no stock to go by, so there buying it is what takes it off.
+export function shopList(s: Input, byId: Map<string, Recipe>, isos: string[], iso: string, lab: (k: string) => string, tonight?: string) {
   const today = Math.max(0, isos.indexOf(iso));
   const ids: string[] = [];
   if (s.picked && byId.has(s.picked)) ids.push(s.picked);
+  if (tonight && !isos.includes(iso) && byId.has(tonight) && byId.get(tonight)!.made !== iso && !ids.includes(tonight)) ids.push(tonight);
   // What you cooked that day or later is done, so it is not late.
   const past = s.past.filter((p) => byId.has(p.recipeId) && !((byId.get(p.recipeId)!.made ?? '') >= p.iso));
   for (let d = today; d < 7; d++) {
@@ -42,5 +46,15 @@ export function shopList(s: Input, byId: Map<string, Recipe>, isos: string[], is
   for (const id of ids) for (const i of evalR(s, byId.get(id)!).missing) add(i.k, { label: i.label, group: id, amount: amountOf(i), ing: i });
   for (const k of Object.keys(s.out)) add(k, { label: lab(k), group: 'vast', amount: '' });
   for (const [k] of Object.entries(s.added).sort((a, b) => a[1] - b[1])) add(k, { label: lab(k), group: 'los', amount: '' });
-  return { ids, past, today, open: all.filter((i) => !s.bought[i.k]), all };
+  const open = all.filter((i) => !(i.group === 'los' && s.bought[i.k]));
+  const still = new Set(open.map((i) => i.k));
+  return { ids, past, today, open, all, got: Object.keys(s.bought).filter((k) => !still.has(k)) };
+}
+
+/** Taken off the list for recipes that are not on it any more: a later recipe that needs it must show it. */
+export function staleDismissed(s: Pick<Input, 'picked' | 'plan' | 'dismissed' | 'out' | 'added'>, byId: Map<string, Recipe>, isos: string[], iso: string, tonight?: string): string[] {
+  const today = Math.max(0, isos.indexOf(iso));
+  const ids = [s.picked, tonight, ...Object.entries(s.plan).filter(([d]) => +d >= today).map(([, p]) => p.recipeId)];
+  const used = new Set(ids.flatMap((id) => (id && byId.get(id)?.ings.map((i) => i.k)) || []));
+  return Object.keys(s.dismissed).filter((k) => !used.has(k) && !s.out[k] && s.added[k] == null);
 }

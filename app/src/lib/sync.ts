@@ -1,10 +1,10 @@
-import { favoriteIds, getRecipe, listRecipes, type Conn } from './mealie';
+import { favoriteIds, getRecipe, listRecipes, MealieError, type Conn } from './mealie';
 import { madeOn, normalize, stampOf, type Recipe } from './model';
 
 // Summaries carry no ingredients, so every recipe needs its own detail call.
 // Only recipes whose update stamp changed since the cached copy are refetched.
-export async function syncRecipes(conn: Conn, cached: Recipe[]): Promise<{ recipes: Recipe[]; favs: string[] }> {
-  const [summaries, favs] = await Promise.all([listRecipes(conn), favoriteIds(conn).catch(() => [] as string[])]);
+export async function syncRecipes(conn: Conn, cached: Recipe[], cachedFavs: string[]): Promise<{ recipes: Recipe[]; favs: string[] }> {
+  const [summaries, favs] = await Promise.all([listRecipes(conn), favoriteIds(conn).catch(() => cachedFavs)]);
   const bySlug = new Map(cached.map((r) => [r.slug, r]));
   const out: Recipe[] = new Array(summaries.length);
   const todo: number[] = [];
@@ -17,9 +17,16 @@ export async function syncRecipes(conn: Conn, cached: Recipe[]): Promise<{ recip
   const worker = async () => {
     while (next < todo.length) {
       const i = todo[next++];
-      out[i] = normalize(await getRecipe(conn, summaries[i].slug));
+      try {
+        out[i] = normalize(await getRecipe(conn, summaries[i].slug));
+      } catch (e) {
+        // One recipe Mealie can't give (removed just now, or broken) must not keep the others away.
+        if (!(e instanceof MealieError) || !e.status || e.status === 401) throw e;
+        const old = bySlug.get(summaries[i].slug);
+        if (old) out[i] = old;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(6, todo.length) }, worker));
-  return { recipes: out.sort((a, b) => a.t.localeCompare(b.t, 'nl')), favs };
+  return { recipes: out.filter(Boolean).sort((a, b) => a.t.localeCompare(b.t, 'nl')), favs };
 }

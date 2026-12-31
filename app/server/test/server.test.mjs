@@ -60,6 +60,13 @@ before(async () => {
         res.end(JSON.stringify(errors ? { errors } : { data: variables.input ? { searchProductsExperimental: { products } } : { product } }));
       });
     }
+    if (req.url === '/api/echo') {
+      req.resume();
+      return req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': 'mealie.access_token=secret; HttpOnly' });
+        res.end(JSON.stringify(req.headers));
+      });
+    }
     const id = users[req.headers.authorization];
     if (!id) return res.writeHead(401).end();
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -418,4 +425,47 @@ test('another user cannot remove your entry or recipe', async () => {
   const r = await call('GET', '/api/counter?from=2026-12-18&to=2026-12-18');
   assert.ok(r.body.entries.some((e) => e.id === 'mine'));
   assert.ok(r.body.recipes.some((x) => x.id === 'own-mine' && !x.gone));
+});
+
+test('Mealie answers through the app without its session cookie, and cannot run anything as the app', async () => {
+  const r = await fetch(`http://127.0.0.1:${PORT}/mealie/api/echo`, { headers: { Cookie: 'mealie.access_token=old', Authorization: 'Bearer a' } });
+  assert.equal(r.headers.get('set-cookie'), null);
+  assert.match(r.headers.get('content-security-policy'), /sandbox/);
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  const got = await r.json();
+  assert.equal(got.cookie, undefined);
+  assert.equal(got.authorization, 'Bearer a');
+});
+
+test('the app itself only runs its own scripts', async () => {
+  const r = await fetch(`http://127.0.0.1:${PORT}/config.json`);
+  assert.match(r.headers.get('content-security-policy'), /script-src 'self'/);
+  assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+});
+
+test('something too large to pass on is told as such, also without a length', async () => {
+  const body = new ReadableStream({ start(c) { for (let i = 0; i < 40; i++) c.enqueue(new Uint8Array(64 * 1024)); c.close(); } });
+  const r = await fetch(`http://127.0.0.1:${PORT}/mealie/api/echo`, { method: 'POST', body, duplex: 'half', headers: { Authorization: 'Bearer a' } });
+  assert.equal(r.status, 413);
+});
+
+test('adding a product you have already keeps its heart, your values and its serving', async () => {
+  const p = { k: 'yoghurt', label: 'Yoghurt', kind: 'ah', title: 'AH Yoghurt', brand: 'AH', ah_id: 4411, kcal: 60, c: 4, p: 4, f: 3, sugar: 4, fiber: 0.5, satfat: 2, serving_g: 150 };
+  const a = await call('POST', '/api/counter/product', p);
+  assert.equal(a.status, 200);
+  const v = (r) => r.body.variants.find((x) => x.key === a.body.key);
+  assert.deepEqual([v(a).more.sugar, v(a).more.fiber, v(a).more.satfat], [4, 0.5, 2]);
+  const food = a.body.food.id;
+  p.food_id = food;
+  await call('POST', `/api/nutrition/food/${food}`, { action: 'favorite', source: 'ah', source_ref: '4411' });
+  // AH changed its values: those come along, what is yours stays.
+  const b = await call('POST', '/api/counter/product', { ...p, kcal: 62 });
+  assert.equal(b.body.key, a.body.key);
+  assert.deepEqual([v(b).kcal, v(b).fav], [62, true]);
+  await call('PATCH', '/api/counter/product', { key: a.body.key, title: 'Mijn yoghurt', brand: 'AH', kcal: 70, c: 5, p: 4, f: 3, serving_g: 200 });
+  const c = await call('POST', '/api/counter/product', p);
+  assert.deepEqual([v(c).kcal, v(c).name, v(c).edited, v(c).serving, v(c).fav], [70, 'Mijn yoghurt', true, 200, true]);
+  assert.equal(c.body.variants.length, 1);
 });

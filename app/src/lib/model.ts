@@ -1,4 +1,5 @@
 import type { RecipeFull, RecipeSummary } from './mealie';
+import { unitGrams } from './units';
 
 export interface Ing {
   k: string;
@@ -63,6 +64,32 @@ export function parseMinutes(raw?: string | null): number | null {
 
 const OPT_RE = /\boptione(?:e|)l\b/i;
 
+/** A food on two lines ("50 g boter", "20 g boter om in te bakken") is one ingredient with both amounts. */
+function together(lines: Ing[]): Ing[] {
+  const m = new Map<string, Ing[]>();
+  for (const i of lines) m.set(i.k, [...(m.get(i.k) ?? []), i]);
+  return [...m.values()].map((all) => {
+    if (all.length === 1) return all[0];
+    // Needed once is needed; what is optional on top of that does not count.
+    const need = all.filter((i) => !i.opt);
+    const use = need.length ? need : all;
+    const counted = use.filter((i) => i.q != null);
+    // In grams (or ml) when one of the lines is and all can be weighed, else in the unit that comes first.
+    const base = (counted.every((i) => unitGrams(i.unit) != null) && counted.find((i) => unitGrams(i.unit) === 1)) || counted[0] || use[0];
+    const per = unitGrams(base.unit);
+    let q = base.q;
+    const notes = new Set(use.map((i) => i.note).filter(Boolean));
+    for (const i of counted) {
+      if (i === base) continue;
+      const g = unitGrams(i.unit);
+      if (i.unit === base.unit) q! += i.q!;
+      else if (g != null && per != null) q! += (i.q! * g) / per;
+      else notes.add(`en ${amountOf(i)}`);
+    }
+    return { ...base, q: q == null ? null : Math.round(q * 1000) / 1000, note: [...notes].join(', ') };
+  });
+}
+
 export function normalize(r: RecipeFull): Recipe {
   const ings: Ing[] = [];
   for (const i of r.recipeIngredient ?? []) {
@@ -83,8 +110,6 @@ export function normalize(r: RecipeFull): Recipe {
       cat: i.food.label?.name ?? undefined,
     });
   }
-  const seen = new Set<string>();
-  const unique = ings.filter((i) => (seen.has(i.k) ? false : (seen.add(i.k), true)));
   const total =
     parseMinutes(r.totalTime) ??
     ((parseMinutes(r.prepTime) ?? 0) + (parseMinutes(r.performTime ?? r.cookTime) ?? 0) || null);
@@ -97,7 +122,7 @@ export function normalize(r: RecipeFull): Recipe {
     min: total,
     srv: r.recipeServings && r.recipeServings > 0 ? r.recipeServings : Number.isFinite(yieldN) && yieldN > 0 ? yieldN : null,
     tags: (r.tags ?? []).map((t) => t.name),
-    ings: unique,
+    ings: together(ings),
     steps: (r.recipeInstructions ?? [])
       .filter((s) => s.text?.trim())
       .map((s) => ({ title: (s.title ?? '').trim(), text: s.text.trim() })),

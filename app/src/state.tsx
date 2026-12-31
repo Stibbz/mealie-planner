@@ -2,12 +2,13 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import * as api from './lib/mealie';
 import { apiBase, MealieError, normalizeServer } from './lib/mealie';
 import { consumeIngs, currentWeek, DEFAULT_MEAL, evalR, FILTERS, foodsOf, isMealType, MEALS, type Food, type Pantry, type Recipe, type WeekDay } from './lib/model';
-import { bindCounter, forgetCounter, hasUnsent, isoOf, resendCounter, setAvailability, thisWeek, todayIso } from './lib/counter';
+import { bindCounter, forgetCounter, hasUnsent, isoOf, reloadCounter, resendCounter, setAvailability, thisWeek, todayIso } from './lib/counter';
 import { listenNav, syncNav, type Pages } from './lib/nav';
 import { parseRoute, type Tab } from './lib/route';
 import { forgetAll } from './lib/keep';
 import { diff, incoming, isEmpty, outgoing, pick, rebase } from './lib/shared';
-import { savePlan, type Plan } from './lib/plan';
+import { createPlanSaver, type Plan } from './lib/plan';
+import { staleDismissed } from './lib/shoplist';
 import { forgetRecipes, loadRecipes, loadSaved, save, saveRecipes, type Saved } from './lib/storage';
 import { syncRecipes } from './lib/sync';
 
@@ -46,6 +47,8 @@ export interface State extends Saved {
   plan: Plan;
   // Planned on one of the six days before today, whichever week the planner shows.
   past: PastPlan[];
+  // Today's recipe while the planner shows next week already (on Sunday).
+  tonight: PastPlan | null;
   // Dinner per date from Mealie, for the Caloriënteller (its week can differ from the planner's).
   dinner: Record<string, string> | null;
   // Recipe opened in Suggesties. Lives in the URL, so every browser tab can show its own.
@@ -74,6 +77,11 @@ type Patch = Partial<State> | ((s: State) => Partial<State>);
 
 const SYNC_DELAY_MS = 500;
 const SYNC_EVERY_MS = 30_000;
+/** An app that stays open fetches the week plan and the day again, and now and then the recipes. */
+const PLAN_EVERY_MS = 5 * 60_000;
+const RECIPES_EVERY_MS = 30 * 60_000;
+/** As long as the undo of "Gekookt" shows, Mealie does not hear about it yet. */
+const MADE_DELAY_MS = 5000;
 const DESKTOP = '(min-width: 1024px)';
 /** How far each screen was scrolled when you left it. */
 export const tabScroll: Partial<Record<Tab, number>> = {};
@@ -112,6 +120,7 @@ function initial(): State {
     offline: false,
     plan: {},
     past: [],
+    tonight: null,
     dinner: null, // not known until Mealie has answered
     open: route.id,
     origin: null,
@@ -218,12 +227,19 @@ function useAppState() {
     [set, say],
   );
 
+  const saver = useRef(createPlanSaver()).current;
+  const planAt = useRef(0);
   const loadPlan = useCallback(async () => {
+    const asked = saver.version();
     const now = new Date();
     const today = isoOf(now);
     const ago = isoOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6));
     const start = [isoOf(thisWeek()[0]), week[0].iso, ago].sort()[0];
+    const { token } = ref.current;
     const entries = await api.getMealplans(conn(), start, week[6].iso);
+    // The plan was changed since, or it is somebody else's by now: this answer is old. Saving a change ends with loading the plan again.
+    if (saver.busy() || saver.version() !== asked || ref.current.token !== token) return;
+    planAt.current = Date.now();
     const dinner: Record<string, string> = {};
     entries
       .filter((e) => e.recipeId && e.entryType === 'dinner')
@@ -237,13 +253,22 @@ function useAppState() {
         const d = week.findIndex((w) => w.iso === e.date);
         if (d >= 0 && !plan[d]) plan[d] = { recipeId: e.recipeId!, entryId: e.id };
       });
-    const past = entries
-      .filter((e) => e.recipeId && e.date < today && e.date >= ago)
+    const until = week.some((w) => w.iso === today) ? today : week[0].iso;
+    const before = entries
+      .filter((e) => e.recipeId && e.date < until && e.date >= ago)
       .sort((a, b) => a.date.localeCompare(b.date) || rank(a.entryType) - rank(b.entryType))
       .filter((e, i, all) => all.findIndex((x) => x.date === e.date) === i)
       .map((e) => ({ iso: e.date, recipeId: e.recipeId!, entryId: e.id }));
-    set({ plan, past, dinner });
-  }, [conn, week, set]);
+    const past = before.filter((e) => e.iso < today);
+    const tonight = before.find((e) => e.iso === today) ?? null;
+    saver.known(plan);
+    set((st) => {
+      if (!st.recipes.length) return { plan, past, tonight, dinner };
+      const old = staleDismissed({ ...st, plan }, new Map(st.recipes.map((r) => [r.id, r])), week.map((w) => w.iso), today, tonight?.recipeId);
+      if (!old.length) return { plan, past, tonight, dinner };
+      return { plan, past, tonight, dinner, dismissed: Object.fromEntries(Object.entries(st.dismissed).filter(([k]) => !old.includes(k))) };
+    });
+  }, [conn, week, set, saver]);
 
   // Only the configured Mealie server can vouch for who a token belongs to.
   const canSync = useCallback(() => {
@@ -296,55 +321,31 @@ function useAppState() {
     return () => window.clearTimeout(t);
   }, [dirty, s.token, s.syncBase, s.staples, s.have, s.out, s.usage, s.life, s.extra, s.gone, s.bought, s.dismissed, s.added, s.picked, s.onboarded, s.shownF, sync]);
 
-  useEffect(() => {
-    const visible = () => document.visibilityState === 'visible';
-    const poll = () => {
-      if (!visible()) return;
-      setToday(todayIso());
-      void sync();
-      void resendCounter();
-    };
-    const wake = () => {
-      if (!visible()) return;
-      setToday(todayIso());
-      void sync();
-      void resendCounter();
-      const st = ref.current;
-      if (st.token) void loadPlan().catch(() => undefined);
-    };
-    poll();
-    const timer = window.setInterval(poll, SYNC_EVERY_MS);
-    window.addEventListener('online', wake);
-    window.addEventListener('focus', wake);
-    document.addEventListener('visibilitychange', wake);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('online', wake);
-      window.removeEventListener('focus', wake);
-      document.removeEventListener('visibilitychange', wake);
-    };
-  }, [sync, loadPlan]);
-
   // Days in the plan are numbers within the week, so another week starts empty until Mealie has answered.
   const shown = useRef(week[0].iso);
   useEffect(() => {
     if (shown.current === week[0].iso) return;
     shown.current = week[0].iso;
-    set((st) => ({ plan: {}, past: [], dinner: null, undo: null, planFor: null, pg: { ...st.pg, day: undefined, pick: undefined } }));
+    saver.known({});
+    set((st) => ({ plan: {}, past: [], tonight: null, dinner: null, undo: null, planFor: null, pg: { ...st.pg, day: undefined, pick: undefined } }));
     if (ref.current.token) void loadPlan().catch(() => set({ offline: true }));
-  }, [week, loadPlan, set]);
+  }, [week, loadPlan, set, saver]);
 
   // As soon as it is known whose changes were still waiting on this device, they go out.
   useEffect(() => {
     if (s.token && s.owner) void resendCounter();
   }, [s.token, s.owner?.userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const booted = useRef(false);
+  const recipesAt = useRef(0);
   const refresh = useCallback(async () => {
     const st = ref.current;
     if (!st.token) return;
-    set({ loading: st.recipes.length === 0, offline: false });
+    set({ loading: st.recipes.length === 0 });
     try {
-      const { recipes, favs } = await syncRecipes(conn(), st.recipes);
+      const { recipes, favs } = await syncRecipes(conn(), st.recipes, st.favs);
+      if (ref.current.token !== st.token) return;
+      recipesAt.current = Date.now();
       saveRecipes({ server: st.server, recipes, favs });
       set({ recipes, favs, loading: false, offline: false });
       await loadPlan();
@@ -371,12 +372,51 @@ function useAppState() {
     };
   }, [set]);
 
-  const booted = useRef(false);
   useEffect(() => {
     if (booted.current || !config.loaded) return;
     booted.current = true;
     if (ref.current.token) void refresh();
   }, [config.loaded, refresh]);
+
+  const caughtUp = useRef(0);
+  useEffect(() => {
+    const visible = () => document.visibilityState === 'visible';
+    /** After being away, or once in a while: what changed on another device or in Mealie. */
+    const catchUp = async () => {
+      caughtUp.current = Date.now();
+      // The day first: which dinner it follows is compared with the plan.
+      await reloadCounter();
+      const st = ref.current;
+      if (st.offline || Date.now() - recipesAt.current > RECIPES_EVERY_MS) await refresh();
+      else await loadPlan().catch(() => undefined);
+    };
+    const poll = () => {
+      if (!visible()) return;
+      setToday(todayIso());
+      void sync();
+      void resendCounter();
+      if (booted.current && ref.current.token && (ref.current.offline || Date.now() - planAt.current > PLAN_EVERY_MS)) void catchUp();
+    };
+    const wake = () => {
+      if (!visible()) return;
+      setToday(todayIso());
+      void sync();
+      void resendCounter();
+      // Coming back fires more than one of these events.
+      if (booted.current && ref.current.token && (ref.current.offline || Date.now() - caughtUp.current > 2000)) void catchUp();
+    };
+    poll();
+    const timer = window.setInterval(poll, SYNC_EVERY_MS);
+    window.addEventListener('online', wake);
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', wake);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', wake);
+      window.removeEventListener('focus', wake);
+      document.removeEventListener('visibilitychange', wake);
+    };
+  }, [sync, loadPlan, refresh]);
 
   const connect = useCallback(
     async (user: string, password: string, token: string) => {
@@ -388,18 +428,20 @@ function useAppState() {
       }
       set({ connecting: true, connectError: '', server });
       const base = apiBase(server, config.mealieUrl);
+      let made: { token: string; id: number | null } | null = null;
       try {
         let tok = st.auth === 'login' ? await api.login(base, user.trim(), password) : token.trim();
         if (!tok) throw new MealieError('no token', 401);
         let tokenId: number | null = null;
         if (st.auth === 'login') {
-          const made = await api.createApiToken({ base, token: tok }).catch(() => null);
+          made = await api.createApiToken({ base, token: tok }).catch(() => null);
           if (made) ({ token: tok, id: tokenId } = made);
         }
         const self = await api.getSelf({ base, token: tok });
         const cached = loadRecipes(server);
         set({ token: tok, tokenId, groupSlug: self.groupSlug ?? 'home', recipes: cached?.recipes ?? [], favs: cached?.favs ?? [] });
-        const { recipes, favs } = await syncRecipes({ base, token: tok }, cached?.recipes ?? []);
+        const { recipes, favs } = await syncRecipes({ base, token: tok }, cached?.recipes ?? [], cached?.favs ?? []);
+        recipesAt.current = Date.now();
         saveRecipes({ server, recipes, favs });
         // A sync may already be running without the new token; wait it out first.
         await syncing.current;
@@ -414,8 +456,11 @@ function useAppState() {
           screen: prev.onboarded ? 'app' : 'staples',
           onb: { ...prev.staples },
         }));
-        void loadPlan().catch(() => undefined);
+        // Without a plan the app says it is offline and tries again.
+        void loadPlan().catch(() => set({ offline: true }));
       } catch (e) {
+        // The next try makes its own token, so this one must not stay behind in Mealie.
+        if (made) void api.revokeToken({ base, token: made.token }, made.id).catch(() => undefined);
         const msg =
           e instanceof MealieError && e.status === 0
             ? 'Mealie is niet bereikbaar op dit adres.'
@@ -424,7 +469,7 @@ function useAppState() {
                 ? 'Gebruikersnaam of wachtwoord klopt niet.'
                 : 'Dit token werkt niet. Maak een nieuw token aan in Mealie.'
               : 'Verbinden lukte niet. Controleer het adres.';
-        set({ connecting: false, connectError: msg });
+        set({ token: '', tokenId: null, connecting: false, connectError: msg });
       }
     },
     [config.mealieUrl, set, loadPlan, sync],
@@ -436,21 +481,27 @@ function useAppState() {
       const prev = ref.current.plan;
       const at = gone ? week.findIndex((w) => w.iso === gone.iso) : -1;
       if (at >= 0) delete (next = { ...next })[at];
-      set((st) => ({ plan: next, past: gone ? st.past.filter((p) => p.iso !== gone.iso) : st.past }));
+      const now = todayIso();
+      set((st) => ({ plan: next, past: gone ? st.past.filter((p) => p.iso !== gone.iso) : st.past, tonight: gone?.iso === now ? null : st.tonight }));
       if (msg) say(msg, { plan: prev, past: at < 0 ? gone : undefined });
+      // Already gone in Mealie is what we wanted.
+      const remove = (id: number) => api.deleteMealplan(conn(), id).catch((e) => { if (!(e instanceof MealieError) || e.status !== 404) throw e; });
       try {
-        const c = conn();
-        await savePlan(prev, next, week.map((w) => w.iso), { remove: (id) => api.deleteMealplan(c, id), create: (iso, rid) => api.createMealplan(c, iso, rid) });
-        if (gone && at < 0) await api.deleteMealplan(c, gone.entryId);
-        await loadPlan();
+        await saver.save(next, week.map((w) => w.iso), { remove, create: (iso, rid) => api.createMealplan(conn(), iso, rid) });
+        if (gone && at < 0) await remove(gone.entryId);
+        if (!saver.busy()) await loadPlan();
       } catch (e) {
-        // Never show a plan that was not saved.
-        set((st) => ({ plan: prev, past: gone && !st.past.some((p) => p.iso === gone.iso) ? [...st.past, gone].sort((a, b) => a.iso.localeCompare(b.iso)) : st.past, undo: null }));
+        // Never show a plan that was not saved: back to what Mealie has, unless a newer change is still on its way.
+        set((st) => ({
+          plan: saver.busy() ? st.plan : saver.have(), undo: null,
+          past: gone && gone.iso < now && !st.past.some((p) => p.iso === gone.iso) ? [...st.past, gone].sort((a, b) => a.iso.localeCompare(b.iso)) : st.past,
+          tonight: gone?.iso === now ? gone : st.tonight,
+        }));
         onError(e, 'Het weekplan kon niet in Mealie worden opgeslagen');
         void loadPlan().catch(() => undefined);
       }
     },
-    [conn, set, say, week, loadPlan, onError],
+    [conn, set, say, week, loadPlan, onError, saver],
   );
 
   const ensureSelf = useCallback(async () => {
@@ -526,8 +577,21 @@ function useAppState() {
     (r: Recipe) => {
       const u = snap();
       set((st) => ({ ...consumeIngs(st, r.ings.map((i) => i.k)), picked: st.picked === r.id ? null : st.picked, recipes: st.recipes.map((x) => (x.id === r.id ? { ...x, made: isoOf(new Date()) } : x)) }));
-      say(`${r.t} gekookt · gebruikte ingrediënten opgeruimd`, { ...u, run: () => set((st) => ({ recipes: st.recipes.map((x) => (x.id === r.id ? { ...x, made: r.made } : x)) })) });
-      api.markLastMade(conn(), r.slug).catch((err) => onError(err, 'Mealie kon niet bijwerken wanneer je dit voor het laatst kookte'));
+      const c = conn();
+      const at = new Date();
+      const send = () => {
+        window.clearTimeout(timer);
+        document.removeEventListener('visibilitychange', hidden);
+        api.markLastMade(c, r.slug, at).catch((err) => onError(err, 'Mealie kon niet bijwerken wanneer je dit voor het laatst kookte'));
+      };
+      const hidden = () => document.visibilityState === 'hidden' && send();
+      const timer = window.setTimeout(send, MADE_DELAY_MS);
+      document.addEventListener('visibilitychange', hidden);
+      say(`${r.t} gekookt · gebruikte ingrediënten opgeruimd`, { ...u, run: () => {
+        window.clearTimeout(timer);
+        document.removeEventListener('visibilitychange', hidden);
+        set((st) => ({ recipes: st.recipes.map((x) => (x.id === r.id ? { ...x, made: r.made } : x)) }));
+      } });
     },
     [snap, set, say, conn, onError],
   );
@@ -586,12 +650,13 @@ function useAppState() {
     forgetCounter();
     forgetAll();
     forgetRecipes();
+    saver.known({});
     set({
-      ...pick({}), token: '', tokenId: null, syncBase: null, owner: null, self: null, recipes: [], favs: [], plan: {}, past: [], dinner: null,
+      ...pick({}), token: '', tokenId: null, syncBase: null, owner: null, self: null, recipes: [], favs: [], plan: {}, past: [], tonight: null, dinner: null,
       undo: null, toast: null, open: null, planFor: null, pg: {}, qs: {}, cookWith: [], tags: [], onb: {}, settings: false, screen: 'connect',
       connectError: revoked ? '' : 'Dit apparaat is afgemeld, maar het token kon niet worden ingetrokken. Verwijder het in Mealie onder Profiel › API-tokens.',
     });
-  }, [set, sync, canSync, conn, say]);
+  }, [set, sync, canSync, conn, say, saver]);
 
   return {
     s,

@@ -521,7 +521,9 @@ export function createCounter(db, nutrition) {
         key = `${root}:${added.source}:${added.source_ref ?? ''}`;
         if (unsatfat != null && p.hasUnsat) p.setUnsat.run(unsatfat, root, added.source, added.source_ref);
       }
-      if (b.serving_g !== undefined) setServing(key, kind === 'ah' ? b.serving_g ?? 0 : b.serving_g);
+      // A serving that is known already may be your own, so adding the product again leaves it.
+      const known = p.sources.all(root).find((s) => `${root}:${s.source}:${s.source_ref ?? ''}` === key)?.serving_g;
+      if (b.serving_g !== undefined && !known) setServing(key, kind === 'ah' ? b.serving_g ?? 0 : b.serving_g);
       q.putVariant.run(userId, k, key);
       db.exec('COMMIT');
     } catch (e) {

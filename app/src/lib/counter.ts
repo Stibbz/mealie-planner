@@ -5,6 +5,8 @@
 import { useSyncExternalStore } from 'react';
 import type { Recipe } from './model';
 import { createOutbox, type Op } from './outbox';
+import { unitGrams } from './units';
+import { sameVariant } from './variantkey';
 
 export type MealKey = 'ontbijt' | 'lunch' | 'diner' | 'snack';
 export const MEAL_LIST: { k: MealKey; label: string; tags: string[] }[] = [
@@ -243,6 +245,10 @@ export async function resendCounter(): Promise<boolean> {
   if (ok && state.error && range) await loadCounter(range[0], range[1], true);
   return ok;
 }
+/** What changed on another device since. */
+export async function reloadCounter() {
+  if (token && range) await loadCounter(range[0], range[1], true);
+}
 /** Logging out: nothing of the Caloriënteller stays on this device, also not what could not be sent. */
 export function forgetCounter() {
   outbox.clear();
@@ -322,6 +328,12 @@ export const todayIso = () => isoOf(new Date());
 export function thisWeek(now = new Date()): Date[] {
   const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
   return Array.from({ length: 7 }, (_, i) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i));
+}
+
+/** The days the Caloriënteller loads: this week, and the day before it for "Zelfde als gisteren" on Monday. */
+export function counterRange(): [string, string] {
+  const w = thisWeek();
+  return [isoOf(new Date(w[0].getFullYear(), w[0].getMonth(), w[0].getDate() - 1)), isoOf(w[6])];
 }
 
 let loadedRange = '';
@@ -414,9 +426,10 @@ const none = (k: string): Variant => ({ key: '', source: 'none', name: k, brand:
 export function pickVariant(k: string, chosen?: string): Variant {
   const vs = variants(k);
   if (!vs.length) return none(k);
+  const is = (key?: string) => vs.find((v) => v.key === key) ?? (key ? vs.find((v) => sameVariant(v.key, key)) : undefined);
   return (
-    vs.find((v) => v.key === chosen) ??
-    vs.find((v) => v.key === state.lastVariant[k]) ??
+    is(chosen) ??
+    is(state.lastVariant[k]) ??
     vs.find((v) => v.fav) ??
     [...vs].sort((a, b) => Number(b.approved) - Number(a.approved) || RANK[a.source] - RANK[b.source])[0]
   );
@@ -431,8 +444,10 @@ export const itemsOf = (es: Entry[]) => es.flatMap((e) => (e.k ? [{ k: e.k, labe
 export function unvalued(e: Entry): string[] {
   if (e.k) return noValues(e.k) ? [e.label ?? e.k] : [];
   const r = recipeOf(e.rid);
-  const share = (e.eaten ?? 1) / (e.made || r?.srv || 1);
-  return ingsOf(e).filter((i) => noValues(i.k) && gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0) * share >= 5).map((i) => i.label);
+  // A recipe that is gone from Mealie counts nothing at all any more.
+  if (!r) return recipes.size ? [e.rid ?? ''] : [];
+  const share = (e.eaten ?? 1) / (e.made || r.srv || 1);
+  return ingsOf(e).filter((i) => noValues(i.k) && gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0, e.variants[i.k]) * share >= 5).map((i) => i.label);
 }
 export function pickReason(k: string): 'laatst' | 'voorkeur' | 'beste' {
   const vs = variants(k);
@@ -454,21 +469,21 @@ export const vLabel = (v: Variant) =>
 
 // ---------- amounts ----------
 
-// Grams per recipe unit. Pieces use the product's portion weight when there is
-// one; anything unknown counts as 100 g, which the entry page shows.
-const UNIT_G: Record<string, number> = {
-  g: 1, gr: 1, gram: 1, grammen: 1, kg: 1000, kilo: 1000, kilogram: 1000, mg: 0.001,
-  ml: 1, milliliter: 1, cl: 10, centiliter: 10, dl: 100, deciliter: 100, l: 1000, liter: 1000,
-  el: 15, eetlepel: 15, eetlepels: 15, tl: 5, theelepel: 5, theelepels: 5, kl: 2.5, koffielepel: 2.5,
-  snufje: 0.5, mespunt: 1, scheutje: 10, kop: 240, kopje: 240, cup: 240, tbsp: 15, tsp: 5,
-};
+// Grams per recipe unit (lib/units.ts). Pieces use the standard portion of the product, or what this food
+// weighs apiece; anything unknown counts as 100 g, which the entry page shows.
 const PIECE_DEFAULT = 100;
-export function gramsPer(k: string, unit: string): number {
-  const u = unit.trim().toLowerCase().replace(/\.$/, '');
-  return UNIT_G[u] ?? state.info[k]?.piece ?? PIECE_DEFAULT;
+const PIECE = new Set(['', 'stuk', 'stuks', 'st', 'piece', 'pieces']);
+export function gramsPer(k: string, unit: string, vkey?: string): number {
+  const own = unitGrams(unit);
+  if (own != null) return own;
+  const serving = PIECE.has(unit.trim().toLowerCase().replace(/\.$/, '')) && servingFor(k, pickVariant(k, vkey));
+  return serving || state.info[k]?.piece || PIECE_DEFAULT;
 }
-export const isWeightUnit = (unit: string) => UNIT_G[unit.trim().toLowerCase().replace(/\.$/, '')] != null;
-export const gramsOf = (k: string, unit: string, q: number) => q * gramsPer(k, unit);
+export const isWeightUnit = (unit: string) => unitGrams(unit) != null;
+export const gramsOf = (k: string, unit: string, q: number, vkey?: string) => q * gramsPer(k, unit, vkey);
+
+/** The most the server takes for one amount, in grams. */
+export const MAX_G = 10000;
 
 export const ZERO: M = { kcal: 0, p: 0, c: 0, f: 0 };
 export const add = (a: M, b: M): M => ({ kcal: a.kcal + b.kcal, p: a.p + b.p, c: a.c + b.c, f: a.f + b.f });
@@ -482,7 +497,7 @@ export function entryMacros(e: Entry): M {
   const r = recipeOf(e.rid);
   if (!r) return ZERO;
   const share = (e.eaten ?? 1) / (e.made || r.srv || 1);
-  return ingsOf(e).reduce((m, i) => add(m, of(i.k, gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0) * share, e.variants[i.k])), ZERO);
+  return ingsOf(e).reduce((m, i) => add(m, of(i.k, gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0, e.variants[i.k]) * share, e.variants[i.k])), ZERO);
 }
 export const mealMacros = (es: Entry[]) => es.reduce((m, e) => add(m, entryMacros(e)), ZERO);
 export const dayMacros = (d: DayPlan) => MEAL_LIST.reduce((m, x) => add(m, mealMacros(d[x.k])), ZERO);
@@ -583,7 +598,8 @@ export function syncWeek(day: string, rid: string | undefined, moved = false) {
   const gone = d.diner.filter((e) => e.fromWeek);
   // Tidying a day that has passed out of the plan does not undo what you ate; giving the recipe another day does.
   if (want || moved || day >= todayIso()) gone.forEach((e) => dropEntry(day, 'diner', e.id));
-  if (want) putEntry(day, 'diner', { ...recipeEntry(recipes.get(want)!, true), pos: -1 }, false);
+  // The same id on every device, so two of them that notice the plan at once don't both add it.
+  if (want) putEntry(day, 'diner', { ...recipeEntry(recipes.get(want)!, true), ...(owner ? { id: `week-${day}-${owner}` } : {}), pos: -1 }, false);
   set((s) => ({ weekRid: { ...s.weekRid, [day]: want } }));
   queue({ key: `day:${day}`, method: 'PUT', path: '/api/counter/day', body: { day, weekRid: want }, fail: 'De Caloriënteller kon dit niet opslaan' });
 }
@@ -719,6 +735,14 @@ export async function editProduct(k: string, key: string, p: Omit<NewProduct, 'k
   return r.key;
 }
 
+/** The finer values of a product, for copying it. Ones that don't add up stay behind, or the server refuses the whole product. */
+export function moreOf(v: Variant) {
+  const m = v.more;
+  if (!m) return {};
+  const fats = (m.satfat ?? 0) + (m.unsatfat ?? 0) <= v.f + 0.05;
+  return { sugar: m.sugar != null && m.sugar > v.c ? null : m.sugar, fiber: m.fiber, satfat: fats ? m.satfat : null, unsatfat: fats ? m.unsatfat : null };
+}
+
 /** Picks a product that already exists in the database (another food's variant, or a NEVO entry). */
 export async function adoptVariant(k: string, label: string, v: Variant): Promise<string> {
   const m = /^(\d+):/.exec(v.key);
@@ -728,7 +752,7 @@ export async function adoptVariant(k: string, label: string, v: Variant): Promis
     if (state.info[k]?.food?.id === Number(m[1])) return v.key;
     return addProduct({
       k, label, kind: v.source === 'ah' ? 'ah' : isOffKey(v.key) && v.gtin ? 'off' : 'manual', title: v.name, brand: v.brand, gtin: v.gtin ?? null,
-      kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit,
+      kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit, ...moreOf(v),
       ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined, serving_g: v.serving ?? undefined,
     });
   }
@@ -752,6 +776,9 @@ export interface AhHit {
   protein?: number | null;
   carb?: number | null;
   fat?: number | null;
+  sugar?: number | null;
+  fiber?: number | null;
+  satfat?: number | null;
 }
 export const searchAh = (q: string) => api<{ items: AhHit[] }>('GET', `/api/nutrition/ah?q=${encodeURIComponent(q)}`);
 

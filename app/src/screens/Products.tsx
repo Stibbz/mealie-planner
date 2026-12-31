@@ -3,7 +3,7 @@
 // loose products and recipe ingredients, and the one form for making or changing a product.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, isBarcode, isOffKey, isOwn, lookupBarcode, noValues, pickVariant, searchAh, searchOwn, servingFor, useCounter, usesOf, variants, vLabel,
+  addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, isBarcode, isOffKey, isOwn, lookupBarcode, moreOf, noValues, pickVariant, searchAh, searchOwn, servingFor, useCounter, usesOf, variants, vLabel,
   type AhHit, type BarcodeHit, type OffHit, type Variant,
 } from '../lib/counter';
 import { isIngredient } from '../lib/ingmatch';
@@ -175,7 +175,9 @@ export const emptyDraft = (q: string, serving?: number | null): Draft => ({
  * never overwrite what you typed. kcal must fit the macros: carbs and protein give
  * 4 kcal per gram, fat 9.
  */
-export function ProductForm({ heading, note, initial, grams, submitLabel, onSubmit, onCancel, autoFocus = 'kcal', editing = false }: {
+export function ProductForm({ heading, note, initial, grams, submitLabel, onSubmit, onCancel, autoFocus = 'kcal', editing = false, unit = 'g' }: {
+  /** What the values are per 100 of. */
+  unit?: 'g' | 'ml';
   /** Changing an existing product: its serving may stay unknown. */
   editing?: boolean;
   heading: React.ReactNode; note?: React.ReactNode; initial: Draft; grams: number; submitLabel: string; onSubmit: (d: Draft) => Promise<void>; onCancel: () => void; autoFocus?: 'kcal' | 'name';
@@ -225,6 +227,7 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
     const optional = f === 'sugar' || f === 'fiber' || f === 'sat' || f === 'unsat';
     if (d[f].trim() === '') return optional ? '' : 'Vul in, 0 mag';
     if (!Number.isFinite(n) || n < 0) return 'Gebruik een getal';
+    if (n > (f === 'kcal' ? 900 : 100)) return `Hooguit ${f === 'kcal' ? '900' : '100 g'} per 100 ${unit}`;
     if (f === 'sugar' && Number.isFinite(dnum(d.c)) && n > dnum(d.c)) return `Hooguit ${fmtQ(dnum(d.c))} g, de koolhydraten`;
     const fats = (Number.isFinite(dnum(d.sat)) ? dnum(d.sat) : 0) + (Number.isFinite(dnum(d.unsat)) ? dnum(d.unsat) : 0);
     if ((f === 'sat' || f === 'unsat') && Number.isFinite(dnum(d.f)) && fats > dnum(d.f) + 0.05) return `Samen hooguit ${fmtQ(dnum(d.f))} g, het vet`;
@@ -265,7 +268,7 @@ export function ProductForm({ heading, note, initial, grams, submitLabel, onSubm
         <span className="vnew-in"><input inputMode="decimal" value={draft.serving} placeholder="60" aria-invalid={tried && !!errOf(draft, 'serving')} onChange={(e) => setDraft({ ...draft, serving: e.target.value })} /><small>g</small></span>
         {(tried || draft.serving) && errOf(draft, 'serving') && <span className="field-msg err">{errOf(draft, 'serving')}</span>}
       </label>
-      <p className="vnew-per"><b>Voedingswaarden</b> per 100 g, van het etiket</p>
+      <p className="vnew-per"><b>Voedingswaarden</b> per 100 {unit}, van het etiket</p>
       <div className="vnew-g">
         {COLS.map((col) => (
           <div key={col[0]} className="vnew-col">
@@ -428,7 +431,7 @@ const OwnRow = ({ v, grams, busy, disabled, onAdd }: { v: Variant; grams: number
 
 const ahInput = (p: AhHit) => ({
   kind: 'ah' as const, title: p.title, brand: p.brand ?? 'AH', ah_id: p.id, sales_unit_size: p.sales_unit_size, gtin: p.gtin ?? null, serving_g: p.serving_g ?? null,
-  kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0, unit: p.basis_unit === 'ml' ? 'ml' : 'g',
+  kcal: p.kcal ?? 0, c: p.carb ?? 0, p: p.protein ?? 0, f: p.fat ?? 0, sugar: p.sugar ?? null, fiber: p.fiber ?? null, satfat: p.satfat ?? null, unit: p.basis_unit === 'ml' ? 'ml' : 'g',
 });
 
 const offInput = (p: OffHit) => ({
@@ -465,10 +468,13 @@ function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft }: { ean
     lookupBarcode(ean).then((x) => live && setR(x)).catch(() => live && setFail(true));
     return () => void (live = false);
   }, [ean]);
+  const { say } = useApp();
   const run = (id: string, f: () => Promise<void>) => async () => {
     setBusy(id);
     try {
       await f();
+    } catch {
+      say('Dit product kon niet worden toegevoegd');
     } finally {
       setBusy(null);
     }
@@ -529,10 +535,13 @@ function Results(props: { q: string; grams: number; have: string[]; above?: numb
 function TextResults({ q, grams, have, above = 0, onAh, onOwn }: { q: string; grams: number; have: string[]; above?: number } & Handlers) {
   const { ah, ahDown, own, online, ask } = useProductSearch(q, above);
   const [busy, setBusy] = useState<string | null>(null);
+  const { say } = useApp();
   const run = (id: string, f: () => Promise<void>) => async () => {
     setBusy(id);
     try {
       await f();
+    } catch {
+      say('Dit product kon niet worden toegevoegd');
     } finally {
       setBusy(null);
     }
@@ -661,7 +670,7 @@ export function AddToFood({ foodId, name, have, onDone }: { foodId: number; name
           }}
           onOwn={async (v) => {
             await addProduct({ k, label: name, food_id: foodId, kind: v.key.startsWith('n:') ? 'nevo' : v.source === 'ah' ? 'ah' : isOffKey(v.key) && v.gtin ? 'off' : 'manual', nevo: v.key.startsWith('n:') ? v.key.slice(2) : undefined,
-              title: v.name, brand: v.brand, gtin: v.gtin ?? null, kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit, ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined, serving_g: v.serving ?? undefined });
+              title: v.name, brand: v.brand, gtin: v.gtin ?? null, kcal: v.kcal, c: v.c, p: v.p, f: v.f, unit: v.unit, ...moreOf(v), ah_id: v.source === 'ah' ? Number(v.key.split(':')[2]) : undefined, serving_g: v.serving ?? undefined });
             say(`${vLabel(v)} staat nu bij ${where}`);
             onDone();
           }} />
