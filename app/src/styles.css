@@ -1750,3 +1750,10 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .days + .days-h { margin-top: 16px; }
 .weeknav .icon-btn:first-child::after { left: 0; right: auto; transform: none; }
 .shell:not(.desk) .weeknav .icon-btn:last-child::after { left: auto; right: 0; transform: none; }
+
+/* A passed day that still has its recipe needs the full width, like the other days. */
+@media (max-width: 1023px) { .wday.past.has { grid-template-columns: 1fr; padding: 10px 8px 8px 14px; } }
+/* A long word breaks instead of running over what stands beside it; icons keep their size. */
+.content, .sheet, .onb { overflow-wrap: break-word; }
+.lrow-l, .krow *, .wrec-t, .llist b { min-width: 0; overflow-wrap: anywhere; }
+.llist svg, .gh-t svg { flex: none; }

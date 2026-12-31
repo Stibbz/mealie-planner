@@ -50,7 +50,8 @@ export function Scanner({ onCode, onClose }: { onCode: (code: string) => void; o
         const el = video.current!;
         if (native) {
           stream = await navigator.mediaDevices.getUserMedia(camera);
-          if (!live) return;
+          // Closed while the camera was starting: it must not stay on.
+          if (!live) return stream.getTracks().forEach((t) => t.stop());
           el.srcObject = stream;
           await el.play();
           setReady(true);

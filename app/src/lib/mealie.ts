@@ -1,6 +1,7 @@
 // Thin client for the Mealie REST API (v2+, households). Calls go through the
 // same-origin proxy (/mealie) when the server is the configured one, and
 // straight to the server otherwise.
+import { inTime } from './intime';
 import type { Patch, Remote } from './shared';
 
 export class MealieError extends Error {
@@ -25,25 +26,27 @@ export function apiBase(server: string, configured: string): string {
 }
 
 async function call<T>(conn: Conn, path: string, init: RequestInit = {}): Promise<T> {
-  let res: Response;
+  let res: { status: number; ok: boolean; text: string };
   try {
-    res = await fetch(conn.base + path, {
-      ...init,
-      headers: {
-        Accept: 'application/json',
-        ...(init.body && typeof init.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
-        ...(conn.token ? { Authorization: `Bearer ${conn.token}` } : {}),
-        ...init.headers,
-      },
+    res = await inTime(async (signal) => {
+      const r = await fetch(conn.base + path, {
+        ...init,
+        signal,
+        headers: {
+          Accept: 'application/json',
+          ...(init.body && typeof init.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
+          ...(conn.token ? { Authorization: `Bearer ${conn.token}` } : {}),
+          ...init.headers,
+        },
+      });
+      return { status: r.status, ok: r.ok, text: r.ok ? await r.text() : '' };
     });
   } catch {
     throw new MealieError('unreachable', 0);
   }
   if (res.status === 502 || res.status === 503 || res.status === 504) throw new MealieError('unreachable', 0);
   if (!res.ok) throw new MealieError(`HTTP ${res.status}`, res.status);
-  if (res.status === 204) return undefined as T;
-  const text = await res.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  return (res.text ? JSON.parse(res.text) : undefined) as T;
 }
 
 export async function login(base: string, username: string, password: string): Promise<string> {

@@ -19,6 +19,7 @@ Phone-first React/Vite SPA at `mealieplanner.$DOMAINNAME_CLOUD_SERVER`: plan mea
 - Optional ingredients are recognised by the note `optioneel` (see `mealie/CLAUDE.md` conventions); ingredient lines without a food are ignored.
 - Weight units per ingredient line are in `lib/units.ts` (`unitGrams`; null = counted per piece, weighed with the standard portion). A food that stands in a recipe on two lines counts for both (`together` in `lib/model.ts`).
 - Mealie hears about "Gekookt" after 5 s or when the page is hidden, so Redo can still stop it.
+- Every request ends after 60 s (`lib/intime.ts`), because sync, refresh and the outbox wait for the one before. `refresh` runs one at a time. What you change while recipes load (heart, Gekookt) wins over that answer.
 - Week plan changes go one after another through `createPlanSaver` (`lib/plan.ts`); an answer asked for before a change is ignored.
 - Security: the app's answers have a CSP (scripts only from itself, so no inline script in `index.html`), and the Mealie passthrough drops cookies both ways and sandboxes what it serves, because the token lives on the same address.
 
@@ -56,7 +57,7 @@ Phone-first React/Vite SPA at `mealieplanner.$DOMAINNAME_CLOUD_SERVER`: plan mea
 - One serving of an AH product (`food_source.serving_g`, migration 005; NULL = not looked up, 0 = AH has none) is ah.nl's Portiegrootte: `tradeItem.contents.servingSize`. The `servingSize` next to the nutrition table usually just says 100 g. Older products are looked up once when opened (`GET /api/counter/serving`). `AH_URL` points the lookup at a fake AH for tests. Every other product asks for a default serving when it is made ("Standaardportie"); changing only the serving does not make a product "Aangepast".
 - Suggestions on an empty meal page (Chad): first everything eaten at that kind of meal before (`before` from the server, all time), then well fitting recipes tagged for it. Ranking in `src/lib/suggest.ts` (pure, tested): with something else in the day the best fit with what is left wins and stock only breaks ties; with an empty day in the house plus protein, shifting to fit as meals run out. Skipped meals don't count as ahead.
 - Earlier weeks (Chad): the arrows above the days, back to the first day filled in and at least four weeks. `loadWeek` fetches them apart from the current week, which is the only one kept on the device. The week plan is followed for this week and six days back, not earlier.
-- Weekplanner dinner flows into the counter one way (`counter_day.week_recipe`, so a removal sticks). `dinner` in state is null until Mealie has answered; syncing before that would drop the dinner and what was changed in it.
+- Weekplanner dinner flows into the counter one way (`counter_day.week_recipe`, so a removal sticks). `syncWeek` does nothing while the plan was fetched before the days (`planAsked`), or for a recipe this device does not know: another device may have changed both, and its amounts would be lost. An unknown planned recipe makes the app fetch the recipes again. `dinner` in state is null until Mealie has answered; syncing before that would drop the dinner and what was changed in it.
 - An ingredient taken out of a recipe on its entry page counts for that meal only (`Entry.out`, migration 006); use `ingsOf(e)` for what is in it.
 
 ## UI

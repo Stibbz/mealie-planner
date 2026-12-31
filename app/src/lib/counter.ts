@@ -4,6 +4,7 @@
 // read it with useCounter() and change it with the functions below.
 import { useSyncExternalStore } from 'react';
 import type { Recipe } from './model';
+import { inTime } from './intime';
 import { createOutbox, type Op } from './outbox';
 import { unitGrams } from './units';
 import { planStart } from './plan';
@@ -201,17 +202,21 @@ export class ApiError extends Error {
 }
 async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response;
+  let j: unknown;
   try {
-    r = await fetch(path, {
-      method,
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      cache: 'no-store',
+    [r, j] = await inTime(async (signal) => {
+      const res = await fetch(path, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        cache: 'no-store',
+        signal,
+      });
+      return [res, await res.json().catch(() => null)] as const;
     });
   } catch {
     throw new ApiError(0, 'unreachable');
   }
-  const j = await r.json().catch(() => null);
   // Something else answered (a login page, a hotspot): nothing was saved.
   if (r.ok && j === null) throw new ApiError(0, 'no answer from the app');
   if (!r.ok) throw new ApiError(r.status, (j as { error?: string } | null)?.error ?? `HTTP ${r.status}`);
@@ -243,8 +248,11 @@ const outbox = createOutbox({
 });
 /** Every change that must not get lost goes through here. */
 function queue(op: Op) {
-  const before = state.unsent;
   outbox.add(op);
+  send();
+}
+function send() {
+  const before = state.unsent;
   void outbox.flush().then((ok) => {
     if (!ok && !before) onFail('Geen verbinding. Je wijziging is bewaard en wordt later verstuurd');
   });
@@ -394,10 +402,12 @@ export async function loadCounter(from: string, to: string, force = false) {
   loadedRange = key;
   range = [from, to];
   const t = token;
+  const at = Date.now();
   try {
     const answer = await askDays(from, to);
     if (t !== token) return;
     hasCopy = true;
+    daysAt = at;
     set((s) => ({ loaded: true, error: false, available: true, ...answer(s) }));
   } catch (e) {
     if (t !== token) return;
@@ -623,9 +633,17 @@ export function dropEntry(day: string, meal: MealKey, id: string) {
 let targetTimer: number | undefined;
 export function setTargets(t: Targets) {
   set({ targets: t });
+  // Kept at once, so closing the app right after loses nothing; sent when the slider rests.
+  outbox.add({ key: 'targets', method: 'PUT', path: '/api/counter/targets', body: { ...t }, fail: 'Je dagdoel kon niet worden opgeslagen' });
   window.clearTimeout(targetTimer);
-  targetTimer = window.setTimeout(() => queue({ key: 'targets', method: 'PUT', path: '/api/counter/targets', body: { ...t }, fail: 'Je dagdoel kon niet worden opgeslagen' }), 600);
+  targetTimer = window.setTimeout(send, 600);
 }
+
+/** When the days and the week plan on this device were asked for. */
+let daysAt = 0;
+let planAt = 0;
+const PLAN_BEHIND_MS = 5000;
+export const planAsked = (at: number) => void (planAt = at);
 
 /**
  * The daily planner follows the Weekplanner: the dinner planned there shows up here, never the other way
@@ -633,8 +651,11 @@ export function setTargets(t: Targets) {
  */
 export function syncWeek(day: string, rid: string | undefined) {
   if (!state.loaded || state.error || !state.days[day] || day < planStart(isoOf(thisWeek()[0]), todayIso())) return;
-  if (rid && !recipes.size) return; // recipes still loading: that is no reason to take the dinner out
-  const want = rid && recipes.has(rid) ? rid : '';
+  // The day is newer than the plan: another device may have changed both, so this plan says nothing until it is fetched again.
+  if (daysAt - planAt > PLAN_BEHIND_MS) return;
+  // A recipe this device does not know (still loading, or new in Mealie) is no reason to take the dinner out.
+  if (rid && !recipes.has(rid)) return;
+  const want = rid ?? '';
   if ((state.weekRid[day] ?? '') === want) return;
   const d = state.days[day] ?? emptyDay();
   const gone = d.diner.filter((e) => e.fromWeek);
@@ -769,13 +790,18 @@ export async function ensureServing(key: string | null | undefined): Promise<num
     return null;
   }
 }
+/** More ingredients can have the same food ("Ei", "Eieren"): what changed in it goes for each of them. */
+function withFood(info: CState['info'], k: string, { food, piece, variants }: IngInfo): CState['info'] {
+  const same = Object.keys(info).filter((x) => x !== k && food && info[x].food?.id === food.id);
+  return { ...info, ...Object.fromEntries([k, ...same].map((x) => [x, { ...info[x], food, piece, variants }])) };
+}
 /** Adds a product to the database for this ingredient and makes it the pick. Returns its variant key. */
 export async function addProduct(p: NewProduct & { food_id?: number }): Promise<string> {
   const food_id = p.food_id ?? state.info[p.k]?.food?.id;
   const r = await api<IngInfo & { key: string }>('POST', '/api/counter/product', { ...p, food_id });
   if (p.serving_g) fresh.add(r.key);
   set((s) => ({
-    info: { ...s.info, [p.k]: { ...s.info[p.k], food: r.food, piece: r.piece, variants: r.variants } },
+    info: withFood(s.info, p.k, r),
     lastVariant: { ...s.lastVariant, [p.k]: r.key },
   }));
   return r.key;
@@ -783,7 +809,7 @@ export async function addProduct(p: NewProduct & { food_id?: number }): Promise<
 /** Changes a product's values by hand; an AH product stays AH and shows "Aangepast". With only `serving_g` it stays unmarked. */
 export async function editProduct(k: string, key: string, p: Omit<NewProduct, 'k' | 'label' | 'kind'>) {
   const r = await api<IngInfo & { key: string }>('PATCH', '/api/counter/product', { ...p, key });
-  set((s) => ({ info: { ...s.info, [k]: { ...s.info[k], food: r.food, piece: r.piece, variants: r.variants } } }));
+  set((s) => ({ info: withFood(s.info, k, r) }));
   return r.key;
 }
 

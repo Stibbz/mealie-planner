@@ -88,3 +88,9 @@ test("someone else on this device never sends another person's changes", async (
   await a.out.flush();
   assert.equal(a.sent.length, 1);
 });
+
+test('a request that never gets an answer fails in the end, so what waits for it goes on', async () => {
+  const { inTime } = await import('../../src/lib/intime.ts');
+  await assert.rejects(inTime((signal) => new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('stopped')))), 20), /stopped/);
+  assert.equal(await inTime(async () => 5, 20), 5);
+});

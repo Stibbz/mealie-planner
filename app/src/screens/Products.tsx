@@ -328,15 +328,15 @@ export const draftOfValues = (x: { name: string; brand: string | null; kcal: num
 });
 export { numsOf };
 
-/** AH and your own database, debounced, for queries of 3+ letters. The own database answers also when AH does not. */
+/** AH and your own database, debounced, for queries of 2+ letters ("ui", "ei"). The own database answers also when AH does not. */
 export function useProductSearch(q: string, elsewhere: number) {
   const [ah, setAh] = useState<AhHit[] | null>(null);
   const [ahDown, setAhDown] = useState(false);
   const [own, setOwn] = useState<Variant[] | null>(null);
   /** You asked to look online too; holds until the search is cleared. */
   const [asked, setAsked] = useState(false);
-  const term = q.trim().length >= 3 ? q.trim() : '';
-  const online = !!term && (asked || (own != null && !own.length && !elsewhere));
+  const term = q.trim().length >= 2 ? q.trim() : '';
+  const online = !!term && (asked || (term.length >= 3 && own != null && !own.length && !elsewhere));
   useEffect(() => {
     setOwn(null);
     if (!term) return setAsked(false);
@@ -549,7 +549,7 @@ function TextResults({ q, grams, have, above = 0, onAh, onOwn }: { q: string; gr
   const ownList = (own ?? []).filter((v) => !have.includes(v.key));
   const mine = [...have, ...(own ?? []).map((v) => v.key)];
   const ahList = (ah ?? []).filter((p) => !mine.some((h) => h.endsWith(`:ah:${p.id}`)));
-  if (q.trim().length < 3) return q.trim() ? <span className="field-msg">Typ minstens 3 letters om te zoeken.</span> : null;
+  if (q.trim().length < 2) return q.trim() ? <span className="field-msg">Typ minstens 2 letters om te zoeken.</span> : null;
   return (
     <>
       {!own && !above && <span className="field-msg">Zoeken in je database…</span>}
@@ -752,8 +752,8 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
             })}
           </ul>
           {!qp.trim() && after?.(hits.map((x) => x.i.k))}
-          {qp && qp.trim().length < 3 && !hits.length && <p className="meta">Nog niet in je database.</p>}
-          {qp.trim().length >= 3 && (
+          {qp.trim().length === 1 && !hits.length && <p className="meta">Typ nog een letter om te zoeken.</p>}
+          {qp.trim().length >= 2 && (
             <div className="ap-ah">
               <Results q={qp} grams={100} above={hits.length} have={hits.flatMap((x) => variants(x.i.k).map((v) => v.key))} onDraft={setDraft}
                 onOff={async (p) => {

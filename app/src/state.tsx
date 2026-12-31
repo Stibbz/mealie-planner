@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import * as api from './lib/mealie';
 import { apiBase, MealieError, normalizeServer } from './lib/mealie';
 import { consumeIngs, plannerDays, DEFAULT_MEAL, evalR, FILTERS, foodsOf, isMealType, MEALS, type Food, type Pantry, type Recipe, type WeekDay } from './lib/model';
-import { bindCounter, forgetCounter, hasUnsent, isoOf, movedAway, reloadCounter, resendCounter, setAvailability, todayIso } from './lib/counter';
+import { bindCounter, forgetCounter, hasUnsent, isoOf, movedAway, planAsked, reloadCounter, resendCounter, setAvailability, todayIso } from './lib/counter';
+import { inTime } from './lib/intime';
 import { listenNav, syncNav, type Pages } from './lib/nav';
 import { parseRoute, type Tab } from './lib/route';
 import { forgetAll } from './lib/keep';
@@ -76,6 +77,10 @@ const SYNC_EVERY_MS = 30_000;
 /** An app that stays open fetches the week plan and the day again, and now and then the recipes. */
 const PLAN_EVERY_MS = 5 * 60_000;
 const RECIPES_EVERY_MS = 30 * 60_000;
+/** How soon the recipes may be fetched again for a planned recipe this device does not know. */
+const NEW_RECIPE_MS = 60_000;
+/** The address of Mealie as the server last said it, for when it does not answer. */
+const CONFIG_KEY = 'foodplanner:mealie';
 /** As long as the undo of "Gekookt" shows, Mealie does not hear about it yet. */
 const MADE_DELAY_MS = 5000;
 const DESKTOP = '(min-width: 1024px)';
@@ -223,16 +228,24 @@ function useAppState() {
   );
 
   const saver = useRef(createPlanSaver()).current;
+  // Always the days of now: a change that was being saved when the week turned ends with loading the new week.
+  const weekNow = useRef(week);
+  weekNow.current = week;
   const planAt = useRef(0);
+  const recipesAt = useRef(0);
+  const refreshRef = useRef<() => Promise<void>>(async () => undefined);
   const loadPlan = useCallback(async () => {
     const asked = saver.version();
     const { token, server } = ref.current;
-    const isos = week.map((w) => w.iso);
+    const days = weekNow.current;
+    const isos = days.map((w) => w.iso);
     const today = todayIso();
+    const at = Date.now();
     const entries = await api.getMealplans(conn(), planStart(isos[0], today), isos[isos.length - 1]);
     // The plan was changed since, or it is somebody else's by now: this answer is old. Saving a change ends with loading the plan again.
-    if (saver.busy() || saver.version() !== asked || ref.current.token !== token) return;
+    if (saver.busy() || saver.version() !== asked || ref.current.token !== token || weekNow.current !== days) return;
     planAt.current = Date.now();
+    planAsked(at);
     savePlanCopy(server, entries);
     const got = readPlan(entries, isos, today);
     saver.known(got.plan);
@@ -242,7 +255,10 @@ function useAppState() {
       if (!old.length) return got;
       return { ...got, dismissed: Object.fromEntries(Object.entries(st.dismissed).filter(([k]) => !old.includes(k))) };
     });
-  }, [conn, week, set, saver]);
+    // Planned elsewhere with a recipe that is new in Mealie: get the recipes too, but not over and over.
+    const ids = new Set(ref.current.recipes.map((r) => r.id));
+    if (ids.size && at - recipesAt.current > NEW_RECIPE_MS && entries.some((e) => e.recipeId && !ids.has(e.recipeId))) void refreshRef.current();
+  }, [conn, set, saver]);
 
   /**
    * No connection: with nothing from Mealie yet, the plan this device had last. `dinner` stays unknown,
@@ -324,14 +340,23 @@ function useAppState() {
   }, [s.token, s.owner?.userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const booted = useRef(false);
-  const recipesAt = useRef(0);
-  const refresh = useCallback(async () => {
+  /** What you changed yourself while the recipes were on their way: that answer does not know it yet. */
+  const favsAt = useRef(0);
+  const favsBusy = useRef(0);
+  const cookedNow = useRef(new Map<string, string>());
+  const fetchAll = useCallback(async () => {
     const st = ref.current;
     if (!st.token) return;
+    const at = Date.now();
     set({ loading: st.recipes.length === 0 });
     try {
-      const { recipes, favs } = await syncRecipes(conn(), st.recipes, st.favs);
+      const got = await syncRecipes(conn(), st.recipes, st.favs);
       if (ref.current.token !== st.token) return;
+      const favs = favsBusy.current || favsAt.current >= at ? ref.current.favs : got.favs;
+      const recipes = got.recipes.map((r) => {
+        const made = cookedNow.current.get(r.id);
+        return made && made > (r.made ?? '') ? { ...r, made } : r;
+      });
       recipesAt.current = Date.now();
       saveRecipes({ server: st.server, recipes, favs });
       set({ recipes, favs, loading: false, offline: false });
@@ -342,12 +367,35 @@ function useAppState() {
       else offlineNow();
     }
   }, [conn, set, loadPlan, onError, offlineNow]);
+  // One at a time: on a slow connection the first round can take longer than the time between two.
+  const fetching = useRef<{ token: string; run: Promise<void> } | null>(null);
+  const refresh = useCallback((): Promise<void> => {
+    const { token } = ref.current;
+    if (fetching.current?.token === token) return fetching.current.run;
+    const mine = { token, run: fetchAll().finally(() => { if (fetching.current === mine) fetching.current = null; }) };
+    fetching.current = mine;
+    return mine.run;
+  }, [fetchAll]);
+  refreshRef.current = refresh;
 
   useEffect(() => {
     let alive = true;
-    fetch('/config.json')
-      .then((r) => (r.ok ? r.json() : { mealieUrl: '' }))
-      .catch(() => ({ mealieUrl: '' }))
+    inTime((signal) => fetch('/config.json', { signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error('no config')))), 10_000)
+      .then((c: { mealieUrl: string }) => {
+        try {
+          localStorage.setItem(CONFIG_KEY, c.mealieUrl ?? '');
+        } catch {
+          /* ignore */
+        }
+        return c;
+      })
+      .catch(() => {
+        try {
+          return { mealieUrl: localStorage.getItem(CONFIG_KEY) ?? '' };
+        } catch {
+          return { mealieUrl: '' };
+        }
+      })
       .then((c: { mealieUrl: string; counter?: boolean; nutrition?: boolean }) => {
         if (!alive) return;
         setConfig({ mealieUrl: normalizeServer(c.mealieUrl ?? ''), loaded: true, counter: c.counter !== false, nutrition: c.nutrition !== false });
@@ -382,7 +430,7 @@ function useAppState() {
       setToday(todayIso());
       void sync();
       void resendCounter();
-      if (booted.current && ref.current.token && (ref.current.offline || Date.now() - planAt.current > PLAN_EVERY_MS)) void catchUp();
+      if (booted.current && ref.current.token && !ref.current.connecting && (ref.current.offline || Date.now() - planAt.current > PLAN_EVERY_MS)) void catchUp();
     };
     const wake = () => {
       if (!visible()) return;
@@ -390,7 +438,7 @@ function useAppState() {
       void sync();
       void resendCounter();
       // Coming back fires more than one of these events.
-      if (booted.current && ref.current.token && (ref.current.offline || Date.now() - caughtUp.current > 2000)) void catchUp();
+      if (booted.current && ref.current.token && !ref.current.connecting && (ref.current.offline || Date.now() - caughtUp.current > 2000)) void catchUp();
     };
     poll();
     const timer = window.setInterval(poll, SYNC_EVERY_MS);
@@ -426,7 +474,7 @@ function useAppState() {
         }
         const self = await api.getSelf({ base, token: tok });
         const cached = loadRecipes(server);
-        set({ token: tok, tokenId, groupSlug: self.groupSlug ?? 'home', recipes: cached?.recipes ?? [], favs: cached?.favs ?? [] });
+        set({ token: tok, tokenId, self: null, groupSlug: self.groupSlug ?? 'home', recipes: cached?.recipes ?? [], favs: cached?.favs ?? [] });
         const { recipes, favs } = await syncRecipes({ base, token: tok }, cached?.recipes ?? [], cached?.favs ?? []);
         recipesAt.current = Date.now();
         saveRecipes({ server, recipes, favs });
@@ -444,7 +492,7 @@ function useAppState() {
           onb: { ...prev.staples },
         }));
         // Without a plan the app says it is offline and tries again.
-        void loadPlan().catch(() => set({ offline: true }));
+        void loadPlan().catch(offlineNow);
       } catch (e) {
         // The next try makes its own token, so this one must not stay behind in Mealie.
         if (made) void api.revokeToken({ base, token: made.token }, made.id).catch(() => undefined);
@@ -459,7 +507,7 @@ function useAppState() {
         set({ token: '', tokenId: null, connecting: false, connectError: msg });
       }
     },
-    [config.mealieUrl, set, loadPlan, sync],
+    [config.mealieUrl, set, loadPlan, offlineNow, sync],
   );
 
   const applyPlan = useCallback(
@@ -500,20 +548,36 @@ function useAppState() {
     return self;
   }, [conn, set]);
 
+  const favTail = useRef<Promise<unknown>>(Promise.resolve());
   // Favourites live in Mealie; the list changes at once and goes back if Mealie refuses.
   const setFavs = useCallback(
     async (next: string[]) => {
       const prev = ref.current.favs;
+      const on = next.filter((x) => !prev.includes(x));
+      const off = prev.filter((x) => !next.includes(x));
       set({ favs: next });
-      try {
+      favsBusy.current++;
+      // One after the other, so tapping a heart twice ends the way you left it.
+      const run = favTail.current.then(async () => {
         const me = await ensureSelf();
-        const byIdNow = new Map(ref.current.recipes.map((r) => [r.id, r]));
-        for (const id of next.filter((x) => !prev.includes(x))) await api.setFavorite(conn(), me.id, byIdNow.get(id)!.slug, true);
-        for (const id of prev.filter((x) => !next.includes(x))) await api.setFavorite(conn(), me.id, byIdNow.get(id)!.slug, false);
-        saveRecipes({ server: ref.current.server, recipes: ref.current.recipes, favs: next });
+        const slugOf = (id: string) => ref.current.recipes.find((r) => r.id === id)?.slug;
+        for (const [ids, to] of [[on, true], [off, false]] as const)
+          for (const id of ids) {
+            const slug = slugOf(id);
+            if (slug) await api.setFavorite(conn(), me.id, slug, to);
+          }
+        saveRecipes({ server: ref.current.server, recipes: ref.current.recipes, favs: ref.current.favs });
+      });
+      favTail.current = run.catch(() => undefined);
+      try {
+        await run;
       } catch (e) {
-        set({ favs: prev });
+        // Only this change goes back, not a heart you tapped since.
+        set((st) => ({ favs: [...st.favs.filter((x) => !on.includes(x)), ...off.filter((x) => !st.favs.includes(x))] }));
         onError(e, 'Mealie kon je favoriet niet opslaan');
+      } finally {
+        favsBusy.current--;
+        favsAt.current = Date.now();
       }
     },
     [ensureSelf, conn, set, onError],
@@ -563,6 +627,7 @@ function useAppState() {
   const cooked = useCallback(
     (r: Recipe) => {
       const u = snap();
+      cookedNow.current.set(r.id, isoOf(new Date()));
       set((st) => ({ ...consumeIngs(st, r.ings.map((i) => i.k)), picked: st.picked === r.id ? null : st.picked, recipes: st.recipes.map((x) => (x.id === r.id ? { ...x, made: isoOf(new Date()) } : x)) }));
       const c = conn();
       const at = new Date();
@@ -577,6 +642,7 @@ function useAppState() {
       say(`${r.t} gekookt · gebruikte ingrediënten opgeruimd`, { ...u, run: () => {
         window.clearTimeout(timer);
         document.removeEventListener('visibilitychange', hidden);
+        cookedNow.current.delete(r.id);
         set((st) => ({ recipes: st.recipes.map((x) => (x.id === r.id ? { ...x, made: r.made } : x)) }));
       } });
     },

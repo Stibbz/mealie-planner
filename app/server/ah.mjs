@@ -41,14 +41,18 @@ async function token() {
   return cached.token;
 }
 
-async function gql(query, variables) {
+async function gql(query, variables, again = false) {
   const r = await fetch(GQL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await token()}` },
     body: JSON.stringify({ query, variables }),
     signal: AbortSignal.timeout(8000),
   });
-  if (r.status === 401) cached = { token: null, until: 0 };
+  if (r.status === 401) {
+    cached = { token: null, until: 0 };
+    // AH withdrew the token early: once more with a new one.
+    if (!again) return gql(query, variables, true);
+  }
   if (!r.ok) throw new AhError(502, `ah ${r.status}`, r.status);
   const j = await r.json();
   if (j.errors) throw new AhError(502, j.errors.map((e) => e.message).join('; ').slice(0, 200));
