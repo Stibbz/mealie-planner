@@ -94,3 +94,35 @@ test('a request that never gets an answer fails in the end, so what waits for it
   await assert.rejects(inTime((signal) => new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('stopped')))), 20), /stopped/);
   assert.equal(await inTime(async () => 5, 20), 5);
 });
+
+test('two tabs share what is waiting: the newest change wins and nothing of the other tab is lost', async () => {
+  const store = memory();
+  const [a, b] = [box(store), box(store)];
+  a.out.open('chad');
+  b.out.open('chad');
+  a.answer = b.answer = async () => { throw fail(0); };
+  a.out.add(op('entry:1', { v: 'old' }));
+  await a.out.flush();
+  b.out.add(op('entry:2', { v: 'b' }));
+  b.out.add(op('entry:1', { v: 'new' }));
+  await b.out.flush();
+  a.answer = b.answer = async () => ({});
+  a.sent.length = b.sent.length = 0;
+  await b.out.flush();
+  await a.out.flush();
+  const sent = [...b.sent, ...a.sent].map((o) => o.body.v);
+  assert.deepEqual(sent, ['b', 'new']);
+  assert.deepEqual([a.waiting, b.waiting, store.m.size], [0, 0, 0]);
+});
+
+test('a change made in another tab while the older one is under way still goes', async () => {
+  const store = memory();
+  const [a, b] = [box(store), box(store)];
+  a.out.open('chad');
+  b.out.open('chad');
+  a.answer = async () => { if (!a.sent.length) b.out.add(op('entry:1', { v: 'new' })); return {}; };
+  a.out.add(op('entry:1', { v: 'old' }));
+  await a.out.flush();
+  assert.equal(a.sent.at(-1).body.v, 'new');
+  assert.equal(store.m.size, 0);
+});
