@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ApiError, changeOwnRecipe, counterRange, counterRecipes, dayMacros, dropEntry, dropRecipe, isOwn, macrosLoading, MAX_G, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, MEAL_LIST,
+  ApiError, changeOwnRecipe, counterRange, counterRecipes, dayMacros, dropEntry, dropRecipe, isOwn, macrosLoading, MAX_G, emptyDay, ensureInfo, ensureRecipe, ensureServing, entryMacros, foodEntry, freshServing, gramsOf, ingsOf, isoOf, isWeightUnit, loadCounter, loadWeek, MEAL_LIST,
   mealMacros, newId, newOwnId, OWN_TAG, ownAsRecipe, pickVariant, putEntry, recipeEntry, recipeOf, replaceByRecipe, saveOwnRecipe, servingFor, setTargets, syncWeek, thisWeek, todayIso, unvalued,
   useCounter, type Before, type Entry, type M, type MealKey, itemsOf } from '../lib/counter';
 import { DAYS, DAYS_LONG, daysLeftN, evalR, fmtQty, inHuis, status, toggleIng, type Pantry, type Recipe } from '../lib/model';
@@ -132,12 +132,22 @@ export function Teller() {
   const { setQ, waardes, setWaardes, desktop, pg, setPg } = useUi();
   const { adding, composing, saving, meal } = pg;
   const now0 = todayIso();
-  const days = useMemo(() => thisWeek(), [now0]);
+  const day = pg.day ?? now0;
+  const days = useMemo(() => thisWeek(dateOf(day)), [day]);
   const isos = days.map(isoOf);
-  const day = pg.day ?? todayIso();
+  const monday = isoOf(thisWeek()[0]);
+  const earlier = isos[0] < monday;
   const setDay = (d: string) => setPg({ day: d });
-  useEffect(() => void loadCounter(...counterRange()), [s.token, isos[0]]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (s.dinner) syncWeek(day, s.dinner[day], Object.values(s.dinner).includes(c.weekRid[day])); }, [day, s.dinner, c.loaded, s.recipes]);
+  useEffect(() => void loadCounter(...counterRange()), [s.token, monday]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (earlier) void loadWeek(isos[0]); }, [s.token, earlier, isos[0]]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (s.dinner) syncWeek(day, s.dinner[day]); }, [day, s.dinner, c.loaded, !c.days[day], s.recipes]); // eslint-disable-line react-hooks/exhaustive-deps
+  const week = earlier ? c.weeks[isos[0]] : 'ok';
+  /** The same weekday, a week earlier or later. */
+  const shift = (n: number) => { const x = dateOf(day); x.setDate(x.getDate() + n * 7); setDay(isoOf(x)); };
+  // Back to where you started, and always four weeks, to fill in what you forgot.
+  const far = dateOf(monday);
+  far.setDate(far.getDate() - 28);
+  const first = [c.since ?? now0, isoOf(far)].sort()[0];
   const d = c.days[day] ?? emptyDay();
   // Right after a refresh the recipe to change is not loaded yet.
   const ready = !pg.recipe || !!recipeOf(pg.recipe);
@@ -185,7 +195,7 @@ export function Teller() {
   const now = day === todayIso() ? (h < 11 ? 'Ontbijt' : h < 15 ? 'Lunch' : h < 21 ? 'Diner' : 'Tussendoortjes') : null;
   const next = MEAL_LIST.find((x) => (now ? x.label === now : !d[x.k].length)) ?? MEAL_LIST[2];
   const enough = total.kcal >= tg.kcal * DAY_FILLED;
-  const mainBtn = pageKey == null && <Btn variant={pg.sug && enough ? 'ghost' : 'primary'} icon="plus" full onClick={() => setPg({ meal: next.k })}>{next.label} {d[next.k].length ? 'aanvullen' : 'invullen'}</Btn>;
+  const mainBtn = pageKey == null && week === 'ok' && <Btn variant={pg.sug && enough ? 'ghost' : 'primary'} icon="plus" full onClick={() => setPg({ meal: next.k })}>{next.label} {d[next.k].length ? 'aanvullen' : 'invullen'}</Btn>;
 
   if (!c.available)
     return (
@@ -207,6 +217,11 @@ export function Teller() {
           )}
         </Header>
         <div className="sticky-sub">
+          <div className="weeknav" role="group" aria-label="Week">
+            <button type="button" className="icon-btn" aria-label="Vorige week" disabled={isos[0] <= first} onClick={() => shift(-1)}><I n="chevronLeft" s={18} w={2.4} /></button>
+            <p aria-live="polite">{earlier ? <>{days[0].getMonth() === days[6].getMonth() ? days[0].getDate() : fmtDate(days[0])} – {fmtDate(days[6])} <button type="button" className="link" onClick={() => setDay(now0)}>Naar vandaag</button></> : 'Deze week'}</p>
+            <button type="button" className="icon-btn" aria-label="Volgende week" disabled={!earlier} onClick={() => shift(1)}><I n="chevronRight" s={18} w={2.4} /></button>
+          </div>
           <PillTabs label="Dag" role="radiogroup" className="pills-days" value={day} onChange={setDay}
             items={days.map((dt, i) => ({ k: isos[i], label: `${DAYS[i]} ${dt.getDate()}`, dot: MEAL_LIST.some((x) => c.days[isos[i]]?.[x.k]?.length) ? 'heeft maaltijden' : undefined }))} />
         </div>
@@ -217,7 +232,8 @@ export function Teller() {
             {c.unsent > 0 && <>{c.unsent === 1 ? '1 wijziging is' : `${c.unsent} wijzigingen zijn`} nog niet verstuurd. Dat gaat vanzelf zodra er verbinding is.</>}
           </span></p>
         )}
-        <Reveal ready={c.loaded} label="Je dag wordt geladen" skeleton={<div className="t-load"><span className="sk t-load-b" /><SkelRows n={4} h={64} /></div>}>
+        {week === 'fail' ? <Empty icon="wifiOff" title="Deze week kon niet worden geladen" text="Eerdere weken staan niet op dit apparaat, daar is verbinding voor nodig." action={<Btn variant="ghost" onClick={() => void loadWeek(isos[0], true)}>Probeer opnieuw</Btn>} /> :
+        <Reveal ready={c.loaded && week === 'ok'} label="Je dag wordt geladen" skeleton={<div className="t-load"><span className="sk t-load-b" /><SkelRows n={4} h={64} /></div>}>
         <section className="t-band" aria-label="Samenvatting van de dag">
           <HalfWheel key={day} m={total} t={tg} kcalTarget={tg.kcal} compact />
           <MacroBars m={total} t={tg} />
@@ -242,7 +258,7 @@ export function Teller() {
                   <span className="meal-t">
                     <h2>{ml.label}</h2>
                     {empty.length ? <span className="st-miss">{MISSING}</span>
-                      : <span>{list.length ? `${Math.round((mm.kcal / (tg.kcal || 1)) * 100)}% van je dag` : ml.k === 'diner' && s.dinner === null && !s.offline ? 'Weekplan laden…' : 'Nog niets gepland'}</span>}
+                      : <span>{list.length ? `${Math.round((mm.kcal / (tg.kcal || 1)) * 100)}% van je dag` : ml.k === 'diner' && s.dinner === null && !s.offline ? 'Weekplan laden…' : day < now0 ? 'Niets ingevuld' : 'Nog niets gepland'}</span>}
                   </span>
                   {list.length > 0 && <MacroLine m={mm} />}
                   <I n="chevronRight" s={17} w={2.4} />
@@ -258,7 +274,7 @@ export function Teller() {
             );
           })}
         </div>
-        </Reveal>
+        </Reveal>}
         {mainBtn && <MainBar desktop={desktop}>{pg.sug ? (enough ? <BarActions second={mainBtn} main={<BackToSug main />} /> : <BarActions second={<BackToSug />} main={mainBtn} />) : mainBtn}</MainBar>}
       </div>
     </Nested>

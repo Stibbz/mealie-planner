@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlanSaver, savePlan } from '../../src/lib/plan.ts';
+import { createPlanSaver, planStart, readPlan, savePlan } from '../../src/lib/plan.ts';
 import { shopList, staleDismissed } from '../../src/lib/shoplist.ts';
 
 const isos = [28, 29, 30, 31].map((d) => `2026-12-${d}`).concat(['2027-01-01', '2027-01-02', '2027-01-03']);
@@ -85,10 +85,27 @@ test('taking something off the list holds for the recipes on it now, not for eve
   assert.deepEqual(staleDismissed(s, byId, isos, isos[0]), ['spaghetti']);
 });
 
-test('on Sunday the dinner of today is on the list, though the planner shows next week', () => {
-  const r = shopList(state({ plan: { 0: { recipeId: 'pasta' } } }), byId, isos, '2026-12-27', (k) => k, 'soep');
-  assert.deepEqual(r.ids, ['soep', 'pasta']);
-  byId.get('soep').made = '2026-12-27';
-  assert.deepEqual(shopList(state({}), byId, isos, '2026-12-27', (k) => k, 'soep').ids, []);
+test('a recipe can be planned twice: once on the list, with the amounts for both', () => {
+  const plan = { 0: { recipeId: 'soep' }, 2: { recipeId: 'soep' }, 9: { recipeId: 'soep' } };
+  const two = isos.concat([4, 5, 6, 7, 8, 9, 10].map((d) => `2027-01-${String(d).padStart(2, '0')}`));
+  const on = (day) => shopList(state({ plan }), byId, two, day, (k) => k);
+  assert.deepEqual(on(isos[0]).ids, ['soep']);
+  assert.deepEqual(on(isos[0]).days, { soep: [0, 2, 9] }); // next week too
+  assert.deepEqual(on(isos[0]).open.map((i) => [i.k, i.amount, i.times]), [['tomaat', '300 g', 3], ['ui', '300 g', 3]]);
+  // Cooked today: the other days still need it.
+  byId.get('soep').made = isos[0];
+  assert.deepEqual(on(isos[0]).days, { soep: [2, 9] });
   byId.get('soep').made = undefined;
+});
+
+test('the plan of Mealie: two weeks, dinner first, and what is late from six days back', () => {
+  const e = (id, date, recipeId, entryType = 'dinner') => ({ id, date, recipeId, entryType });
+  const two = isos.concat(['2027-01-04']);
+  // On Sunday today is still in this week.
+  const r = readPlan([e(1, '2027-01-03', 'a'), e(2, '2027-01-04', 'b'), e(3, '2026-12-28', 'a'), e(4, '2027-01-03', 'c', 'lunch'), e(5, '2026-12-26', 'd'), e(6, '2026-12-29', null)], two, '2027-01-03');
+  assert.deepEqual(r.plan, { 0: { recipeId: 'a', entryId: 3 }, 6: { recipeId: 'a', entryId: 1 }, 7: { recipeId: 'b', entryId: 2 } });
+  assert.deepEqual(r.past, [{ iso: '2026-12-28', recipeId: 'a', entryId: 3 }]);
+  assert.equal(r.dinner['2027-01-03'], 'a');
+  assert.equal(planStart('2026-12-28', '2026-12-29'), '2026-12-23');
+  assert.equal(planStart('2026-12-28', '2027-01-03'), '2026-12-28');
 });

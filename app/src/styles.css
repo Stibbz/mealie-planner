@@ -1738,3 +1738,15 @@ button.brand { min-height: 44px; border-radius: 12px; }
   :root .shell:not(.desk) .t-band { grid-template-columns: minmax(0, 1fr); justify-items: center; } .t-band > * { max-width: 100%; }
   .card-b { flex-wrap: wrap; }
 }
+
+/* Which week: the Caloriënteller steps back a week at a time. */
+.weeknav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.weeknav p { font-size: 14px; font-weight: 600; color: var(--text-2); text-align: center; }
+.weeknav .link { display: inline; min-height: 0; margin-left: 8px; padding: 8px 0; }
+.weeknav .icon-btn { flex: none; background: none; }
+.weeknav .icon-btn:disabled { opacity: .3; }
+.desk .weeknav { justify-content: flex-start; }
+.days-h { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.days + .days-h { margin-top: 16px; }
+.weeknav .icon-btn:first-child::after { left: 0; right: auto; transform: none; }
+.shell:not(.desk) .weeknav .icon-btn:last-child::after { left: auto; right: 0; transform: none; }

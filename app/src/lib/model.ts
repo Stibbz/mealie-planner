@@ -327,17 +327,17 @@ export interface WeekDay {
   day: number; // "30"
 }
 
-// The week shown is Monday–Sunday of the week that contains tomorrow, so on a
-// Sunday evening the planner already looks at the coming week.
-export function currentWeek(now = new Date()): WeekDay[] {
-  const t = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const monday = new Date(t.getFullYear(), t.getMonth(), t.getDate() - ((t.getDay() + 6) % 7));
-  return Array.from({ length: 7 }, (_, i) => {
+// What can be planned: this week, Monday to Sunday, and the next. A day is its number in these 14.
+export function plannerDays(now = new Date()): WeekDay[] {
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  return Array.from({ length: 14 }, (_, i) => {
     const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
     const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     return { iso, date: `${d.getDate()} ${MONTHS[d.getMonth()]}`, day: d.getDate() };
   });
 }
+/** "woensdag", and for next week with its date, or it could be the one of this week. */
+export const dayIn = (days: WeekDay[], i: number) => `${DAYS_LONG[i % 7]}${i > 6 ? ` ${days[i].date}` : ''}`;
 
 export function weekRange(w: WeekDay[]): string {
   const a = w[0].date.split(' ');

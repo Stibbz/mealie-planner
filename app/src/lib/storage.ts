@@ -1,4 +1,5 @@
 import type { Recipe } from './model';
+import type { PlanEntry } from './plan';
 import type { Owner, Shared } from './shared';
 
 const KEY = 'keukenkast:v1';
@@ -36,10 +37,29 @@ export function save(s: Saved) {
   }
 }
 
-/** Logging out: the recipes go off this device too. */
+// The last week plan Mealie gave, for opening without a connection.
+const PLAN_KEY = 'keukenkast:plan:v1';
+export function savePlanCopy(server: string, entries: PlanEntry[]) {
+  try {
+    localStorage.setItem(PLAN_KEY, JSON.stringify({ server, entries: entries.map(({ id, date, entryType, recipeId }) => ({ id, date, entryType, recipeId })) }));
+  } catch {
+    /* ignore */
+  }
+}
+export function loadPlanCopy(server: string): PlanEntry[] | null {
+  try {
+    const c = JSON.parse(localStorage.getItem(PLAN_KEY) ?? 'null') as { server: string; entries: PlanEntry[] } | null;
+    return c && c.server === server ? c.entries : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Logging out: the recipes and the plan go off this device too. */
 export function forgetRecipes() {
   try {
     localStorage.removeItem(RECIPES_KEY);
+    localStorage.removeItem(PLAN_KEY);
   } catch {
     /* nothing stored */
   }

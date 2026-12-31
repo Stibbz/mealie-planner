@@ -1,5 +1,34 @@
 // Saving the week plan: only the days that differ are written to Mealie.
 export type Plan = Record<number, { recipeId: string; entryId?: number }>;
+/** An entry of Mealie's meal plan, as far as the app uses it. */
+export interface PlanEntry { id: number; date: string; entryType: string; recipeId?: string | null }
+/** A recipe planned on a day that has passed. */
+export interface PastPlan { iso: string; recipeId: string; entryId: number }
+const back = (iso: string, n: number) => {
+  const d = new Date(`${iso}T12:00`);
+  d.setDate(d.getDate() - n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+/** From where the plan is fetched: this week's Monday, or six days back for what is late. */
+export const planStart = (monday: string, today: string) => [monday, back(today, 6)].sort()[0];
+
+/** What Mealie answered as the app shows it. A dinner goes before anything else planned that day. */
+export function readPlan(all: PlanEntry[], isos: string[], today: string): { plan: Plan; past: PastPlan[]; dinner: Record<string, string> } {
+  const rank = (t: string) => (t === 'dinner' ? 0 : 1);
+  const entries = all.filter((e) => e.recipeId).sort((a, b) => a.date.localeCompare(b.date) || rank(a.entryType) - rank(b.entryType));
+  const dinner: Record<string, string> = {};
+  for (const e of entries) if (e.entryType === 'dinner') dinner[e.date] ??= e.recipeId!;
+  const plan: Plan = {};
+  for (const e of entries) {
+    const d = isos.indexOf(e.date);
+    if (d >= 0 && !plan[d]) plan[d] = { recipeId: e.recipeId!, entryId: e.id };
+  }
+  const past = entries
+    .filter((e, i) => e.date < today && e.date >= back(today, 6) && entries.findIndex((x) => x.date === e.date) === i)
+    .map((e) => ({ iso: e.date, recipeId: e.recipeId!, entryId: e.id }));
+  return { plan, past, dinner };
+}
+
 interface PlanApi {
   remove: (entryId: number) => Promise<unknown>;
   create: (iso: string, recipeId: string) => Promise<{ id?: number } | unknown>;

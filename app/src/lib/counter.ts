@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import type { Recipe } from './model';
 import { createOutbox, type Op } from './outbox';
 import { unitGrams } from './units';
+import { planStart } from './plan';
 import { sameVariant } from './variantkey';
 
 export type MealKey = 'ontbijt' | 'lunch' | 'diner' | 'snack';
@@ -83,6 +84,10 @@ interface CState {
   targets: Targets;
   days: Record<string, DayPlan>;
   weekRid: Record<string, string>;
+  /** Earlier weeks you opened, by their Monday. */
+  weeks: Record<string, 'load' | 'ok' | 'fail'>;
+  /** The first day anything was filled in. */
+  since: string | null;
   lastUse: Record<string, { amounts: Record<string, number>; made: number; eaten: number }>;
   lastVariant: Record<string, string>;
   lastGrams: Record<string, number>;
@@ -115,6 +120,8 @@ let state: CState = {
   targets: DEFAULT_TARGETS,
   days: {},
   weekRid: {},
+  weeks: {},
+  since: null,
   lastUse: {},
   lastVariant: {},
   lastGrams: {},
@@ -145,7 +152,7 @@ let onFail: (what: string) => void = () => undefined;
 export function bindCounter(t: string, user: string, byId: Map<string, Recipe>, fail: (what: string) => void) {
   if (t !== token) {
     token = t;
-    state = { ...state, loaded: false, error: false, targets: DEFAULT_TARGETS, days: {}, weekRid: {}, lastUse: {}, lastVariant: {}, lastGrams: {}, before: {}, info: {}, own: [] };
+    state = { ...state, loaded: false, error: false, targets: DEFAULT_TARGETS, days: {}, weekRid: {}, weeks: {}, since: null, lastUse: {}, lastVariant: {}, lastGrams: {}, before: {}, info: {}, own: [] };
     loadedRange = '';
     hasCopy = false;
   }
@@ -226,7 +233,7 @@ const outbox = createOutbox({
   refused: (op) => {
     onFail(op.fail);
     // Show what the server does have.
-    if (range) void loadCounter(range[0], range[1], true);
+    void reloadCounter();
   },
   changed: (unsent) => {
     if (state.unsent === unsent) return;
@@ -247,11 +254,13 @@ export async function resendCounter(): Promise<boolean> {
   if (!token) return true;
   const ok = await outbox.flush();
   if (ok && state.error && range) await loadCounter(range[0], range[1], true);
+  if (ok && aside && state.weeks[aside] === 'fail') await loadWeek(aside, true);
   return ok;
 }
 /** What changed on another device since. */
 export async function reloadCounter() {
   if (token && range) await loadCounter(range[0], range[1], true);
+  if (token && aside) await loadWeek(aside, true);
 }
 /** Logging out: nothing of the Caloriënteller stays on this device, also not what could not be sent. */
 export function forgetCounter() {
@@ -334,14 +343,50 @@ export function thisWeek(now = new Date()): Date[] {
   return Array.from({ length: 7 }, (_, i) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i));
 }
 
-/** The days the Caloriënteller loads: this week, and the day before it for "Zelfde als gisteren" on Monday. */
-export function counterRange(): [string, string] {
-  const w = thisWeek();
+/** The days the Caloriënteller loads: a week, and the day before it for "Zelfde als gisteren" on Monday. */
+export function counterRange(at = new Date()): [string, string] {
+  const w = thisWeek(at);
   return [isoOf(new Date(w[0].getFullYear(), w[0].getMonth(), w[0].getDate() - 1)), isoOf(w[6])];
 }
 
 let loadedRange = '';
 let range: [string, string] | null = null;
+/** The last earlier week that was opened, by its Monday; it goes along when the days are fetched again. */
+let aside: string | null = null;
+/** Asks the server for these days. The answer comes as a change to the state, for when it is still wanted. */
+async function askDays(from: string, to: string): Promise<(s: CState) => Partial<CState>> {
+  await outbox.flush();
+  const sending = outbox.pending();
+  // What is sent while the server answers may or may not be in that answer.
+  const late = () => [...sending, ...outbox.pending().filter((o) => !sending.includes(o))];
+  const r = await api<{
+    targets: Targets | null;
+    entries: (Entry & { day: string; meal: MealKey })[];
+    weekRid: Record<string, string>;
+    lastUse: CState['lastUse'];
+    lastVariant: Record<string, string>;
+    lastGrams: Record<string, number>;
+    before?: CState['before'];
+    recipes?: OwnRecipe[];
+    since?: string | null;
+  }>('GET', `/api/counter?from=${from}&to=${to}`);
+  const days: Record<string, DayPlan> = {};
+  // Every day in the range, or one that was emptied elsewhere would keep what it had here.
+  for (const d = new Date(`${from}T12:00`); isoOf(d) <= to; d.setDate(d.getDate() + 1)) days[isoOf(d)] = emptyDay();
+  for (const e of r.entries) {
+    const { day, meal, ...rest } = e;
+    (days[day] ??= emptyDay())[meal].push(rest);
+  }
+  return (s) => ({
+    ...withPending({ targets: r.targets ?? DEFAULT_TARGETS, days: { ...s.days, ...days }, weekRid: { ...s.weekRid, ...r.weekRid } }, late()),
+    lastUse: r.lastUse,
+    lastVariant: r.lastVariant,
+    lastGrams: r.lastGrams,
+    before: r.before ?? {},
+    own: r.recipes ?? s.own,
+    since: r.since ?? null,
+  });
+}
 export async function loadCounter(from: string, to: string, force = false) {
   if (!token) return;
   const key = `${token}|${from}|${to}`;
@@ -349,47 +394,33 @@ export async function loadCounter(from: string, to: string, force = false) {
   loadedRange = key;
   range = [from, to];
   const t = token;
-  await outbox.flush();
-  const sending = outbox.pending();
-  // What is sent while the server answers may or may not be in that answer.
-  const late = () => [...sending, ...outbox.pending().filter((o) => !sending.includes(o))];
   try {
-    const r = await api<{
-      targets: Targets | null;
-      entries: (Entry & { day: string; meal: MealKey })[];
-      weekRid: Record<string, string>;
-      lastUse: CState['lastUse'];
-      lastVariant: Record<string, string>;
-      lastGrams: Record<string, number>;
-      before?: CState['before'];
-      recipes?: OwnRecipe[];
-    }>('GET', `/api/counter?from=${from}&to=${to}`);
+    const answer = await askDays(from, to);
     if (t !== token) return;
     hasCopy = true;
-    const days: Record<string, DayPlan> = {};
-    // Every day in the range, or one that was emptied elsewhere would keep what it had here.
-    for (const d = new Date(`${from}T12:00`); isoOf(d) <= to; d.setDate(d.getDate() + 1)) days[isoOf(d)] = emptyDay();
-    for (const e of r.entries) {
-      const { day, meal, ...rest } = e;
-      (days[day] ??= emptyDay())[meal].push(rest);
-    }
-    set((s) => ({
-      loaded: true,
-      error: false,
-      available: true,
-      ...withPending({ targets: r.targets ?? DEFAULT_TARGETS, days: { ...s.days, ...days }, weekRid: { ...s.weekRid, ...r.weekRid } }, late()),
-      lastUse: r.lastUse,
-      lastVariant: r.lastVariant,
-      lastGrams: r.lastGrams,
-      before: r.before ?? {},
-      own: r.recipes ?? s.own,
-    }));
+    set((s) => ({ loaded: true, error: false, available: true, ...answer(s) }));
   } catch (e) {
     if (t !== token) return;
     loadedRange = '';
     const copy = hasCopy ? {} : readCopy();
     if (copy.days) hasCopy = true;
-    set((s) => ({ ...copy, info: { ...copy.info, ...s.info }, ...withPending({ ...s, ...copy }, late()), loaded: true, error: true, available: !(e instanceof ApiError && e.status === 503) }));
+    set((s) => ({ ...copy, info: { ...copy.info, ...s.info }, ...withPending({ ...s, ...copy }, outbox.pending()), loaded: true, error: true, available: !(e instanceof ApiError && e.status === 503) }));
+  }
+}
+/** An earlier week. It needs a connection; only the current week is kept on the device. */
+export async function loadWeek(monday: string, force = false) {
+  if (!token) return;
+  aside = monday;
+  const had = state.weeks[monday];
+  if (!force && (had === 'ok' || had === 'load')) return;
+  const mark = (x: 'load' | 'ok' | 'fail') => (s: CState) => ({ weeks: { ...s.weeks, [monday]: x } });
+  if (had !== 'ok') set(mark('load'));
+  const t = token;
+  try {
+    const answer = await askDays(...counterRange(new Date(`${monday}T12:00`)));
+    if (t === token) set((s) => ({ ...answer(s), ...mark('ok')(s) }));
+  } catch {
+    if (t === token && had !== 'ok') set(mark('fail'));
   }
 }
 
@@ -596,20 +627,33 @@ export function setTargets(t: Targets) {
   targetTimer = window.setTimeout(() => queue({ key: 'targets', method: 'PUT', path: '/api/counter/targets', body: { ...t }, fail: 'Je dagdoel kon niet worden opgeslagen' }), 600);
 }
 
-/** The daily planner follows the Weekplanner: the dinner planned there shows up here, never the other way round. `moved`: the recipe has another day now. */
-export function syncWeek(day: string, rid: string | undefined, moved = false) {
-  if (!state.loaded || state.error) return;
+/**
+ * The daily planner follows the Weekplanner: the dinner planned there shows up here, never the other way
+ * round. Only for the days the plan is known for, and only once the day itself is loaded.
+ */
+export function syncWeek(day: string, rid: string | undefined) {
+  if (!state.loaded || state.error || !state.days[day] || day < planStart(isoOf(thisWeek()[0]), todayIso())) return;
   if (rid && !recipes.size) return; // recipes still loading: that is no reason to take the dinner out
   const want = rid && recipes.has(rid) ? rid : '';
   if ((state.weekRid[day] ?? '') === want) return;
   const d = state.days[day] ?? emptyDay();
   const gone = d.diner.filter((e) => e.fromWeek);
-  // Tidying a day that has passed out of the plan does not undo what you ate; giving the recipe another day does.
-  if (want || moved || day >= todayIso()) gone.forEach((e) => dropEntry(day, 'diner', e.id));
+  // Tidying a day that has passed out of the plan does not undo what you ate; giving the recipe another day does (`movedAway`).
+  if (want || day >= todayIso()) gone.forEach((e) => dropEntry(day, 'diner', e.id));
   // The same id on every device, so two of them that notice the plan at once don't both add it.
   if (want) putEntry(day, 'diner', { ...recipeEntry(recipes.get(want)!, true), ...(owner ? { id: `week-${day}-${owner}` } : {}), pos: -1 }, false);
   set((s) => ({ weekRid: { ...s.weekRid, [day]: want } }));
   queue({ key: `day:${day}`, method: 'PUT', path: '/api/counter/day', body: { day, weekRid: want }, fail: 'De Caloriënteller kon dit niet opslaan' });
+}
+
+/** The recipe of a day that has passed got another day, so it was not eaten then. */
+export function movedAway(day: string) {
+  const es = state.days[day]?.diner.filter((e) => e.fromWeek);
+  if (es) es.forEach((e) => dropEntry(day, 'diner', e.id));
+  // A day that is not loaded: its id is known all the same.
+  else if (owner) queue({ key: `entry:week-${day}-${owner}`, method: 'DELETE', path: `/api/counter/entry/week-${day}-${owner}`, fail: 'De Caloriënteller kon dit niet weghalen' });
+  set((s) => ({ weekRid: { ...s.weekRid, [day]: '' } }));
+  queue({ key: `day:${day}`, method: 'PUT', path: '/api/counter/day', body: { day, weekRid: '' }, fail: 'De Caloriënteller kon dit niet opslaan' });
 }
 
 /**

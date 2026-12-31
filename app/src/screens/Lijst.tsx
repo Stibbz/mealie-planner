@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { todayIso, useCounter } from '../lib/counter';
 import { draft, keepDraft } from '../lib/keep';
 import { sendToShoppingList } from '../lib/mealie';
-import { amountOf, DAYS_LONG, daysLeftN, evalR, inHuis, status, toggleIng, type Ing, type Recipe } from '../lib/model';
+import { amountOf, DAYS, DAYS_LONG, daysLeftN, evalR, inHuis, status, toggleIng, type Ing, type Recipe } from '../lib/model';
 import { fuzzy } from '../lib/search';
 import { useShop } from '../lib/shop';
 import { shopList } from '../lib/shoplist';
@@ -17,7 +17,7 @@ import { Dot, Empty, Header } from '../ui/parts';
 export function Lijst() {
   const { s, set, say, snap, byId, foods, lab, conn, onError, week, applyPlan } = useApp();
   const { go, desktop, plan } = useUi();
-  const { ids, past, today, open: items, got: bought } = useShop();
+  const { ids, days, past, today, open: items, got: bought } = useShop();
   const [full, setFull] = useState<string | null>(null);
   const [add, setAdd0] = useState(() => draft<string>('lijst') ?? '');
   const setAdd = (v: string) => (keepDraft('lijst', v || undefined), setAdd0(v));
@@ -27,11 +27,12 @@ export function Lijst() {
   const groups: [string, string, string, typeof items][] = [];
   const of = (group: string) => items.filter((x) => x.group === group);
   const longDay = (iso: string) => new Date(`${iso}T12:00`).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'short' }).replace('.', '');
-  const dayName = (d: number) => `${DAYS_LONG[d]} ${week[d].date}`;
+  const dayName = (d: number) => `${DAYS_LONG[d % 7]} ${week[d].date}`;
   // Every recipe still to cook is here, also with everything in the house, so you can check it.
   for (const id of ids) {
-    const d = [...Array(7).keys()].find((x) => x >= today && s.plan[x]?.recipeId === id);
-    groups.push([id, byId.get(id)?.t ?? 'Recept', d == null ? (s.tonight?.recipeId === id ? 'vandaag' : 'gekozen') : week[d].iso === todayIso() ? 'vandaag' : dayName(d), of(id)]);
+    const on = days[id] ?? [];
+    const name = (d: number) => (week[d].iso === todayIso() ? 'vandaag' : on.length > 1 ? `${DAYS[d % 7].toLowerCase()} ${week[d].date}` : dayName(d));
+    groups.push([id, byId.get(id)?.t ?? 'Recept', on.length ? on.map(name).join(' en ') : 'gekozen', of(id)]);
   }
   if (of('vast').length) groups.push(['vast', 'Vaste voorraad aanvullen', 'Op uit Meestal in huis', of('vast')]);
   if (of('los').length) groups.push(['los', 'Zelf toegevoegd', '', of('los')]);
@@ -82,7 +83,7 @@ export function Lijst() {
       const have = { ...st2.have };
       delete have[k];
       const next = { ...st2, bought: b, have, out: st2.staples[k] ? { ...st2.out, [k]: true as const } : st2.out };
-      const back = shopList(next, byId, week.map((w) => w.iso), todayIso(), lab, st2.tonight?.recipeId).open.some((i) => i.k === k);
+      const back = shopList(next, byId, week.map((w) => w.iso), todayIso(), lab).open.some((i) => i.k === k);
       return { bought: b, have, out: next.out, added: back ? st2.added : { ...st2.added, [k]: Date.now() } };
     });
 
@@ -119,7 +120,7 @@ export function Lijst() {
     say(`${r.t} is uit het plan`, u);
   };
   const head = (r: Recipe, day: string, todo: number, key: string, day0?: PastPlan) => (
-    <SwipeRow desktop={desktop} label={r.t} second={{ label: 'Andere dag', icon: 'week', run: () => plan(r.id, undefined, day0) }} onRemove={() => unplan(r, day0)}>
+    <SwipeRow desktop={desktop} label={r.t} second={{ label: 'Andere dag', icon: 'week', run: () => plan(r.id, day0 ? undefined : days[r.id]?.[0], day0) }} onRemove={() => unplan(r, day0)}>
       <RecipeHead r={r} day={day} todo={todo} open={full === key} onToggle={() => setFull(full === key ? null : key)} />
     </SwipeRow>
   );
@@ -167,14 +168,14 @@ export function Lijst() {
           {groups.map(([k, t, sub, g]) => (
             <section key={k} className="lgroup">
               {byId.has(k) ? (
-                head(byId.get(k)!, sub, g.length, k, s.tonight?.recipeId === k && !Object.entries(s.plan).some(([d, p]) => +d >= today && p.recipeId === k) ? s.tonight : undefined)
+                head(byId.get(k)!, sub, g.length, k)
               ) : (
                 <h2 className="ghead">
                   <span className="gh-t"><I n={k === 'vast' ? 'infinity' : 'plus'} s={15} />{t}</span>
                   {sub && <span>{sub}</span>}
                 </h2>
               )}
-              {byId.has(k) && <Unfold open={full === k}><AllIngs r={byId.get(k)!} onStock={stock} /></Unfold>}
+              {byId.has(k) && <Unfold open={full === k}><AllIngs r={byId.get(k)!} times={days[k]?.length ?? 1} onStock={stock} /></Unfold>}
               {!(full === k && byId.has(k)) && g.length > 0 && <ul className="llist">
                 {g.map((i) => {
                   const row = (
@@ -206,7 +207,7 @@ export function Lijst() {
                 return (
                   <div key={`${key}-${r.id}`}>
                     {head(r, longDay(p.iso), 0, key, p)}
-                    <Unfold open={full === key}><AllIngs r={r} onStock={(i) => stock(i, ids.some((x) => byId.get(x)!.ings.some((j) => j.k === i.k)))} /></Unfold>
+                    <Unfold open={full === key}><AllIngs r={r} times={1} onStock={(i) => stock(i, ids.some((x) => byId.get(x)!.ings.some((j) => j.k === i.k)))} /></Unfold>
                   </div>
                 );
               })}
@@ -242,7 +243,7 @@ export function Lijst() {
                     try {
                       const name = await sendToShoppingList(
                         conn(),
-                        items.map((i) => (i.ing?.foodId ? { foodId: i.ing.foodId, unitId: i.ing.unitId, quantity: i.ing.q ?? undefined } : { note: i.label })),
+                        items.map((i) => (i.ing?.foodId ? { foodId: i.ing.foodId, unitId: i.ing.unitId, quantity: i.ing.q == null ? undefined : i.ing.q * i.times } : { note: i.label })),
                       );
                       say(`${items.length} items staan in je Mealie-lijst ${name}`);
                     } catch (e) {
@@ -274,7 +275,7 @@ function RecipeHead({ r, day, todo, open, onToggle }: { r: Recipe; day: string; 
   );
 }
 /** All ingredients of a recipe, missing ones first; tapping one says whether it is in the house. */
-function AllIngs({ r, onStock }: { r: Recipe; onStock: (i: Ing) => void }) {
+function AllIngs({ r, times, onStock }: { r: Recipe; times: number; onStock: (i: Ing) => void }) {
   const { s } = useApp();
   // The order is set when it unfolds, so a row stays under your finger when you change it.
   const [order] = useState(() => [...new Map(r.ings.map((i) => [i.k, i])).values()].sort((a, b) => Number(inHuis(s, a.k)) - Number(inHuis(s, b.k))).map((i) => i.k));
@@ -285,7 +286,7 @@ function AllIngs({ r, onStock }: { r: Recipe; onStock: (i: Ing) => void }) {
         if (!i) return null;
         const ok = inHuis(s, k);
         const st = status(s, k);
-        const amount = amountOf(i);
+        const amount = amountOf(i, times);
         return (
           <li key={k}>
             <button type="button" className="lrow-b" role="checkbox" aria-checked={ok} onClick={() => onStock(i)}>

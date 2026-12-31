@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useShop } from '../lib/shop';
-import { DAYS, DAYS_LONG, weekRange } from '../lib/model';
+import { dayIn, DAYS, DAYS_LONG, weekRange } from '../lib/model';
 import { recents } from '../lib/keep';
 import { fuzzy, meant } from '../lib/search';
 import { useApp, type Plan } from '../state';
 import { useUi } from '../ui/ctx';
-import { Btn, HoldButton, Nested, reduced, Reveal, SearchExpand, SkelRows, SwipeRow } from '../ui/fx';
+import { Btn, HoldButton, Nested, PillTabs, reduced, Reveal, SearchExpand, SkelRows, SwipeRow } from '../ui/fx';
 import { I } from '../ui/icons';
 import { fly, MainBar } from '../ui/motion';
 import { Header, NestPage, Photo } from '../ui/parts';
@@ -99,21 +99,18 @@ function useDragPlan(drop: (rid: string, from: number | null, to: number) => voi
   return { drag, ghost, begin };
 }
 
-/** Puts a recipe on a day; a recipe already there swaps to where this one came from. */
+/** Puts a recipe on a day, also when it is planned on another; one already there swaps to where this one came from. */
 function useDrop() {
-  const today = Math.max(0, useToday());
-  const { s, byId, applyPlan } = useApp();
+  const { s, byId, applyPlan, week } = useApp();
   return (rid: string, from: number | null, to: number) => {
     const plan: Plan = { ...s.plan };
     const there = plan[to];
     if (from != null) {
       delete plan[from];
       if (there) plan[from] = { recipeId: there.recipeId };
-    } else {
-      Object.keys(plan).forEach((d) => +d >= today && plan[+d].recipeId === rid && delete plan[+d]);
     }
     plan[to] = { recipeId: rid };
-    void applyPlan(plan, `${byId.get(rid)?.t ?? 'Recept'} staat op ${DAYS_LONG[to]}`);
+    void applyPlan(plan, `${byId.get(rid)?.t ?? 'Recept'} staat op ${dayIn(week, to)}`);
   };
 }
 
@@ -125,24 +122,28 @@ export function Week() {
   const t = useToday();
   const drop = useDrop();
   const { drag, ghost, begin } = useDragPlan(drop, t, desktop);
-  const planned = Object.values(s.plan).map((p) => p.recipeId);
+  // This week or the next; a day keeps its number in both.
+  const at = pg.next ? 7 : 0;
+  const shown = week.slice(at, at + 7);
+  const here = Object.keys(s.plan).map(Number).filter((d) => d >= at && d < at + 7);
+  const planned = here.map((d) => s.plan[d].recipeId);
   const main = meals.find((m) => m.toLowerCase() === 'hoofdgerecht');
   const ideas = s.recipes.filter((r) => !planned.includes(r.id) && (!main || r.tags.includes(main)))
     .map((r) => ({ r, e: evalR(r) }))
     .sort((a, b) => a.e.missing.length - b.e.missing.length || pctOf(b.e) - pctOf(a.e))
     .slice(0, 6);
   const shopN = useShop().open.length;
-  const free = week.filter((_, i) => i >= t && !s.plan[i]).length;
+  const free = shown.filter((_, n) => at + n >= t && !s.plan[at + n]).length;
   // Until Mealie has answered, an empty day may well have a recipe.
   const loading = s.dinner === null && !s.offline;
-  const next = loading ? -1 : week.findIndex((_, i) => i >= t && !s.plan[i]);
-  const mainBtn = next >= 0 && pick == null && <Btn variant="primary" icon="plus" full onClick={() => setPick(next)}>Recept kiezen voor {next === t ? 'vandaag' : DAYS_LONG[next]}</Btn>;
+  const next = loading ? -1 : week.findIndex((_, i) => i >= Math.max(t, at) && i < at + 7 && !s.plan[i]);
+  const mainBtn = next >= 0 && pick == null && <Btn variant="primary" icon="plus" full onClick={() => setPick(next)}>Recept kiezen voor {next === t ? 'vandaag' : DAYS_LONG[next % 7]}</Btn>;
   /** Alt and an arrow moves a recipe a day, for who can't drag. */
   const nudge = (ev: React.KeyboardEvent, rid: string, i: number) => {
     const d = ev.key === 'ArrowDown' || ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowUp' || ev.key === 'ArrowLeft' ? -1 : 0;
     if (!ev.altKey || !d) return;
     ev.preventDefault();
-    if (i + d < t || i + d > 6) return;
+    if (i + d < Math.max(t, at) || i + d > at + 6) return;
     drop(rid, i, i + d);
     setTimeout(() => document.querySelector<HTMLElement>(`[data-day="${i + d}"] .wrec`)?.focus(), 30);
   };
@@ -152,7 +153,7 @@ export function Week() {
   return (
     <Nested pageKey={pick != null ? `pick-${pick}` : null} page={page} onBack={() => setPick(null)}>
     <div className={`screen fill ${drag ? 'is-dragging' : ''}`}>
-      <Header title="Weekplanner" sub={loading ? `${weekRange(week)} · weekplan laden…` : `${weekRange(week)} · ${Object.keys(s.plan).length} gepland · ${free} vrij`}>
+      <Header title="Weekplanner" sub={loading ? `${weekRange(shown)} · weekplan laden…` : `${weekRange(shown)} · ${here.length} gepland · ${free} vrij`}>
         {desktop && (
           <button type="button" className="icon-btn with-l" onClick={() => go('lijst')}>
             <I n="lijst" s={18} />
@@ -160,9 +161,13 @@ export function Week() {
           </button>
         )}
       </Header>
+      <div className="sticky-sub">
+        <PillTabs label="Week" role="radiogroup" value={at ? 'next' : 'now'} onChange={(k) => setPg({ next: k === 'next' || undefined })}
+          items={[{ k: 'now', label: 'Deze week' }, { k: 'next', label: 'Volgende week' }]} />
+      </div>
       {desktop && <section className="ideas" aria-label="Ideeën">
         <div className="ideas-h">
-          <h2>Ideeën voor deze week</h2>
+          <h2>Ideeën voor {at ? 'volgende' : 'deze'} week</h2>
           <span>Sleep naar een dag</span>
         </div>
         <ul className="ideas-rail">
@@ -179,7 +184,8 @@ export function Week() {
       </section>}
       <Reveal ready={!loading} label="Het weekplan wordt geladen" skeleton={<div className="t-load"><SkelRows n={7} h={76} /></div>}>
       <ol className="wdays">
-        {week.map((dt, i) => {
+        {shown.map((dt, n) => {
+          const i = at + n;
           const rid = s.plan[i]?.recipeId;
           const r = rid ? byId.get(rid) ?? null : null;
           const e = r ? evalR(r) : null;
@@ -205,13 +211,13 @@ export function Week() {
           return (
             <li key={i} data-day={past ? undefined : i} className={`wday ${i === t ? 'today' : ''} ${past ? 'past' : ''} ${over ? 'over' : ''} ${r ? 'has' : ''}`}>
               <div className="wday-d">
-                <span className="wday-n">{i === t ? 'Vandaag' : DAYS_LONG[i]}</span>
-                <span className="wday-dt">{DAYS[i]} {dt.date}{past && r ? ' · verstreken' : ''}</span>
+                <span className="wday-n">{i === t ? 'Vandaag' : DAYS_LONG[n]}</span>
+                <span className="wday-dt">{DAYS[n]} {dt.date}{past && r ? ' · verstreken' : ''}</span>
               </div>
               {r ? (
                 <div className="wday-r">
-                  {desktop ? <>{rec}<button type="button" className="row-act with-t" aria-label={`${r.t}: andere dag`} onClick={() => plan(r.id, undefined, gone)}><I n="week" s={15} w={2.2} /> Andere dag</button><HoldButton compact label="Weghalen" onConfirm={remove} /></> : (
-                    <SwipeRow key={r.id} desktop={false} still={!!drag} label={r.t} second={{ label: 'Andere dag', icon: 'week', run: () => plan(r.id, undefined, gone) }} onRemove={remove}>{rec}</SwipeRow>
+                  {desktop ? <>{rec}<button type="button" className="row-act with-t" aria-label={`${r.t}: andere dag`} onClick={() => plan(r.id, past ? undefined : i, gone)}><I n="week" s={15} w={2.2} /> Andere dag</button><HoldButton compact label="Weghalen" onConfirm={remove} /></> : (
+                    <SwipeRow key={r.id} desktop={false} still={!!drag} label={r.t} second={{ label: 'Andere dag', icon: 'week', run: () => plan(r.id, past ? undefined : i, gone) }} onRemove={remove}>{rec}</SwipeRow>
                   )}
                 </div>
               ) : past ? (
@@ -254,7 +260,7 @@ function PickRecipe({ day, onClose }: { day: number; onClose: () => void }) {
   const choose = (id: string, from: Element) => (fly(from, `[data-day="${day}"]`, id), drop(id, null, day), onClose());
   const typo = q.trim() && !list.length ? meant(q, s.recipes.flatMap((r) => [...r.t.split(/[\s-]+/), ...r.ings.map((i) => i.label)])) : null;
   return (
-    <NestPage back="Weekplanner" onBack={onClose} title={`Recept voor ${DAYS_LONG[day]}`} sub={`${week[day].date} · eerst wat je met je keukenkast kunt maken`}
+    <NestPage back="Weekplanner" onBack={onClose} title={`Recept voor ${DAYS_LONG[day % 7]}`} sub={`${week[day].date} · eerst wat je met je keukenkast kunt maken`}
       actions={<SearchExpand value={q} onChange={setQ} placeholder="Zoek recept of ingrediënt" />} className="pick-page">
       {last.length > 0 && <>
         <h2 className="as-h pick-h">Laatst bekeken</h2>

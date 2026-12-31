@@ -91,6 +91,7 @@ export function createCounter(db, nutrition) {
     // Everything you ever had at each meal, most recent first.
     before: db.prepare(`SELECT meal, recipe_id, food_key, food_label, MIN(day) AS first, MAX(day) AS last FROM counter_entry
       WHERE user_id = ? GROUP BY meal, recipe_id, food_key ORDER BY last DESC`),
+    since: db.prepare('SELECT MIN(day) AS day FROM counter_entry WHERE user_id = ?'),
     days: db.prepare('SELECT day, week_recipe FROM counter_day WHERE user_id = ? AND day BETWEEN ? AND ?'),
     uses: db.prepare('SELECT recipe_id, amounts, made, eaten FROM counter_recipe_use WHERE user_id = ?'),
     ings: db.prepare('SELECT ing_key, variant, grams FROM counter_ingredient WHERE user_id = ?'),
@@ -165,6 +166,7 @@ export function createCounter(db, nutrition) {
       lastVariant,
       lastGrams,
       before,
+      since: q.since.get(userId)?.day ?? null,
       recipes: q.recipes.all(userId).map((r) => ({ id: r.id, name: r.name, made: r.made, meal: r.meal, ings: json(r.ings, []), ...(r.gone_at ? { gone: true } : {}) })),
     };
   }

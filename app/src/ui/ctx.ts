@@ -30,9 +30,9 @@ export function useUi() {
       land?.();
     },
     origin: s.origin,
-    /** Pick a day for a recipe. `move`: the passed day it comes from. */
-    plan: (id: string, day?: number, move?: PastPlan) =>
-      set((st) => ({ settings: false, planFor: { id, day, move, from: st.tab === 'suggesties' && st.open === id ? st.recipes.find((r) => r.id === id)?.t : undefined } })),
+    /** Pick a day for a recipe. It is added, or moved from `src` (a day still to come) or `move` (one that has passed). */
+    plan: (id: string, src?: number, move?: PastPlan) =>
+      set((st) => ({ settings: false, planFor: { id, src, move, from: st.tab === 'suggesties' && st.open === id ? st.recipes.find((r) => r.id === id)?.t : undefined } })),
     settings: () => set({ settings: true, planFor: null }),
   } as {
     desktop: boolean;
@@ -47,7 +47,7 @@ export function useUi() {
     recipe: string | null;
     openRecipe: (id: string | null, from?: Tab) => void;
     origin: Tab | null;
-    plan: (id: string, day?: number, move?: PastPlan) => void;
+    plan: (id: string, src?: number, move?: PastPlan) => void;
     settings: () => void;
   };
 }

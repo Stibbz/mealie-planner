@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { dnum } from './Products';
 import { dayFit, DAY_FILLED, type Fit } from '../lib/suggest';
 import { counterRange, ensureInfo, ensureRecipe, itemsOf, loadCounter, MEAL_LIST, mealMacros, syncWeek, unvalued, ZERO, macrosLoading, macrosPartial, pickVariant, recipeMacros, todayIso, useCounter, type M } from '../lib/counter';
-import { amountOf, DAYS, DAYS_LONG, daysLeftN, fmtQty, inHuis, PROT, status, toggleIng, type Recipe } from '../lib/model';
+import { amountOf, dayIn, DAYS, daysLeftN, fmtQty, inHuis, PROT, status, toggleIng, type Recipe } from '../lib/model';
 import { recents, sawRecipe, useKeep } from '../lib/keep';
 import { TAB_LABEL } from '../lib/route';
 import { fuzzy, meant } from '../lib/search';
@@ -15,15 +15,12 @@ import { fly, Unfold, useGlide } from '../ui/motion';
 import { Dot, Empty, Header, MacroBar, NestPage, Photo } from '../ui/parts';
 import { MacroLine } from '../ui/wheel';
 
-/** The day still to come that a recipe is planned on. `from`: today's index in the planner week. */
-export const plannedDay = (plan: Plan, id: string, from: number) => {
-  const d = Object.entries(plan).find(([d, x]) => +d >= from && x.recipeId === id)?.[0];
-  return d == null ? null : +d;
-};
-/** Index of today in the planner week, or -1 when the planner already shows next week. */
+/** The days still to come that a recipe is planned on. `from`: today. */
+export const plannedDays = (plan: Plan, id: string, from: number) => Object.keys(plan).map(Number).filter((d) => d >= from && plan[d].recipeId === id).sort((a, b) => a - b);
+/** Today's number in the planner's days: 0 is Monday. */
 export function useToday() {
   const { week } = useApp();
-  return week.findIndex((w) => w.iso === todayIso());
+  return Math.max(0, week.findIndex((w) => w.iso === todayIso()));
 }
 export const pctOf = (e: { haveN: number; req: unknown[] }) => (e.req.length ? e.haveN / e.req.length : 1);
 
@@ -44,7 +41,7 @@ function useDayLeft(on: boolean) {
   const d = c.days[iso];
   const usable = c.available && c.products;
   useEffect(() => { if (on && usable) void loadCounter(...counterRange()); }, [on, usable]);
-  useEffect(() => { if (on && s.dinner) syncWeek(iso, s.dinner[iso], Object.values(s.dinner).includes(c.weekRid[iso])); }, [on, s.dinner, c.loaded, s.recipes]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (on && s.dinner) syncWeek(iso, s.dinner[iso]); }, [on, s.dinner, c.loaded, s.recipes]); // eslint-disable-line react-hooks/exhaustive-deps
   const es = d ? MEAL_LIST.flatMap((x) => d[x.k]) : [];
   const items = itemsOf(es);
   useEffect(() => { if (on) void ensureInfo(items); }, [on, d, s.recipes, c.own, !Object.keys(c.info).length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -66,16 +63,16 @@ const scaled = (m: M, x: number): M => ({ kcal: m.kcal * x, c: m.c * x, p: m.p *
 type Vals = { m: M; st: 'wait' | 'part' | 'ok' };
 
 function Card({ r, pick, sel, withK, vals, fit }: { fit?: Fit | null; vals?: Vals; r: Recipe; pick: { onClick: (e: { detail: number }) => void; onDoubleClick: () => void }; sel: boolean; withK?: string[] }) {
-  const { s, evalR, lab } = useApp();
+  const { s, evalR, lab, week } = useApp();
   const t = useToday();
   const e = evalR(r);
-  const day = plannedDay(s.plan, r.id, t);
+  const [day] = plannedDays(s.plan, r.id, t) as (number | undefined)[];
   return (
     <article data-g={r.id} className={`rcard ${sel ? 'sel' : ''}`}>
       <button type="button" className="rcard-b" {...pick} aria-current={sel || undefined}>
         <Photo r={r} h={118} />
         <span className="rcard-tags">
-          {day != null && <span className="tag tag-plan">{day === t ? 'Vanavond' : `Gepland ${DAYS[day].toLowerCase()}`}</span>}
+          {day != null && <span className="tag tag-plan">{day === t ? 'Vanavond' : `Gepland ${DAYS[day % 7].toLowerCase()}${day > 6 ? ` ${week[day].date}` : ''}`}</span>}
           {s.favs.includes(r.id) && <span className="tag tag-fav"><I n="heart" s={12} />Favoriet</span>}
         </span>
         <span className="rcard-body">
@@ -445,7 +442,7 @@ export function Suggesties() {
 }
 
 export function Detail({ r }: { r: Recipe }) {
-  const { s, set, say, evalR, setFavs, cooked, recipeUrl } = useApp();
+  const { s, set, say, evalR, setFavs, cooked, recipeUrl, week } = useApp();
   const { desktop, openRecipe, plan, go, origin } = useUi();
   useEffect(() => sawRecipe(r.id), [r.id]);
   useCounter();
@@ -455,10 +452,9 @@ export function Detail({ r }: { r: Recipe }) {
   useEffect(() => void ensureRecipe(r), [r]);
   const e = evalR(r);
   const f = r.srv ? serv / r.srv : 1;
-  const day = plannedDay(s.plan, r.id, t);
-  // On Sunday the planner shows next week, and today's recipe stands apart.
-  const sunday = day == null && s.tonight?.recipeId === r.id ? s.tonight : undefined;
-  const tonight = !!sunday || (day != null && day === t);
+  const on = plannedDays(s.plan, r.id, t);
+  const [day] = on as (number | undefined)[];
+  const tonight = day === t;
   const fav = s.favs.includes(r.id);
   const nm = recipeMacros(r);
   const [dayOn] = useKeep('suggesties.day', false);
@@ -484,7 +480,7 @@ export function Detail({ r }: { r: Recipe }) {
           </div>
         </div>
         <Photo r={r} h={desktop ? 200 : 220} big />
-        <p className="eyebrow">{tonight ? 'Vanavond' : day != null ? `Gepland op ${DAYS_LONG[day]}` : 'Recept'}{r.tags.length ? ` · ${r.tags.join(' · ')}` : ''}</p>
+        <p className="eyebrow">{on.length ? `${tonight ? 'Vanavond' : `Gepland op ${dayIn(week, on[0])}`}${on.slice(1).map((d, i) => `${i < on.length - 2 ? ',' : ' en'} ${dayIn(week, d)}`).join('')}` : 'Recept'}{r.tags.length ? ` · ${r.tags.join(' · ')}` : ''}</p>
         <h2 className="detail-t">{r.t}</h2>
         <div className="facts">
           <div><span>Tijd</span><b>{r.min != null ? `${r.min} min` : '–'}</b></div>
@@ -560,11 +556,12 @@ export function Detail({ r }: { r: Recipe }) {
       </div>
       <div className="action-bar rec-bar">
         <BarActions
-          second={tonight ? <Btn variant="ghost" icon="swap" full onClick={() => plan(r.id, undefined, sunday)}>Andere dag</Btn>
+          second={tonight ? <Btn variant="ghost" icon="swap" full onClick={() => plan(r.id, day)}>Andere dag</Btn>
             : <Btn variant="ghost" icon="check" full onClick={() => (cooked(r), openRecipe(null))}>Gekookt</Btn>}
           main={tonight ? <Btn variant="primary" icon="check" full onClick={() => (cooked(r), openRecipe(null))}>Gekookt</Btn>
-            : <Btn variant="primary" icon="week" full onClick={() => plan(r.id)}>{day != null ? 'Andere dag' : 'Inplannen'}</Btn>}
+            : <Btn variant="primary" icon="week" full onClick={() => plan(r.id, day)}>{day != null ? 'Andere dag' : 'Inplannen'}</Btn>}
           more={[
+            ...(on.length ? [{ label: 'Nog een dag inplannen', icon: 'plus' as const, onSelect: () => plan(r.id) }] : []),
             { label: 'Openen in Mealie', icon: 'external', onSelect: () => void window.open(recipeUrl(r), '_blank', 'noopener') },
             { label: 'Ingrediënten kopiëren', icon: 'copy', onSelect: () => void copyText(r.ings.map((i) => `${amountOf(i, f)} ${i.label}`.trim()).join('\n')).then((ok) => say(ok ? 'Ingrediënten gekopieerd' : 'Kopiëren mag niet in deze browser')) },
           ]} />
@@ -583,57 +580,69 @@ const copyText = async (t: string) => {
   }
 };
 
-/** Pick a day for a recipe. Starts on the first free day from today. */
-export function PlanPage({ rid, day: fixed, move, back, onClose, sheet }: { /** The passed day it comes from. */ move?: PastPlan; rid: string; day?: number; back: string; onClose: () => void; sheet?: boolean }) {
+/** Pick a day for a recipe, in this week or the next. Starts on the first free day from today. */
+export function PlanPage({ rid, src, move, back, onClose, sheet }: { rid: string; /** The day still to come it moves from. Without it (and `move`) the recipe is added, also when it is planned already. */ src?: number; /** The passed day it comes from. */ move?: PastPlan; back: string; onClose: () => void; sheet?: boolean }) {
   const { s, byId, evalR, week, applyPlan } = useApp();
   const r = byId.get(rid)!;
   const t = useToday();
-  const from = Math.max(0, t);
-  const cur = plannedDay(s.plan, rid, from);
-  const firstFree = [...Array(7).keys()].find((d) => d >= from && !s.plan[d] && d !== cur);
-  const [own, setD] = useState<number | null>(fixed ?? null);
-  const d = own ?? firstFree ?? cur ?? from;
-  const otherId = s.plan[d] && s.plan[d].recipeId !== rid ? s.plan[d].recipeId : null;
-  const other = otherId ? byId.get(otherId) ?? null : null;
-  const moveTo = other ? (cur != null ? cur : [...Array(7).keys()].find((x) => x >= from && x !== d && !s.plan[x])) : undefined;
+  const cur = src != null && s.plan[src]?.recipeId === rid ? src : null;
+  const free = (not: number | null) => week.findIndex((_, x) => x >= t && x !== not && !s.plan[x]);
+  const [own, setD] = useState<number | null>(null);
+  const first = free(null);
+  const d = own ?? (first >= 0 ? first : cur ?? t);
+  const same = s.plan[d]?.recipeId === rid;
+  const other = same ? null : byId.get(s.plan[d]?.recipeId ?? '') ?? null;
+  const spare = free(d);
+  const moveTo = !other ? null : cur ?? (spare >= 0 ? spare : null);
+  const at = (i: number) => dayIn(week, i);
   const e = evalR(r);
   const save = () => {
-    if (d === cur && !move) return onClose();
+    if (same) return onClose();
     fly([...document.querySelectorAll('.action-bar .btn-primary')].pop(), '[data-k="week"]', rid);
     const next: Plan = { ...s.plan };
     if (cur != null) delete next[cur];
     if (other && moveTo != null) next[moveTo] = { recipeId: other.id };
     next[d] = { recipeId: rid };
-    void applyPlan(next, `${r.t} staat op ${DAYS_LONG[d]}${other ? (moveTo != null ? `, ${other.t} schuift naar ${DAYS_LONG[moveTo]}` : `, ${other.t} is uit het plan`) : ''}`, move);
+    void applyPlan(next, `${r.t} staat op ${at(d)}${other ? (moveTo != null ? `, ${other.t} schuift naar ${at(moveTo)}` : `, ${other.t} is uit het plan`) : ''}`, move, !!move);
     onClose();
   };
-  const foot = <Btn variant="primary" full icon="week" onClick={save}>{d === cur && !move ? 'Laten staan' : `Op ${DAYS_LONG[d]} zetten`}</Btn>;
-  const body = (
-    <div className="pp-body">
-      <div className="days" role="radiogroup" aria-label="Dag">
-        {week.map((w, i) => {
+  const moving = cur != null || !!move;
+  const foot = <Btn variant="primary" full icon="week" onClick={save}>{same ? 'Laten staan' : `Op ${at(d)} zetten`}</Btn>;
+  const days = (from: number, label: string) => (
+    <>
+      <p className="days-h">{label}</p>
+      <div className="days" role="radiogroup" aria-label={label}>
+        {week.slice(from, from + 7).map((w, n) => {
+          const i = from + n;
           const pid = s.plan[i]?.recipeId;
           const pr = pid ? byId.get(pid) : null;
-          const past = i < t;
           return (
-            <button key={i} type="button" role="radio" aria-checked={d === i} disabled={past} className={`day ${d === i ? 'on' : ''} ${pr ? 'filled' : ''}`} onClick={() => setD(i)}>
-              <span className="day-n">{DAYS[i]}</span>
+            <button key={i} type="button" role="radio" aria-checked={d === i} aria-label={`${dayIn(week, i)}, ${pr ? pr.t : 'vrij'}`} disabled={i < t} className={`day ${d === i ? 'on' : ''} ${pr ? 'filled' : ''}`} onClick={() => setD(i)}>
+              <span className="day-n">{DAYS[n]}</span>
               <span className="day-d">{w.day}</span>
-              <span className="day-x">{i === t ? 'vandaag' : pr ? pr.t.split(' ')[0] : 'vrij'}</span>
+              <span className="day-x">{pr ? pr.t.split(' ')[0] : i === t ? 'vandaag' : 'vrij'}</span>
             </button>
           );
         })}
       </div>
+    </>
+  );
+  const name = at(d);
+  const body = (
+    <div className="pp-body">
+      {days(0, 'Deze week')}
+      {days(7, 'Volgende week')}
       <p className="sheet-note" aria-live="polite">
         {other
           ? moveTo != null
-            ? <>Op {DAYS_LONG[d]} staat <b>{other.t}</b>. Die schuift naar {DAYS_LONG[moveTo]}.</>
-            : <>Op {DAYS_LONG[d]} staat <b>{other.t}</b>. Die gaat uit het plan.</>
-          : <>{DAYS_LONG[d][0].toUpperCase() + DAYS_LONG[d].slice(1)} {week[d].date} {d === cur ? 'is de dag waar het nu op staat.' : 'is vrij.'}</>}
-        {e.missing.length > 0 && <> {e.missing.length} {e.missing.length === 1 ? 'ingrediënt komt' : 'ingrediënten komen'} op je lijst.</>}
+            ? <>Op {name} staat <b>{other.t}</b>. Die schuift naar {at(moveTo)}.</>
+            : <>Op {name} staat <b>{other.t}</b>. Die gaat uit het plan.</>
+          : <>{name[0].toUpperCase() + name.slice(1)}{d < 7 ? ` ${week[d].date}` : ''} {same ? 'staat dit al op het menu.' : 'is vrij.'}</>}
+        {cur != null && !same && <> Nu staat het op {at(cur)}.</>}
+        {!same && e.missing.length > 0 && <> {e.missing.length} {e.missing.length === 1 ? 'ingrediënt komt' : 'ingrediënten komen'} op je lijst.</>}
       </p>
     </div>
   );
-  if (sheet) return <Sheet label={`${r.t} ${cur != null || move ? 'verplaatsen' : 'inplannen'}`} onClose={onClose} foot={foot}>{body}</Sheet>;
-  return <NestPage back={back} onBack={onClose} title={cur != null || move ? 'Andere dag' : 'Inplannen'} sub={r.t} className="plan-page" foot={foot}>{body}</NestPage>;
+  if (sheet) return <Sheet label={`${r.t} ${moving ? 'verplaatsen' : 'inplannen'}`} onClose={onClose} foot={foot}>{body}</Sheet>;
+  return <NestPage back={back} onBack={onClose} title={moving ? 'Andere dag' : 'Inplannen'} sub={r.t} className="plan-page" foot={foot}>{body}</NestPage>;
 }
