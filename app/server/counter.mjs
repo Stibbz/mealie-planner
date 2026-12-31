@@ -94,6 +94,10 @@ export function createCounter(db, nutrition) {
     days: db.prepare('SELECT day, week_recipe FROM counter_day WHERE user_id = ? AND day BETWEEN ? AND ?'),
     uses: db.prepare('SELECT recipe_id, amounts, made, eaten FROM counter_recipe_use WHERE user_id = ?'),
     ings: db.prepare('SELECT ing_key, variant, grams FROM counter_ingredient WHERE user_id = ?'),
+    // Which products the meals of this user have, per ingredient.
+    picked: db.prepare(`SELECT DISTINCT j.key AS k, j.value AS variant FROM counter_entry e, json_each(e.variants) j
+      WHERE e.user_id = ? AND json_valid(e.variants)`),
+    gone: db.prepare('SELECT food_id, source, source_ref, data FROM food_source_gone'),
     entryOwner: db.prepare('SELECT user_id FROM counter_entry WHERE id = ?'),
     putEntry: db.prepare(`INSERT INTO counter_entry
       (id, user_id, day, meal, pos, recipe_id, food_key, food_label, made, eaten, grams, amounts, variants, from_week, left_out)
@@ -236,7 +240,7 @@ export function createCounter(db, nutrition) {
         amounts ? JSON.stringify(amounts) : null, JSON.stringify(variants), b.fromWeek ? 1 : 0,
         out ? JSON.stringify(out) : null);
       if (b.remember !== false) {
-        for (const [ing, v] of Object.entries(variants)) q.putVariant.run(userId, ing, v);
+        for (const [ing, v] of Object.entries(variants)) if (!isGone(v)) q.putVariant.run(userId, ing, v);
         if (rid) q.putUse.run(userId, rid, JSON.stringify(amounts), made, eaten);
         else q.putGrams.run(userId, k, grams);
       }
@@ -384,11 +388,42 @@ export function createCounter(db, nutrition) {
     return { food: { id: f.id, name: f.name }, piece: f.default_grams ?? p.portion.get(root)?.g ?? null, variants: vs };
   }
 
+  /** A removed product stays in the meal that has it, but is no pick for the next one. */
+  function isGone(key) {
+    const [, food, source, ref] = /^(\d+):(\w+):(.*)$/.exec(key) ?? [];
+    if (!food || !p) return false;
+    const is = (r) => r.source === source && (r.source_ref ?? '') === ref;
+    return q.gone.all().some(is) && !p.sources.all(p.rootOf.get(Number(food))?.root ?? Number(food)).some(is);
+  }
+
+  /** Per ingredient the removed products that meals of this user still have, under the key the meal knows. */
+  function removed(userId) {
+    const rows = q.gone.all();
+    const out = {};
+    if (!rows.length) return out;
+    const rootOf = (id) => p.rootOf.get(id)?.root ?? id;
+    for (const { k, variant } of q.picked.all(userId)) {
+      const [, food, source, ref] = /^(\d+):(\w+):(.*)$/.exec(variant) ?? [];
+      if (!food) continue;
+      const same = rows.filter((r) => r.source === source && r.source_ref === ref);
+      // "label" is what every food's own label is called, so there the food has to be the same too.
+      const row = same.find((r) => rootOf(r.food_id) === rootOf(Number(food))) ?? (ref === 'label' ? undefined : same[0]);
+      if (row) (out[k] ??= []).push({ ...variantOf(food, json(row.data, {})), key: variant, gone: true });
+    }
+    return out;
+  }
+
   /**
    * The products for each ingredient: the food last picked for it, else the food
-   * whose name matches best, else a NEVO entry with a matching name.
+   * whose name matches best, else a NEVO entry with a matching name. `gone`: removed, only for meals that have it.
    */
   function variants(userId, items) {
+    const out = found(userId, items);
+    const gone = removed(userId);
+    for (const k of Object.keys(out)) if (gone[k]) out[k] = { ...out[k], gone: gone[k] };
+    return out;
+  }
+  function found(userId, items) {
     need();
     if (!Array.isArray(items)) bad('bad items');
     const out = {};

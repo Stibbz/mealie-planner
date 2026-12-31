@@ -31,6 +31,22 @@ export function keepDraft(key: string, v: unknown) {
   }
 }
 
+/** Pages that are open on a draft: how to change what they show. */
+const pages: Record<string, (fn: (x: never) => unknown) => void> = {};
+export function openDraft<T>(key: string, change: (fn: (x: T) => T) => void) {
+  const mine = change as (typeof pages)[string];
+  pages[key] = mine;
+  return () => { if (pages[key] === mine) delete pages[key]; };
+}
+/** An undo can come after its page was closed: it changes the page when it is open, else the draft it left. */
+export function changeDraft<T>(key: string, fn: (x: T) => T, start: T) {
+  if (pages[key]) return pages[key](fn as (x: never) => unknown);
+  const d = draft<T>(key);
+  if (!d) return;
+  const next = fn(d);
+  keepDraft(key, JSON.stringify(next) === JSON.stringify(start) ? undefined : next);
+}
+
 const RECENT = 'foodplanner:recent';
 let recent: string[] = [];
 try {

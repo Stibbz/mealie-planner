@@ -155,6 +155,13 @@ export const MIGRATIONS = [
     sql: `ALTER TABLE counter_recipe ADD COLUMN gone_at TEXT;
       CREATE TABLE counter_hidden (user_id TEXT NOT NULL, recipe_id TEXT NOT NULL, PRIMARY KEY (user_id, recipe_id));`,
   },
+  {
+    // A product you removed, as it was (`data` is its food_source row): meals that have it keep its numbers.
+    id: '008_product_gone',
+    sql: `CREATE TABLE food_source_gone (
+      food_id INTEGER NOT NULL, source TEXT NOT NULL, source_ref TEXT NOT NULL, data TEXT NOT NULL,
+      gone_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (food_id, source, source_ref));`,
+  },
 ];
 
 /** The food's name occurs in the product's name, but only in the middle of a word ("ei" in "Pasteitjes"). */

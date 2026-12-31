@@ -4,7 +4,7 @@ import {
   mealMacros, newId, newOwnId, OWN_TAG, ownAsRecipe, pickVariant, putEntry, recipeEntry, recipeOf, replaceByRecipe, saveOwnRecipe, servingFor, setTargets, syncWeek, thisWeek, todayIso, unvalued,
   useCounter, type Before, type Entry, type M, type MealKey, itemsOf } from '../lib/counter';
 import { DAYS, DAYS_LONG, daysLeftN, evalR, fmtQty, inHuis, status, toggleIng, type Pantry, type Recipe } from '../lib/model';
-import { draft, keepDraft } from '../lib/keep';
+import { changeDraft, draft, keepDraft, openDraft } from '../lib/keep';
 import { pieceLine } from '../lib/piece';
 import { fuzzy } from '../lib/search';
 import { DAY_FILLED, rank, roomFor, suggest } from '../lib/suggest';
@@ -784,7 +784,15 @@ function ComposePage({ day, meal, name: name0, edit, inMeal, back, onBack, onDon
   const [ings, setIngs] = useState<ComposeDraft['ings']>(saved?.ings ?? start.ings);
   const [vars, setVars] = useState<Record<string, string>>(saved?.vars ?? start.vars);
   const changed = JSON.stringify([name, made, ings, vars]) !== JSON.stringify([start.name, start.made, start.ings, start.vars]);
-  useEffect(() => { if (changed) keepDraft(dk, { name, made, ings, vars } satisfies ComposeDraft); }, [name, made, ings, vars]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Back to how it started, by hand or by undo, is no unfinished input any more.
+  const kept = useRef(!!saved);
+  useEffect(() => {
+    if (changed) keepDraft(dk, { name, made, ings, vars } satisfies ComposeDraft);
+    else if (kept.current) keepDraft(dk, undefined);
+    kept.current ||= changed;
+  }, [name, made, ings, vars]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => openDraft<ComposeDraft>(dk, (fn) => setIngs((x) => fn({ ...start, ings: x }).ings)), [dk, start]);
+  const leftOut = useRef<object | null>(null);
   useEffect(() => void ensureInfo((saved ?? start).ings), [saved]); // eslint-disable-line react-hooks/exhaustive-deps
   const [touched, setTouched] = useState(false);
   const [openK, setOpenK] = useState<string | null>(null);
@@ -818,7 +826,9 @@ function ComposePage({ day, meal, name: name0, edit, inMeal, back, onBack, onDon
   }, [ings.length]);
   const remove = (it: (typeof ings)[number], at: number) => {
     setIngs((x) => x.filter((y) => y.k !== it.k));
-    say(`${it.label} is uit het recept`, { run: () => setIngs((x) => (x.some((y) => y.k === it.k) ? x : [...x.slice(0, at), it, ...x.slice(at)])) });
+    const undo = { run: () => changeDraft<ComposeDraft>(dk, (x) => (x.ings.some((y) => y.k === it.k) ? x : { ...x, ings: [...x.ings.slice(0, at), it, ...x.ings.slice(at)] }), start) };
+    leftOut.current = undo;
+    say(`${it.label} is uit het recept`, undo);
   };
   const save = async () => {
     setTried(true);
@@ -851,7 +861,7 @@ function ComposePage({ day, meal, name: name0, edit, inMeal, back, onBack, onDon
   return (
     <NestPage back={back} onBack={onBack} title={name.trim() || 'Nieuw recept'} sub={edit ? `${inMeal ? 'Andere maaltijden' : 'Maaltijden'} waar het al in staat veranderen niet` : `${OWN_TAG} · komt bij ${ml.label.toLowerCase()}`} className="entry-page compose-page"
       foot={<><Foot problem={tried ? problem : ''} /><BarActions
-        second={<Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>}
+        second={<Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), s.undo && s.undo === leftOut.current && say(''), onBack())}>Annuleren</Btn>}
         main={<Btn variant="primary" icon="check" full disabled={busy || (!!edit && !changed)} onClick={() => void save()}>{edit ? 'Bewaren' : 'Recept bewaren'}</Btn>}
         more={edit ? [{ label: 'Quick add-recept verwijderen', icon: 'trash', hold: true, onSelect: () => (keepDraft(dk, undefined), say(`${name0} is verwijderd uit je recepten`, { run: dropRecipe(edit) }), onDone()) }] : []} /></>}>
       <div className="cp-main">
@@ -911,7 +921,7 @@ const Removable = ({ on, desktop, label, onRemove, children }: { on: boolean; de
   on ? <SwipeRow desktop={desktop} label={label} onRemove={onRemove}>{children}</SwipeRow> : <div className="swipe"><div className="swipe-fg">{children(null)}</div></div>;
 
 function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; meal: MealKey; entry: Entry; back: string; onBack: () => void; onDone: () => void }) {
-  const { say, recipeUrl } = useApp();
+  const { s, say, recipeUrl } = useApp();
   const { desktop, setPg } = useUi();
   const c = useCounter();
   const isNew = !(c.days[day]?.[meal] ?? []).some((x) => x.id === entry.id);
@@ -922,6 +932,8 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
   // What this page starts with; only what you change yourself is worth remembering.
   const start = useRef(entry);
   useEffect(() => keepDraft(dk, JSON.stringify(e) === JSON.stringify(start.current) ? undefined : e), [e]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => openDraft<Entry>(dk, setE), [dk]);
+  const leftOut = useRef<object | null>(null);
   const m = useMemo(() => entryMacros(e), [e, c]);
   const r = e.rid ? recipeOf(e.rid) ?? null : null;
   const [raw, setRaw] = useState<Record<string, string>>({});
@@ -962,7 +974,12 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
     if (openK === k) setOpenK(null);
     setRaw(({ [k]: _, ...x }) => x);
     setE((x) => ({ ...x, out: [...(x.out ?? []), k] }));
-    say(`${label} is weg uit deze maaltijd`, { run: () => setE((x) => ({ ...x, out: x.out?.filter((y) => y !== k) })) });
+    const undo = { run: () => changeDraft<Entry>(dk, ({ out, ...x }) => {
+      const rest = out?.filter((y) => y !== k);
+      return rest?.length ? { ...x, out: rest } : x;
+    }, start.current) };
+    leftOut.current = undo;
+    say(`${label} is weg uit deze maaltijd`, undo);
   };
   const left = r ? r.ings.filter((i) => e.out?.includes(i.k)) : [];
   const rows = ingsOf(e).map((i) => ({ k: i.k, label: i.label, ri: i }));
@@ -976,7 +993,7 @@ function EntryPage({ day, meal, entry, back, onBack, onDone }: { day: string; me
     <NestPage back={back} onBack={onBack} title={name} sub={`Recept · ${ml.label.toLowerCase()} van ${dayName(day, false)}${isNew ? ' · nieuw' : ''}`} className="entry-page"
       top={<Sum m={m} label={unvalued(e).length ? <span className="st-miss">{MISSING}</span> : portion(e)} />}
       foot={<BarActions
-        second={<Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>}
+        second={<Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), s.undo && s.undo === leftOut.current && say(''), onBack())}>Annuleren</Btn>}
         main={<Btn variant="primary" icon="check" full disabled={bad || badPor} onClick={save}>{isNew ? `Bij ${ml.label.toLowerCase()} zetten` : 'Bewaren'}</Btn>}
         more={!r ? [] : !isOwn(r) ? [{ label: 'Openen in Mealie', icon: 'external', onSelect: () => void window.open(recipeUrl(r), '_blank', 'noopener') }]
           : !c.own.some((x) => x.id === r.id && !x.gone) ? [] : [

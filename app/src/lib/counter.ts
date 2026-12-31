@@ -55,11 +55,15 @@ export interface Variant {
   serving?: number | null;
   more?: { sugar: number | null; fiber: number | null; satfat: number | null; unsatfat: number | null };
   food?: string;
+  /** Removed in Voedingswaardes; only meals that have it still show it. */
+  gone?: boolean;
 }
 export interface IngInfo {
   food: { id: number; name: string } | null;
   piece: number | null;
   variants: Variant[];
+  /** Removed products that a meal still has. */
+  gone?: Variant[];
 }
 export interface M {
   kcal: number;
@@ -425,29 +429,31 @@ const none = (k: string): Variant => ({ key: '', source: 'none', name: k, brand:
 /** Default product: last picked for this ingredient in any recipe, then your preference, then the best validated source. */
 export function pickVariant(k: string, chosen?: string): Variant {
   const vs = variants(k);
+  const is = (key?: string, l = vs) => l.find((v) => v.key === key) ?? (key ? l.find((v) => sameVariant(v.key, key)) : undefined);
+  // A product that was removed still counts where it was picked, and nowhere else.
+  const picked = is(chosen) ?? is(chosen, state.info[k]?.gone ?? []);
+  if (picked) return picked;
   if (!vs.length) return none(k);
-  const is = (key?: string) => vs.find((v) => v.key === key) ?? (key ? vs.find((v) => sameVariant(v.key, key)) : undefined);
   return (
-    is(chosen) ??
     is(state.lastVariant[k]) ??
     vs.find((v) => v.fav) ??
     [...vs].sort((a, b) => Number(b.approved) - Number(a.approved) || RANK[a.source] - RANK[b.source])[0]
   );
 }
 /** No product with values: it counts as 0, so every total it is in is too low. False while its products still load. */
-export const noValues = (k: string) => !!state.info[k] && !state.info[k].variants.length;
+export const noValues = (k: string, chosen?: string) => !!state.info[k] && pickVariant(k, chosen).source === 'none';
 /** The ingredients of a recipe that are in this meal: all but the ones you took out. */
 export const ingsOf = (e: Entry) => recipeOf(e.rid)?.ings.filter((i) => !e.out?.includes(i.k)) ?? [];
 /** Every product and ingredient in these entries. */
 export const itemsOf = (es: Entry[]) => es.flatMap((e) => (e.k ? [{ k: e.k, label: e.label ?? e.k }] : ingsOf(e).map((i) => ({ k: i.k, label: i.label }))));
 /** The things in this entry that count as 0 for want of values. Pinches in a recipe (under 5 g) don't matter. */
 export function unvalued(e: Entry): string[] {
-  if (e.k) return noValues(e.k) ? [e.label ?? e.k] : [];
+  if (e.k) return noValues(e.k, e.variants[e.k]) ? [e.label ?? e.k] : [];
   const r = recipeOf(e.rid);
   // A recipe that is gone from Mealie counts nothing at all any more.
   if (!r) return recipes.size ? [e.rid ?? ''] : [];
   const share = (e.eaten ?? 1) / (e.made || r.srv || 1);
-  return ingsOf(e).filter((i) => noValues(i.k) && gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0, e.variants[i.k]) * share >= 5).map((i) => i.label);
+  return ingsOf(e).filter((i) => noValues(i.k, e.variants[i.k]) && gramsOf(i.k, i.unit, e.amounts?.[i.k] ?? i.q ?? 0, e.variants[i.k]) * share >= 5).map((i) => i.label);
 }
 export function pickReason(k: string): 'laatst' | 'voorkeur' | 'beste' {
   const vs = variants(k);
@@ -566,7 +572,9 @@ export function putEntry(day: string, meal: MealKey, e: Entry, remember = true) 
         if ((iso !== day || ml.k !== meal) && dp[ml.k].some((x) => x.id === e.id)) days[iso] = { ...dp, [ml.k]: dp[ml.k].filter((x) => x.id !== e.id) };
     days[day] = { ...(days[day] ?? d), [meal]: list };
     if (!remember) return { days };
-    const lastVariant = { ...s.lastVariant, ...e.variants };
+    // A removed product stays in this meal, but is no pick for the next one.
+    const picks = Object.entries(e.variants).filter(([k, v]) => !s.info[k]?.gone?.some((x) => x.key === v));
+    const lastVariant = { ...s.lastVariant, ...Object.fromEntries(picks) };
     const lastUse = e.rid ? { ...s.lastUse, [e.rid]: { amounts: { ...e.amounts }, made: e.made ?? 1, eaten: e.eaten ?? 1 } } : s.lastUse;
     const lastGrams = e.k ? { ...s.lastGrams, [e.k]: e.grams ?? 100 } : s.lastGrams;
     return { days, lastVariant, lastUse, lastGrams };
@@ -723,7 +731,7 @@ export async function addProduct(p: NewProduct & { food_id?: number }): Promise<
   const r = await api<IngInfo & { key: string }>('POST', '/api/counter/product', { ...p, food_id });
   if (p.serving_g) fresh.add(r.key);
   set((s) => ({
-    info: { ...s.info, [p.k]: { food: r.food, piece: r.piece, variants: r.variants } },
+    info: { ...s.info, [p.k]: { ...s.info[p.k], food: r.food, piece: r.piece, variants: r.variants } },
     lastVariant: { ...s.lastVariant, [p.k]: r.key },
   }));
   return r.key;
@@ -731,7 +739,7 @@ export async function addProduct(p: NewProduct & { food_id?: number }): Promise<
 /** Changes a product's values by hand; an AH product stays AH and shows "Aangepast". With only `serving_g` it stays unmarked. */
 export async function editProduct(k: string, key: string, p: Omit<NewProduct, 'k' | 'label' | 'kind'>) {
   const r = await api<IngInfo & { key: string }>('PATCH', '/api/counter/product', { ...p, key });
-  set((s) => ({ info: { ...s.info, [k]: { food: r.food, piece: r.piece, variants: r.variants } } }));
+  set((s) => ({ info: { ...s.info, [k]: { ...s.info[k], food: r.food, piece: r.piece, variants: r.variants } } }));
   return r.key;
 }
 

@@ -237,6 +237,7 @@ export function createNutrition(db) {
     setFavorite: db.prepare(`UPDATE food_source SET favorite = ?
       WHERE source = ? AND source_ref IS ?
         AND food_id IN (SELECT food_id FROM food_root WHERE root_id = ?)`),
+    keepGone: db.prepare('INSERT OR REPLACE INTO food_source_gone (food_id, source, source_ref, data) VALUES (?,?,?,?)'),
     removeSource: db.prepare(`DELETE FROM food_source
       WHERE source = ? AND source_ref IS ?
         AND food_id IN (SELECT food_id FROM food_root WHERE root_id = ?)`),
@@ -384,11 +385,20 @@ export function createNutrition(db) {
     }
 
     // A bad match goes for good: the candidate it came from goes too, so it is not
-    // offered again as an alternative.
+    // offered again as an alternative. Meals that have it keep its numbers (food_source_gone).
     if (action === 'remove') {
       const { source, ref } = sourceOf(id, body);
-      q.removeSource.run(source, ref, id);
-      q.removeCandidate.run(source, ref, id);
+      const row = q.sourceRow.get(id, source, ref);
+      db.exec('BEGIN');
+      try {
+        if (row.kcal != null) q.keepGone.run(row.food_id, source, ref ?? '', JSON.stringify(row));
+        q.removeSource.run(source, ref, id);
+        q.removeCandidate.run(source, ref, id);
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
       return detail(id);
     }
 

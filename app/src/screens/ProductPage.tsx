@@ -48,7 +48,7 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
 
   const v = pickVariant(k, e.variants[k]);
   const none = v.source === 'none';
-  useEffect(() => void ensureServing(v.key), [v.key]);
+  useEffect(() => { if (!v.gone) void ensureServing(v.key); }, [v.key, v.gone]);
   const others = variants(k).filter((x) => x.key !== v.key);
   const brandOf = (x: Variant) => x.brand || (x.source === 'ah' ? 'AH' : null);
   const was = (f: Field) => {
@@ -107,7 +107,8 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
   const save = async () => {
     if (busy) return;
     let key = v.key;
-    if (changed || servingNew) {
+    // A removed product has nothing left to change but how much of it was in this meal.
+    if (!v.gone && (changed || servingNew)) {
       setBusy(true);
       try {
         key = await ownKey();
@@ -197,7 +198,7 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
             {changed && note2 && <p className="field-msg warn">{note2}</p>}
             <div className="pr-acts">
               <button type="button" className="link" aria-expanded={openMore} onClick={() => setMore(!more)}><I n="chevronDown" s={16} w={2.4} />{openMore ? 'Minder waarden' : 'Meer waarden'}</button>
-              <button type="button" className="link" aria-pressed={edit} onClick={() => setEdit(!edit)}>{!edit && <I n="pencil" s={16} w={2.2} />}{edit ? 'Niet aanpassen' : 'Aanpassen'}</button>
+              {!v.gone && <button type="button" className="link" aria-pressed={edit} onClick={() => setEdit(!edit)}>{!edit && <I n="pencil" s={16} w={2.2} />}{edit ? 'Niet aanpassen' : 'Aanpassen'}</button>}
             </div>
           </section>
         )}

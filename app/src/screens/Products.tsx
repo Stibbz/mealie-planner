@@ -90,7 +90,7 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
   const others = vs.filter((x) => x.key !== v.key);
   const canOpen = c.products;
   // Products in the database and NEVO entries (which get their own copy first) can be changed.
-  const canEdit = (x: Variant) => x.source !== 'none' && (/^\d+:/.test(x.key) || x.key.startsWith('n:'));
+  const canEdit = (x: Variant) => x.source !== 'none' && !x.gone && (/^\d+:/.test(x.key) || x.key.startsWith('n:'));
   const empty = v.source === 'none' && noValues(k);
   const row = (x: Variant, icon?: IconName) => x.source === 'none' && empty ? (
     <span className="noval"><I n="info" s={18} w={2.4} /><span><b>{MISSING}</b><small>Telt nu als 0 kcal</small></span>{canOpen && <em>{open ? 'Sluiten' : 'Invullen'}</em>}</span>

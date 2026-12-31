@@ -469,3 +469,32 @@ test('adding a product you have already keeps its heart, your values and its ser
   assert.deepEqual([v(c).kcal, v(c).name, v(c).edited, v(c).serving, v(c).fav], [70, 'Mijn yoghurt', true, 200, true]);
   assert.equal(c.body.variants.length, 1);
 });
+
+test('a product that is removed keeps its numbers in the meals that have it, and is offered nowhere else', async () => {
+  const add = (title, kcal, ah_id, food_id) => call('POST', '/api/counter/product', { k: 'hummus', label: 'Hummus', kind: 'ah', title, brand: 'AH', ah_id, kcal, c: 10, p: 7, f: 20, food_id });
+  const a = (await add('AH Hummus', 250, 5501)).body;
+  const b = (await add('AH Hummus light', 249, 5502, a.food.id)).body;
+  const eat = (id, key, day = '2026-12-01') => call('PUT', '/api/counter/entry', { id, day, meal: 'lunch', k: 'hummus', grams: 50, variants: { hummus: key } });
+  const info = async (who = 'Bearer a') => (await call('POST', '/api/counter/variants', { items: [{ k: 'hummus', label: 'Hummus' }] }, who)).body.hummus;
+  const last = async () => (await call('GET', '/api/counter?from=2026-12-01&to=2026-12-02')).body.lastVariant.hummus;
+  await eat('h1', a.key);
+  await eat('h2', b.key, '2026-12-02');
+  assert.equal((await info()).gone, undefined);
+  assert.equal((await call('POST', `/api/nutrition/food/${a.food.id}`, { action: 'remove', source: 'ah', source_ref: '5501' })).status, 200);
+  const now = await info();
+  assert.deepEqual(now.variants.filter((v) => v.source === 'ah').map((v) => v.key), [b.key]);
+  assert.deepEqual(now.gone.map((v) => [v.key, v.kcal, v.gone]), [[a.key, 250, true]]);
+  assert.equal((await info('Bearer b')).gone, undefined); // who never ate it does not see it
+  assert.ok(!(await call('GET', '/api/counter/search?q=hummus')).body.items.some((v) => v.key === a.key));
+  // Saving the old meal again does not make the removed product the pick for next time.
+  await eat('h1', a.key);
+  assert.equal(await last(), b.key);
+  // Also when nothing else is left for it.
+  await call('POST', `/api/nutrition/food/${a.food.id}`, { action: 'remove', source: 'ah', source_ref: '5502' });
+  assert.deepEqual((await info()).gone.map((v) => v.key).sort(), [a.key, b.key].sort());
+  // Added again it is an ordinary product again.
+  await add('AH Hummus', 255, 5501, a.food.id);
+  assert.equal((await info()).variants.find((v) => v.key === a.key).kcal, 255);
+  await eat('h1', a.key);
+  assert.equal(await last(), a.key);
+});
