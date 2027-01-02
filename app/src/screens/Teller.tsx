@@ -15,6 +15,7 @@ import { I } from '../ui/icons';
 import { DraftNote, fly, MainBar, Unfold, useGlide } from '../ui/motion';
 import { Dot, Empty, Header, NestPage, Sum, underSum } from '../ui/parts';
 import { COL, HalfWheel, MacroBars, MacroLine, NAME } from '../ui/wheel';
+import { clashes } from '../lib/ingmatch';
 import { Card, MakeRow, MISSING, ProductPicker, SearchInput, Thumb, VariantPick } from './Products';
 import { ProductPage } from './ProductPage';
 import { Voeding } from './Voeding';
@@ -339,6 +340,9 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
             const m = entryMacros(e);
             const r = e.rid ? recipeOf(e.rid) : undefined;
             const no = unvalued(e).length;
+            const v = e.k ? pickVariant(e.k, e.variants[e.k]) : undefined;
+            // The row names the ingredient only, so say it when its product is something else (Peer with a drink).
+            const off = !!v && !no && !v.gone && !v.fits && clashes(v.name, nameOf(e), v.brand) === 'wrong';
             // Days that have passed don't need groceries any more.
             const miss = !future ? 0 : e.k ? Number(!inHuis(s, e.k)) : r ? evalR(s, r).missing.filter((i) => !e.out?.includes(i.k)).length : 0;
             return (
@@ -348,7 +352,7 @@ function MealPage({ day, meal, onBack }: { day: string; meal: MealKey; onBack: (
                     const open = () => setPg({ editing: { meal, e } });
                     const card = (
                       <Card ah={e.k ? ahIdOf(pickVariant(e.k, e.variants[e.k]).key) : null} thumb={r && <Thumb r={r} />} title={nameOf(e)} m={no && e.k ? null : m} icon="chevronRight"
-                        left={<>{portion(e)}{no > 0 ? <span className="st-miss">{MISSING}</span> : !e.k && miss > 0 && <span className="st-miss">{missText(miss)}</span>}</>} />
+                        left={<>{portion(e)}{no > 0 ? <span className="st-miss">{MISSING}</span> : off ? <span className="st-miss">Product past niet</span> : !e.k && miss > 0 && <span className="st-miss">{missText(miss)}</span>}</>} />
                     );
                     return del ? (
                       <div className="mrow drow">

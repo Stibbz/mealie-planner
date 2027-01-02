@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { farApart, matchIngredient } from '../../src/lib/ingmatch.ts';
+import { clashes, farApart, matchIngredient } from '../../src/lib/ingmatch.ts';
 
 const all = (want, rows) => rows.forEach(([t, i, b]) => assert.equal(matchIngredient(t, i, b), want, `${t} / ${i}`));
 
@@ -25,4 +25,11 @@ test('values that are far apart are not the same thing', () => {
   assert.ok(farApart(52, 260));
   assert.ok(!farApart(52, 60));
   assert.ok(!farApart(160, 200));
+});
+
+test('the product chosen for an ingredient has to go with it', () => {
+  const all = (want, rows) => rows.forEach(([t, i, b]) => assert.equal(clashes(t, i, b), want, `${t} / ${i}`));
+  all('wrong', [['Optimel Proteïne drinkyoghurt perzik peer', 'Peer', 'Optimel'], ['Yoghurt met peer', 'Peer'], ['Fritessticks chips', 'Paprika']]);
+  all('maybe', [['AH Fusilli', 'Pasta', 'AH'], ['AH Pindakaas', 'Banaan', 'AH']]);
+  all(null, [['AH Conference peer', 'Peer', 'AH'], ['AH Scharreleieren', 'Ei', 'AH'], ['Verstegen Kruidenmix Italiaans', 'Italiaanse kruiden'], ['AH Zoete uien', 'Witte ui'], ['AH Keukenzout met jodium', 'Zout'], ['AH Magere yoghurt', 'Yoghurt']]);
 });

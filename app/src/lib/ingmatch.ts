@@ -25,7 +25,7 @@ const PLAIN = new Set(['ah', 'bio', 'biologisch', 'biologische', 'vers', 'verse'
  * Dutch the last word says what a thing is ("Magere kwark" is kwark, "Melk chocolade" is no melk).
  * - `is`: nothing else in the name but the brand and plain words ("AH Biologisch Peer").
  * - `other`: the ingredient is only its taste ("Optimel Drinkyoghurt Peer").
- * - `ask`: it could be ("Conference peer"), so the user says it.
+ * - `ask`: it could be ("Conference peer"), so the product page asks it.
  * - `no`: the name doesn't end with it; the product keeps its own name.
  */
 export function matchIngredient(title: string, ingredient: string, brand?: string | null): 'is' | 'ask' | 'other' | 'no' {
@@ -43,3 +43,18 @@ export function matchIngredient(title: string, ingredient: string, brand?: strin
 
 /** Values too far apart for the same thing ("Gedroogde mango" and mango), per 100 g. */
 export const farApart = (a: number, b: number) => Math.abs(a - b) > Math.max(40, Math.max(a, b) * 0.5);
+
+/**
+ * Whether the product chosen for an ingredient goes with it. `wrong`: it is something made, like Peer with
+ * "Optimel Drinkyoghurt Peer" or "Yoghurt met peer". `maybe`: the names have nothing in common, which can
+ * still be right (Pasta with "AH Fusilli"). Null: fine, and that is soon so, because someone chose it.
+ */
+export function clashes(title: string, ingredient: string, brand?: string | null): 'wrong' | 'maybe' | null {
+  const m = matchIngredient(title, ingredient, brand);
+  if (m !== 'no') return m === 'other' ? 'wrong' : null;
+  const made = (w: string) => MADE.test(w) || MADE_WHOLE.has(w);
+  const [t, i] = [words(title), words(ingredient).filter((w) => !PLAIN.has(w) && !WITH.has(w))];
+  if (!i.length) return null;
+  if (!i.some(made) && t.some(made)) return 'wrong';
+  return i.some((x) => t.some((y) => same(x, y) || (Math.min(x.length, y.length) >= 4 && (stem(x).includes(stem(y)) || stem(y).includes(stem(x)))) || (x.length >= 2 && y.endsWith(`${x}eren`)))) ? null : 'maybe';
+}

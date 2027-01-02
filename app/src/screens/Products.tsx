@@ -6,11 +6,10 @@ import {
   addProduct, adoptVariant, editProduct, ensureInfo, foodEntry, entryMacros, isBarcode, isOffKey, isOwn, lookupBarcode, moreOf, noValues, pickVariant, searchAh, searchOwn, servingFor, useCounter, usesOf, variants, vLabel,
   type AhHit, type BarcodeHit, type OffHit, type Variant,
 } from '../lib/counter';
-import { farApart, matchIngredient } from '../lib/ingmatch';
-import { askName } from '../lib/piece';
+import { clashes, farApart, matchIngredient } from '../lib/ingmatch';
 import { fuzzy } from '../lib/search';
 import { useApp } from '../state';
-import { FormBar, Unfold } from '../ui/motion';
+import { FormBar } from '../ui/motion';
 import { useUi } from '../ui/ctx';
 import { Btn, reduced, SwipeRow } from '../ui/fx';
 import { ahIdOf } from '../ui/ahmenu';
@@ -97,7 +96,7 @@ export function VariantPick({ k, label, entryId, value, grams, open, onOpen, onP
     <span className="noval"><I n="info" s={18} w={2.4} /><span><b>{MISSING}</b><small>Telt nu als 0 kcal</small></span>{canOpen && <em>{open ? 'Sluiten' : 'Invullen'}</em>}</span>
   ) : (
     <Card ah={ahIdOf(x.key)} title={x.source === 'none' ? 'Nog geen product' : <>{dName(x)}{x.fav && <I n="heart" s={13} w={2.4} />}</>} icon={icon} room={open && canEdit(x)}
-      left={x.source === 'none' ? 'Telt als 0. Zoek of maak een product.' : <SrcTag src={x.source} edited={x.edited} k={x.key} />} m={x.kcal > 0 ? per(x, grams) : null} />
+      left={x.source === 'none' ? 'Telt als 0. Zoek of maak een product.' : <><SrcTag src={x.source} edited={x.edited} k={x.key} />{x.key === v.key && !x.fits && clashes(x.name, label, x.brand) === 'wrong' && <span className="st-miss">Past niet bij {label.toLowerCase()}</span>}</>} m={x.kcal > 0 ? per(x, grams) : null} />
   );
   const id = `vp-${k.replace(/[^\w-]/g, '_')}`;
   const usedNote = (x: Variant) => usedIn(k, x.key, entryId, label);
@@ -451,39 +450,34 @@ const OffRow = ({ p, grams, busy, disabled, onAdd }: { p: OffHit; grams: number;
 /** What the numbers in a list of results are for. */
 const forG = (g: number) => (g > 0 ? `, per ${fmtQ(Math.round(g))} g` : '');
 
-/** A question about the product you tapped, which stands right under it. `cancel`: you tapped something else. */
-type Ask = { body: ReactNode; cancel: () => void };
-/** Adding a product from a list: one at a time, and its question unfolds under its row. Tapping the row again closes that. */
-function useAdding(ask?: Ask | null) {
+/** Adding a product from a list, one at a time. */
+function useAdding() {
   const { say } = useApp();
   const [busy, setBusy] = useState<string | null>(null);
   const run = (id: string, f: () => Promise<void>) => async () => {
-    ask?.cancel();
-    if (ask && busy === id) return;
     setBusy(id);
     try {
       await f();
     } catch {
       say('Dit product kon niet worden toegevoegd');
     } finally {
-      setBusy((b) => (b === id ? null : b));
+      setBusy(null);
     }
   };
-  /** `busy`: this row is being added; `wait`: no row can be tapped now. */
-  return { busy: ask ? null : busy, wait: busy != null && !ask, run, below: (id: string) => <Unfold open={!!ask && busy === id}>{ask?.body}</Unfold> };
+  return { busy, run };
 }
 
-type Handlers = { ask?: Ask | null;  onAh: (p: AhHit) => Promise<void>; onOwn: (v: Variant) => Promise<void>; onOff: (p: OffHit) => Promise<void>; onDraft: (d: Draft) => void };
+type Handlers = {  onAh: (p: AhHit) => Promise<void>; onOwn: (v: Variant) => Promise<void>; onOff: (p: OffHit) => Promise<void>; onDraft: (d: Draft) => void };
 
 /**
  * Results for a barcode. ah.nl is the most trusted source, so an AH product with this barcode is the
  * answer. Without one: AH products that look like it, then what other sources have. Found nowhere: make
  * it yourself. The barcode is saved with whatever you pick, so the next scan finds it at once.
  */
-function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft, ask }: { ean: string; grams: number; have: string[] } & Handlers) {
+function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft }: { ean: string; grams: number; have: string[] } & Handlers) {
   const [r, setR] = useState<BarcodeHit | null>(null);
   const [fail, setFail] = useState(false);
-  const { busy, wait, run, below } = useAdding(ask);
+  const { busy, run } = useAdding();
   useEffect(() => {
     let live = true;
     setR(null);
@@ -508,10 +502,10 @@ function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft, ask }: 
     </div>
   );
   const ahRows = (l: AhHit[], gtin?: string) => l.map((p) => (
-    <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={wait} onAdd={run(`ah${p.id}`, () => onAh(gtin ? { ...p, gtin } : p))} />{below(`ah${p.id}`)}</li>
+    <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={busy != null} onAdd={run(`ah${p.id}`, () => onAh(gtin ? { ...p, gtin } : p))} /></li>
   ));
   const ownRows = (l: Variant[]) => l.map((v) => (
-    <li key={v.key}><OwnRow v={v} grams={grams} busy={busy === v.key} disabled={wait} onAdd={run(v.key, () => onOwn(v))} />{below(v.key)}</li>
+    <li key={v.key}><OwnRow v={v} grams={grams} busy={busy === v.key} disabled={busy != null} onAdd={run(v.key, () => onOwn(v))} /></li>
   ));
   return (
     <>
@@ -526,8 +520,8 @@ function BarcodeResults({ ean, grams, have, onAh, onOwn, onOff, onDraft, ask }: 
       {like.length > 0 && list('Lijkt erop, online bij Albert Heijn', ahRows(like, ean))}
       {own.length > 0 && list('In je database', ownRows(own), false)}
       {off && list(like.length ? 'Niet bij AH? Dit zegt Open Food Facts online' : 'Online, bij Open Food Facts', (
-        <li><OffRow p={off} grams={grams} busy={busy === 'off'} disabled={wait}
-          onAdd={off.has_nutrition ? run('off', () => onOff(off)) : () => onDraft({ ...emptyDraft(ean), name: off.named ? off.title : '', brand: off.brand ?? '' })} />{below('off')}</li>
+        <li><OffRow p={off} grams={grams} busy={busy === 'off'} disabled={busy != null}
+          onAdd={off.has_nutrition ? run('off', () => onOff(off)) : () => onDraft({ ...emptyDraft(ean), name: off.named ? off.title : '', brand: off.brand ?? '' })} /></li>
       ))}
       {off && !off.has_nutrition && <span className="field-msg">Nog zonder voedingswaarden. Tik erop en vul ze in van het etiket.</span>}
       {r.dbLike.length > 0 && list('Lijkt erop in je database', ownRows(r.dbLike.filter((v) => !have.includes(v.key))), false)}
@@ -544,9 +538,9 @@ function Results(props: { q: string; grams: number; have: string[]; above?: numb
   if (isBarcode(props.q)) return <BarcodeResults ean={props.q.trim()} {...props} />;
   return <TextResults {...props} />;
 }
-function TextResults({ q, grams, have, above = 0, onAh, onOwn, ask: question }: { q: string; grams: number; have: string[]; above?: number } & Handlers) {
+function TextResults({ q, grams, have, above = 0, onAh, onOwn }: { q: string; grams: number; have: string[]; above?: number } & Handlers) {
   const { ah, ahDown, own, online, ask } = useProductSearch(q, above);
-  const { busy, wait, run, below } = useAdding(question);
+  const { busy, run } = useAdding();
   const ownList = (own ?? []).filter((v) => !have.includes(v.key));
   const mine = [...have, ...(own ?? []).map((v) => v.key)];
   const ahList = (ah ?? []).filter((p) => !mine.some((h) => h.endsWith(`:ah:${p.id}`)));
@@ -560,7 +554,7 @@ function TextResults({ q, grams, have, above = 0, onAh, onOwn, ask: question }: 
           <FromHead>{above ? 'Meer in je database' : 'In je database'}{forG(grams)}</FromHead>
           <ul className="vadd-l">
             {ownList.map((v) => (
-              <li key={v.key}><OwnRow v={v} grams={grams} busy={busy === v.key} disabled={wait} onAdd={run(v.key, () => onOwn(v))} />{below(v.key)}</li>
+              <li key={v.key}><OwnRow v={v} grams={grams} busy={busy === v.key} disabled={busy != null} onAdd={run(v.key, () => onOwn(v))} /></li>
             ))}
           </ul>
         </>
@@ -574,7 +568,7 @@ function TextResults({ q, grams, have, above = 0, onAh, onOwn, ask: question }: 
             : !ahList.length && <span className="field-msg">{ah.length ? 'Niets dat je nog niet hebt.' : `Niets gevonden voor “${q.trim()}”.`}</span>}
           <ul className="vadd-l">
             {ahList.map((p) => (
-              <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={wait} onAdd={run(`ah${p.id}`, () => onAh(p))} />{below(`ah${p.id}`)}</li>
+              <li key={`ah${p.id}`}><AhRow p={p} grams={grams} busy={busy === `ah${p.id}`} disabled={busy != null} onAdd={run(`ah${p.id}`, () => onAh(p))} /></li>
             ))}
           </ul>
         </div>
@@ -682,8 +676,7 @@ export function AddToFood({ foodId, name, have, onDone }: { foodId: number; name
 
 const slug = (x: string) => x.trim().toLowerCase();
 type Ing = { k: string; label: string };
-/** A product to file. `from` says where it was found, for the question; without it nothing is asked. */
-type Found = { title: string; brand?: string | null; kcal?: number | null; from?: string };
+type Found = { title: string; brand?: string | null; kcal?: number | null };
 /**
  * Product search used wherever you pick a product: your ingredients (by name or by one of their
  * products), then Albert Heijn and your own database, or make a product of your own. Picking
@@ -711,60 +704,25 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
     : suggest ? pool.filter((i) => recent.includes(i.k)).concat(pool.filter((i) => !recent.includes(i.k))).map((i) => ({ i, v: null as Variant | null })) : []
   ).filter((x) => !exclude.includes(x.i.k)).slice(0, qp ? 12 : 10);
   useEffect(() => void ensureInfo(hits.map((x) => ({ k: x.i.k, label: x.i.label }))), [qp, foods.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [ask, setAsk] = useState<Ask | null>(null);
-  const live = useRef<Ask | null>(null);
-  const close = () => (live.current?.cancel(), undefined);
-  // Another search, or leaving the page: the question is gone, and nothing is added.
-  useEffect(() => close, [qp]);
-  /** Asks whether a product is the ingredient it looks like; null = not answered. */
-  const question = (p: Found, i: Ing, apart: number | null) => new Promise<boolean | null>((done) => {
-    const end = (x: boolean | null) => {
-      if (live.current !== me) return;
-      live.current = null;
-      setAsk(null);
-      done(x);
-    };
-    const what = askName(i.label);
-    const me: Ask = {
-      cancel: () => end(null),
-      body: (
-        <div className="same-q" role="group" aria-labelledby={`${id}-q`} ref={(el) => el?.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' })}>
-          <p id={`${id}-q`} role="status"><b>{p.from}. Is dit {what}?</b>
-            <span>{apart != null && <>Let op: dit heeft {kc(p.kcal!)} kcal per 100 g, {i.label.toLowerCase()} heeft er {kc(apart)}. </>}Bij ja hoort het voortaan bij je ingrediënt {i.label}, ook in recepten.</span></p>
-          <div className="same-b">
-            <Btn full onClick={() => end(false)}>Nee, maak er een eigen product van</Btn>
-            <Btn full variant="ghost" onClick={() => end(true)}>Ja, dit is {what}</Btn>
-          </div>
-        </div>
-      ),
-    };
-    live.current = me;
-    setAsk(me);
-  });
   /**
-   * What a product is: one of your ingredients when its name says so, else a product of its own. Only when it
-   * could be either the user is asked (Chad), and never for what you make yourself. null = not answered.
+   * What a product is: one of your ingredients when its name says so and the values fit, else a product of its
+   * own (Chad). It is not asked here, where you see what you add; the product page has the question.
    */
-  const ingFor = async (p: Found): Promise<(Ing & { own?: boolean }) | null> => {
+  const ingFor = async (p: Found): Promise<Ing & { own?: boolean }> => {
     const name = p.title.replace(/^AH\s+/i, '').trim();
     const own = { k: slug(name), label: name, own: true };
     const exact = pool.find((i) => slug(i.label) === slug(p.title) || slug(i.label) === slug(name));
     if (exact) return exact;
-    const hit = pool.map((i) => ({ i, m: matchIngredient(p.title, i.label, p.brand) })).filter((x) => x.m === 'is' || x.m === 'ask').sort((a, b) => b.i.label.length - a.i.label.length)[0];
+    const hit = pool.filter((i) => matchIngredient(p.title, i.label, p.brand) === 'is').sort((a, b) => b.label.length - a.label.length)[0];
     if (!hit) return own;
-    await ready(hit.i);
-    const now = pickVariant(hit.i.k);
-    const apart = now.source !== 'none' && p.kcal != null && farApart(p.kcal, now.kcal) ? now.kcal : null;
-    if (hit.m === 'is' && apart == null) return hit.i;
-    if (!p.from) return own;
-    const yes = await question(p, hit.i, apart);
-    return yes == null ? null : yes ? hit.i : own;
+    await ready(hit);
+    const now = pickVariant(hit.k);
+    return now.source !== 'none' && p.kcal != null && farApart(p.kcal, now.kcal) ? own : hit;
   };
   /** A product of your own database belongs where it is filed already. */
   const filed = (food: string): Ing => pool.find((i) => slug(i.label) === slug(food)) ?? pool.find((i) => matchIngredient(food, i.label) === 'is') ?? { k: slug(food), label: food };
   const add = async (p: Found, save: (i: Ing & { own?: boolean }) => Promise<string>) => {
     const i = await ingFor(p);
-    if (!i) return;
     await ready(i);
     pick(i.k, i.label, await save(i));
   };
@@ -807,11 +765,11 @@ export function ProductPicker({ id, label: lbl, onPick, exclude = [], suggest = 
           {qp.trim().length === 1 && !hits.length && <p className="meta">Typ nog een letter om te zoeken.</p>}
           {qp.trim().length >= 2 && (
             <div className="ap-ah">
-              <Results q={qp} grams={100} above={hits.length} have={hits.flatMap((x) => variants(x.i.k).map((v) => v.key))} onDraft={setDraft} ask={ask}
-                onOff={(p) => add({ ...p, from: 'Gevonden bij Open Food Facts' }, (i) => addProduct({ ...i, ...offInput(p) }))}
-                onAh={(p) => add({ ...p, from: 'Gevonden bij Albert Heijn' }, (i) => addProduct({ ...i, ...ahInput(p) }))}
+              <Results q={qp} grams={100} above={hits.length} have={hits.flatMap((x) => variants(x.i.k).map((v) => v.key))} onDraft={setDraft}
+                onOff={(p) => add(p, (i) => addProduct({ ...i, ...offInput(p) }))}
+                onAh={(p) => add(p, (i) => addProduct({ ...i, ...ahInput(p) }))}
                 onOwn={async (v) => {
-                  if (!v.food) return add({ title: v.name, brand: v.brand, kcal: v.kcal, from: v.source === 'nevo' ? 'Gevonden in NEVO' : 'Gevonden in je database' }, (i) => adoptVariant(i.k, i.label, v, i.own));
+                  if (!v.food) return add({ title: v.name, brand: v.brand, kcal: v.kcal }, (i) => adoptVariant(i.k, i.label, v, i.own));
                   const i = filed(v.food);
                   await ready(i);
                   pick(i.k, i.label, await adoptVariant(i.k, i.label, v));

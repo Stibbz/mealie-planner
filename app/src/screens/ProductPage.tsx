@@ -3,10 +3,12 @@
 // nothing jumps. "Meer waarden" unfolds what is inside the macros.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  adoptVariant, dropEntry, editProduct, ensureInfo, ensureServing, freshServing, pickVariant, putEntry, servingFor, useCounter, variants,
+  addProduct, adoptVariant, dropEntry, editProduct, ensureInfo, ensureServing, freshServing, moveProduct, pickVariant, putEntry, servingFor, useCounter, variants,
   type Entry, type MealKey, type Variant,
 } from '../lib/counter';
+import { clashes, farApart, matchIngredient } from '../lib/ingmatch';
 import { draft, keepDraft } from '../lib/keep';
+import { askName } from '../lib/piece';
 import { useApp } from '../state';
 import { ahIdOf } from '../ui/ahmenu';
 import { Btn, reduced } from '../ui/fx';
@@ -29,7 +31,7 @@ const LABEL: Record<F | Micro, string> = { kcal: 'Calorieën', ...NAME, sugar: '
 type Work = { e: Entry; ed: Partial<Record<Field, string>>; edit?: boolean };
 
 export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: string; meal: MealKey; entry: Entry; back: string; onBack: () => void; onDone: () => void }) {
-  const { say } = useApp();
+  const { say, foods } = useApp();
   const c = useCounter();
   const k = entry.k!;
   const label = entry.label ?? k;
@@ -49,6 +51,18 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
   const v = pickVariant(k, e.variants[k]);
   const none = v.source === 'none';
   useEffect(() => { if (!v.gone) void ensureServing(v.key); }, [v.key, v.gone]);
+  // The title is the ingredient the app counts with, the card the product chosen for it: they have to go together.
+  const plain = (x: string) => x.replace(/^AH\s+/i, '').trim().toLowerCase();
+  const isIng = foods.some((f) => f.k === k) || plain(label) !== plain(v.name);
+  const settled = none || !!v.gone || !!v.fits;
+  const clash = settled || !isIng ? null : clashes(v.name, label, v.brand);
+  /** A product of its own that could well be one of your ingredients ("Conference peer"). */
+  const near = settled || isIng ? undefined
+    : [...foods, ...Object.keys(c.lastGrams).filter((x) => /^[^\s]+$/.test(x) && !foods.some((f) => f.k === x)).map((x) => ({ k: x, label: x.charAt(0).toUpperCase() + x.slice(1) }))]
+      .filter((f) => f.k !== k && ['is', 'ask'].includes(matchIngredient(v.name, f.label, v.brand))).sort((a, b) => b.label.length - a.label.length)[0];
+  useEffect(() => { if (near) void ensureInfo([near]); }, [near?.k]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nearV = near && pickVariant(near.k);
+  const apart = nearV && nearV.source !== 'none' && farApart(v.kcal, nearV.kcal) ? nearV.kcal : null;
   const others = variants(k).filter((x) => x.key !== v.key);
   const brandOf = (x: Variant) => x.brand || (x.source === 'ah' ? 'AH' : null);
   const was = (f: Field) => {
@@ -101,6 +115,31 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
     setW((y) => ({ e: { ...y.e, variants: { [k]: key }, ...(sv ? { grams: sv } : {}) }, ed: {} }));
     page.current?.closest('.content')?.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
   };
+  /** Settles what the product is; what you were changing on this page stays. */
+  const settle = async (f: () => Promise<{ k: string; label: string; key: string }>, done: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const to = await f();
+      const now = { ...entry, k: to.k, label: to.label, variants: { [to.k]: to.key } };
+      // A product tried here but not saved yet is saved with it: you just said what it is.
+      putEntry(day, meal, now);
+      start.current = JSON.stringify({ e: now, ed: {} });
+      setW((y) => ({ ...y, e: { ...now, grams: y.e.grams } }));
+      say(done);
+    } catch {
+      say('Dit kon niet worden bewaard. Probeer het nog eens.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const makeOwn = () => settle(async () => {
+    const name = v.name.replace(/^AH\s+/i, '').trim();
+    const to = { k: name.toLowerCase(), label: name };
+    return { ...to, key: v.key.startsWith('n:') ? await addProduct({ ...to, own: true, kind: 'nevo', nevo: v.key.slice(2) }) : await moveProduct(v.key, { ...to, own: true }) };
+  }, `${v.name} is nu een eigen product`);
+  const join = (to: { k: string; label: string }) => settle(async () => ({ k: to.k, label: to.label, key: await moveProduct(v.key, { k: to.k, label: to.label }) }), `${v.name} hoort nu bij ${to.label}`);
+  const keepIt = () => settle(async () => ({ k, label, key: await editProduct(k, await ownKey(), { fits: true }) }), 'Onthouden');
   const note2 = useMemo(() => usedIn(k, v.key, e.id, label), [k, v.key, c.days, c.own]); // eslint-disable-line react-hooks/exhaustive-deps
   /** NEVO entries are shared, so a change goes to a copy of your own database first. */
   const ownKey = async () => (v.key.startsWith('n:') ? adoptVariant(k, label, v) : v.key);
@@ -167,7 +206,7 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
     </div>
   );
   return (
-    <NestPage back={back} onBack={onBack} title={label} className="entry-page product-page"
+    <NestPage back={back} onBack={onBack} title={label} sub={isIng ? 'Ingrediënt in Foodplanner' : 'Eigen product'} className="entry-page product-page"
       top={none ? undefined : <Sum m={m} label={`${fmtQ(grams)} g`} />}
       foot={none ? undefined : <>
         <Btn variant="ghost" onClick={() => (keepDraft(dk, undefined), onBack())}>Annuleren</Btn>
@@ -175,14 +214,36 @@ export function ProductPage({ day, meal, entry, back, onBack, onDone }: { day: s
       </>}>
       <div className="ep-cols" ref={page}>
         {note && <DraftNote onReset={() => { setNote(false); setW({ e: entry, ed: {} }); }} />}
+        {clash && (
+          <section className={`fit ${clash === 'wrong' ? 'is-wrong' : ''}`} aria-labelledby="fit-t">
+            <p><b id="fit-t">{clash === 'wrong' && <I n="info" s={18} w={2.4} />}{clash === 'wrong' ? `Dit product past niet bij ${label}` : `Hoort dit product bij ${label}?`}</b></p>
+            <dl className="fit-pair"><dt>Ingrediënt</dt><dd>{label}</dd><dt>Gekozen product</dt><dd>{dName(v)}</dd></dl>
+            <div className="fit-b fit-3">
+              <Btn full disabled={busy} onClick={() => void makeOwn()}>Maak er een eigen product van</Btn>
+              <Btn full disabled={busy} onClick={() => !search && openSearch()}>Kies een ander product voor {label}</Btn>
+              <button type="button" className="link" disabled={busy} onClick={() => void keepIt()}>Dit klopt wel</button>
+            </div>
+          </section>
+        )}
+        {near && (
+          <section className="fit" aria-labelledby="fit-t">
+            <p><b id="fit-t">Is dit {askName(near.label)}?</b>
+              <span>Dan hoort het bij je ingrediënt {near.label}, ook in recepten.{apart != null && ` Let op: dit heeft ${Math.round(v.kcal)} kcal per 100 g, ${near.label.toLowerCase()} heeft er ${Math.round(apart)}.`}</span></p>
+            <div className="fit-b">
+              <Btn full disabled={busy} onClick={() => void keepIt()}>Nee, eigen product</Btn>
+              <Btn full disabled={busy} onClick={() => void join(near)}>Ja, dit is {askName(near.label)}</Btn>
+            </div>
+          </section>
+        )}
         {none ? (
           <button type="button" className="pr-none" aria-expanded={search} onClick={openSearch}>
             <span className="pr-plus"><I n="plus" s={22} w={2.4} /></span>
             <span><b>Nog geen product gekozen of gemaakt</b><small>Zoek een product of maak er zelf een aan</small></span>
           </button>
         ) : (
-          <section className={`pr ${edit ? 'is-edit' : ''}`} aria-label="Product">
+          <section className={`pr ${edit ? 'is-edit' : ''} ${clash === 'wrong' ? 'is-wrong' : ''}`} aria-label="Product">
             <div className="pr-h" data-ah={ahIdOf(v.key) ?? undefined}>
+              {isIng && <span className="pr-eye">Gekozen product voor {label}</span>}
               <h2>{dName(v)}</h2>
               <p><SrcTag src={v.source} edited={v.edited || changed} k={v.key} /></p>
             </div>

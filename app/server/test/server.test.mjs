@@ -402,6 +402,30 @@ test('a product that only tastes of an ingredient gets its own food', () => {
   db.close();
 });
 
+test('a product filed under the wrong ingredient becomes its own, and can join one again', async () => {
+  const add = (b) => call('POST', '/api/counter/product', { kind: 'ah', kcal: 46, c: 4.3, p: 6, f: 0, ...b });
+  const peer = (await add({ k: 'peer', label: 'Peer', ah_id: 8801, title: 'AH Peren', kcal: 56, c: 12, p: 0.4 })).body;
+  const drink = (await add({ k: 'peer', label: 'Peer', food_id: peer.food.id, ah_id: 8802, title: 'Optimel Drinkyoghurt Peer', brand: 'Optimel' })).body;
+  await call('PUT', '/api/counter/entry', { id: 'mv1', day: '2027-01-02', meal: 'ontbijt', k: 'peer', label: 'Peer', grams: 200, variants: { peer: drink.key } });
+  await call('PUT', '/api/counter/entry', { id: 'mv2', day: '2027-01-02', meal: 'lunch', rid: 'r9', made: 1, eaten: 1, amounts: {}, variants: { peer: drink.key } });
+  const entry = async (id) => (await call('GET', '/api/counter?from=2027-01-02&to=2027-01-02')).body.entries.find((e) => e.id === id);
+  const own = await call('POST', '/api/counter/product/move', { key: drink.key, k: 'optimel drinkyoghurt peer', label: 'Optimel Drinkyoghurt Peer', own: true });
+  assert.equal(own.status, 200);
+  assert.notEqual(own.body.food.id, peer.food.id);
+  const e = await entry('mv1');
+  assert.deepEqual([e.k, e.label, e.grams, e.variants], ['optimel drinkyoghurt peer', 'Optimel Drinkyoghurt Peer', 200, { 'optimel drinkyoghurt peer': own.body.key }]);
+  assert.deepEqual((await entry('mv2')).variants, {});
+  assert.equal((await call('POST', '/api/counter/product/move', { key: drink.key, k: 'x', own: true })).status, 404);
+  // And into an ingredient: what used it keeps it.
+  await call('PUT', '/api/counter/entry', { id: 'mv2', day: '2027-01-02', meal: 'lunch', rid: 'r9', made: 1, eaten: 1, amounts: {}, variants: { 'optimel drinkyoghurt peer': own.body.key } });
+  const back = await call('POST', '/api/counter/product/move', { key: own.body.key, k: 'peer', label: 'Peer', food_id: peer.food.id });
+  assert.equal(back.body.key, drink.key);
+  assert.equal(back.body.variants.find((v) => v.key === drink.key).fits, true);
+  assert.equal((await entry('mv1')).k, 'peer');
+  assert.deepEqual((await entry('mv2')).variants, { 'optimel drinkyoghurt peer': drink.key });
+  assert.equal((await call('PATCH', '/api/counter/product', { key: peer.key, fits: true })).body.variants.find((v) => v.key === peer.key).fits, true);
+});
+
 test('serving sizes as ah.nl writes them', () => {
   for (const [s, g] of [['25.0 Gram', 25], ['1 broodje (60 g)', 60], ['200 Milliliter', 200], ['0.25 Liter', 250], ['20 cl', 200], ['2 stuks', null], [null, null]]) assert.equal(weightOf(s), g, String(s));
   const table = [{ servingSize: '100.0 Gram' }];

@@ -355,6 +355,7 @@ async function counterRoute(req, res, pathname, search) {
     const r = await lookupBarcode(ean, counter.byBarcode(ean), (q) => counter.search(q).items);
     return sendJson(res, 200, { ...r, ah: counter.markOwn(r.ah), ahLike: counter.markOwn(r.ahLike) });
   }
+  if (rest === '/product/move' && req.method === 'POST') return sendJson(res, 200, counter.moveProduct(await jsonBody(req)));
   if (rest === '/product') {
     if (req.method === 'PATCH') return sendJson(res, 200, counter.editProduct(await jsonBody(req)));
     only('POST');

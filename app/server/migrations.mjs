@@ -137,7 +137,33 @@ export const MIGRATIONS = [
     id: '009_taste_products',
     run: (db) => giveOwnFood(db, tasteOnly),
   },
+  {
+    // You said that a product belongs where it is filed, so the product page stops asking.
+    id: '010_product_fits',
+    run(db) {
+      const cols = new Set(db.prepare('PRAGMA table_info(food_source)').all().map((c) => c.name));
+      if (cols.size && !cols.has('fits')) db.exec('ALTER TABLE food_source ADD COLUMN fits INTEGER NOT NULL DEFAULT 0');
+    },
+  },
 ];
+
+/**
+ * Meals and picks of every user go along with a product that moved from variant `from` to `to`. A loose product
+ * in a meal becomes `key` (shown as `name`). A recipe that used it forgets it, or with `keep` has it under its new key.
+ */
+export function follow(db, { from, to, key, name, keep = false }) {
+  for (const e of db.prepare('SELECT id, food_key, variants FROM counter_entry WHERE instr(variants, ?) > 0').all(JSON.stringify(from))) {
+    const v = JSON.parse(e.variants);
+    if (e.food_key && v[e.food_key] === from) db.prepare('UPDATE counter_entry SET food_key = ?, food_label = ?, variants = ? WHERE id = ?').run(key, name, JSON.stringify({ [key]: to }), e.id);
+    else {
+      for (const k of Object.keys(v)) if (v[k] === from) { if (keep) v[k] = to; else delete v[k]; }
+      db.prepare('UPDATE counter_entry SET variants = ? WHERE id = ?').run(JSON.stringify(v), e.id);
+    }
+  }
+  for (const u of db.prepare('SELECT user_id FROM counter_ingredient WHERE variant = ?').all(from))
+    db.prepare(`INSERT INTO counter_ingredient (user_id, ing_key, variant) VALUES (?,?,?) ON CONFLICT(user_id, ing_key) DO UPDATE SET variant = excluded.variant`).run(u.user_id, key, to);
+  db.prepare('UPDATE counter_ingredient SET variant = ? WHERE variant = ?').run(keep ? to : null, from);
+}
 
 /** Products for which `stray(product, food)` holds get a food of their own; meals that count them follow, and the ingredient forgets them. */
 function giveOwnFood(db, stray) {
@@ -158,17 +184,7 @@ function giveOwnFood(db, stray) {
     const from = `${s.root}:${s.source}:${s.source_ref ?? ''}`;
     const to = `${food}:${s.source}:${s.source_ref ?? ''}`;
     const key = name.toLowerCase();
-    for (const e of db.prepare('SELECT id, food_key, variants FROM counter_entry WHERE instr(variants, ?) > 0').all(JSON.stringify(from))) {
-      const v = JSON.parse(e.variants);
-      if (e.food_key && v[e.food_key] === from) db.prepare('UPDATE counter_entry SET food_key = ?, food_label = ?, variants = ? WHERE id = ?').run(key, name, JSON.stringify({ [key]: to }), e.id);
-      else {
-        for (const k of Object.keys(v)) if (v[k] === from) delete v[k];
-        db.prepare('UPDATE counter_entry SET variants = ? WHERE id = ?').run(JSON.stringify(v), e.id);
-      }
-    }
-    for (const u of db.prepare('SELECT user_id FROM counter_ingredient WHERE variant = ?').all(from))
-      db.prepare(`INSERT INTO counter_ingredient (user_id, ing_key, variant) VALUES (?,?,?) ON CONFLICT(user_id, ing_key) DO UPDATE SET variant = excluded.variant`).run(u.user_id, key, to);
-    db.prepare('UPDATE counter_ingredient SET variant = NULL WHERE variant = ?').run(from);
+    follow(db, { from, to, key, name });
   }
 }
 

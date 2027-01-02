@@ -1,6 +1,7 @@
 // Caloriënteller storage and the product lookups it needs. Lives in the same
 // SQLite database as the nutrition data (foods.db); its tables come from
 // migrations.mjs. All plan data is per Mealie user.
+import { follow } from './migrations.mjs';
 import { nameSimilarity, NutritionError, simTokens } from './nutrition.mjs';
 
 const MEALS = new Set(['ontbijt', 'lunch', 'diner', 'snack']);
@@ -269,7 +270,7 @@ export function createCounter(db, nutrition) {
     if (!nutrition) throw new CounterError(503, 'no nutrition database');
   };
   const srcCols = nutrition ? new Set(db.prepare('PRAGMA table_info(food_source)').all().map((c) => c.name)) : new Set();
-  const extra = `${srcCols.has('unsatfat') ? 's.unsatfat' : 'NULL AS unsatfat'}, ${srcCols.has('edited') ? 's.edited' : '0 AS edited'}, ${srcCols.has('serving_g') ? 's.serving_g' : 'NULL AS serving_g'},`;
+  const extra = `${srcCols.has('unsatfat') ? 's.unsatfat' : 'NULL AS unsatfat'}, ${srcCols.has('edited') ? 's.edited' : '0 AS edited'}, ${srcCols.has('serving_g') ? 's.serving_g' : 'NULL AS serving_g'}, ${srcCols.has('fits') ? 's.fits' : '0 AS fits'},`;
   const p = nutrition ? {
     roots: db.prepare(`SELECT f.id, f.name, f.brand,
         (SELECT SUM(g.times_logged) FROM food g WHERE g.id = f.id OR g.merged_into = f.id) AS logs
@@ -293,6 +294,16 @@ export function createCounter(db, nutrition) {
     setUnsat: null,
     setServing: srcCols.has('serving_g') ? db.prepare(`UPDATE food_source SET serving_g = ?
       WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?) AND source = ? AND source_ref IS ?`) : null,
+    setFits: srcCols.has('fits') ? db.prepare(`UPDATE food_source SET fits = ?
+      WHERE food_id IN (SELECT food_id FROM food_root WHERE root_id = ?) AND source = ? AND source_ref IS ?`) : null,
+    rowsOf: db.prepare(`SELECT s.id, s.food_id FROM food_source s JOIN food_root r ON r.food_id = s.food_id
+      WHERE r.root_id = ? AND s.source = ? AND s.source_ref IS ?`),
+    members: db.prepare('SELECT food_id AS id FROM food_root WHERE root_id = ?'),
+    moveRow: db.prepare('UPDATE food_source SET food_id = ? WHERE id = ?'),
+    dropRow: db.prepare('DELETE FROM food_source WHERE id = ?'),
+    dropEmpty: db.prepare(`DELETE FROM food WHERE id = ? AND slug LIKE 'keukenkast-%' AND merged_into IS NULL
+      AND NOT EXISTS (SELECT 1 FROM food m WHERE m.merged_into = food.id) AND NOT EXISTS (SELECT 1 FROM food_source s WHERE s.food_id = food.id)
+      AND NOT EXISTS (SELECT 1 FROM food_source_gone g WHERE g.food_id = food.id)`),
     byGtin: db.prepare(`SELECT DISTINCT r.root_id AS root FROM food_source s JOIN food_root r ON r.food_id = s.food_id
       WHERE s.gtin IS NOT NULL AND ltrim(s.gtin, '0') = ? AND s.kcal IS NOT NULL`),
     hasAh: db.prepare("SELECT 1 FROM food_source WHERE source = 'ah' AND source_ref = ? AND kcal IS NOT NULL LIMIT 1"),
@@ -328,6 +339,7 @@ export function createCounter(db, nutrition) {
     fav: !!s.favorite,
     approved: !!s.approved,
     edited: !!s.edited,
+    fits: !!s.fits,
     gtin: s.gtin ?? null,
     serving: s.serving_g ?? null,
     more: { sugar: s.sugar ?? null, fiber: s.fiber ?? null, satfat: s.satfat ?? null, unsatfat: s.unsatfat ?? null },
@@ -587,10 +599,11 @@ export function createCounter(db, nutrition) {
     const ref = m[3] === '' ? null : m[3];
     const done = () => {
       if (b.serving_g !== undefined) setServing(`${root}:${m[2]}:${m[3]}`, b.serving_g);
+      if (b.fits !== undefined) p.setFits?.run(b.fits ? 1 : 0, root, m[2], ref);
       invalidate();
       return { key: `${root}:${m[2]}:${m[3]}`, ...foodVariants(root) };
     };
-    if (b.kcal === undefined && b.serving_g !== undefined) return done();
+    if (b.kcal === undefined && (b.serving_g !== undefined || b.fits !== undefined)) return done();
     const macros = {
       kcal: num(b.kcal, 'kcal', { max: 1000 }),
       carb: num(b.c, 'c', { max: 1000 }),
@@ -608,6 +621,41 @@ export function createCounter(db, nutrition) {
       root, m[2], ref);
     if (!r.changes) throw new CounterError(404, 'no such product');
     return done();
+  }
+
+  /**
+   * Files a product somewhere else: under an ingredient (`food_id`, or a new food for it), or as a product of
+   * its own (`own`). Meals that have it loose follow. Recipes of the ingredient it leaves no longer use it.
+   */
+  function moveProduct(b) {
+    need();
+    const m = /^(\d+):(manual|ah|nevo|yazio):(.*)$/.exec(String(b.key ?? ''));
+    if (!m) bad('bad key');
+    const k = text(b.k, 'k', 200);
+    const label = text(b.label ?? k, 'label', 200);
+    const root = p.rootOf.get(Number(m[1]))?.root;
+    const ref = m[3] === '' ? null : m[3];
+    const rows = root ? p.rowsOf.all(root, m[2], ref) : [];
+    if (!rows.length) throw new CounterError(404, 'no such product');
+    const unit = p.sources.all(root).find((s) => s.source === m[2] && s.source_ref === ref)?.basis_unit;
+    db.exec('BEGIN');
+    try {
+      const to = ensureFood(b.own ? null : b.food_id, label, unit);
+      if (to === root) bad('already there');
+      // There already, as a product can be added twice: that one stays.
+      if (p.rowsOf.all(to, m[2], ref).length) rows.forEach((r) => p.dropRow.run(r.id));
+      else rows.forEach((r, i) => (i ? p.dropRow.run(r.id) : p.moveRow.run(to, r.id)));
+      const key = `${to}:${m[2]}:${m[3]}`;
+      p.setFits?.run(1, to, m[2], ref);
+      for (const f of p.members.all(root)) follow(db, { from: `${f.id}:${m[2]}:${m[3]}`, to: key, key: k, name: label, keep: !b.own });
+      p.dropEmpty.run(root);
+      db.exec('COMMIT');
+      invalidate();
+      return { key, ...foodVariants(to) };
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
   }
 
   /**
@@ -643,5 +691,5 @@ export function createCounter(db, nutrition) {
   /** AH search results, with `own` on those that are already in the database. */
   const markOwn = (items) => items.map((i) => (p?.hasAh.get(String(i.id)) ? { ...i, own: true } : i));
 
-  return { markOwn, byBarcode, serving, load, putRecipe, dropRecipe, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct };
+  return { markOwn, byBarcode, serving, load, putRecipe, dropRecipe, putTargets, putEntry, dropEntry, putDay, variants, search, addProduct, editProduct, moveProduct };
 }

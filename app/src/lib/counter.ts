@@ -52,6 +52,8 @@ export interface Variant {
   fav: boolean;
   approved: boolean;
   edited?: boolean;
+  /** You said it belongs to the ingredient it is filed under. */
+  fits?: boolean;
   gtin?: string | null;
   /** What one serving weighs (ah.nl's Portiegrootte, or what you filled in). Null: not known, 0: AH has none. */
   serving?: number | null;
@@ -767,6 +769,8 @@ export interface NewProduct {
   gtin?: string | null;
   nevo?: string;
   serving_g?: number | null;
+  /** It belongs where it is filed; alone this changes nothing else. */
+  fits?: boolean;
 }
 /** Products just added with a serving: picking one counts one serving, whatever you ate of another brand. */
 const fresh = new Set<string>();
@@ -812,6 +816,25 @@ export async function addProduct({ own, ...p }: NewProduct & { food_id?: number;
 export async function editProduct(k: string, key: string, p: Omit<NewProduct, 'k' | 'label' | 'kind'>) {
   const r = await api<IngInfo & { key: string }>('PATCH', '/api/counter/product', { ...p, key });
   set((s) => ({ info: withFood(s.info, k, r) }));
+  return r.key;
+}
+
+/**
+ * Files a product under another ingredient, or as a product of its own. Loose ones in meals go along, also
+ * the ones on screen here, so no older change that is still waiting puts the old one back.
+ */
+export async function moveProduct(key: string, to: { k: string; label: string; own?: boolean }): Promise<string> {
+  const r = await api<IngInfo & { key: string }>('POST', '/api/counter/product/move', { key, ...to, food_id: to.own ? undefined : state.info[to.k]?.food?.id });
+  const left = (i: IngInfo) => (i.food?.id !== r.food?.id && i.variants.some((v) => v.key === key) ? { ...i, variants: i.variants.filter((v) => v.key !== key) } : i);
+  set((s) => ({
+    info: withFood(Object.fromEntries(Object.entries(s.info).map(([k, i]) => [k, left(i)])), to.k, r),
+    lastVariant: { ...Object.fromEntries(Object.entries(s.lastVariant).filter(([, v]) => v !== key)), [to.k]: r.key },
+  }));
+  // Only an AH number names one product in every food.
+  const has = (e: Entry) => !!e.k && (e.variants[e.k] === key || (key.includes(':ah:') && sameVariant(e.variants[e.k] ?? '', key)));
+  for (const [day, d] of Object.entries(state.days))
+    for (const meal of Object.keys(d) as MealKey[])
+      for (const e of d[meal]) if (has(e)) putEntry(day, meal, { ...e, k: to.k, label: to.label, variants: { [to.k]: r.key } }, false);
   return r.key;
 }
 
