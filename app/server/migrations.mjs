@@ -103,37 +103,7 @@ export const MIGRATIONS = [
     // Loose products were put under any ingredient whose letters occur in their name: "Pasteitjes" under
     // "Ei". Those get a food of their own, meals that count them follow, and the ingredient forgets them.
     id: '004_stray_products',
-    run(db) {
-      const has = db.prepare(`SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='food_source'`).get().n;
-      if (!has) return;
-      const rows = db.prepare(`SELECT s.id, s.source, s.source_ref, s.source_name, s.brand, s.basis_unit, f.name, COALESCE(f.merged_into, f.id) AS root
-        FROM food_source s JOIN food f ON f.id = s.food_id WHERE s.source IN ('ah', 'manual') AND s.source_name IS NOT NULL`).all();
-      const taken = db.prepare('SELECT 1 FROM food WHERE slug = ?');
-      const addFood = db.prepare(`INSERT INTO food (slug, name, class, base_unit, review_state) VALUES (?, ?, 'generic', ?, 'confirmed')`);
-      for (const s of rows) {
-        if (!insideWordOnly(s.source_name, s.name)) continue;
-        const name = s.source_name.replace(/^AH\s+/i, '').trim();
-        const base = `keukenkast-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}`;
-        let slug = base;
-        for (let i = 2; taken.get(slug); i++) slug = `${base}-${i}`;
-        const food = Number(addFood.run(slug, name, s.basis_unit === 'ml' ? 'ml' : 'g').lastInsertRowid);
-        db.prepare('UPDATE food_source SET food_id = ? WHERE id = ?').run(food, s.id);
-        const from = `${s.root}:${s.source}:${s.source_ref ?? ''}`;
-        const to = `${food}:${s.source}:${s.source_ref ?? ''}`;
-        const key = name.toLowerCase();
-        for (const e of db.prepare('SELECT id, food_key, variants FROM counter_entry WHERE instr(variants, ?) > 0').all(JSON.stringify(from))) {
-          const v = JSON.parse(e.variants);
-          if (e.food_key && v[e.food_key] === from) db.prepare('UPDATE counter_entry SET food_key = ?, food_label = ?, variants = ? WHERE id = ?').run(key, name, JSON.stringify({ [key]: to }), e.id);
-          else {
-            for (const k of Object.keys(v)) if (v[k] === from) delete v[k];
-            db.prepare('UPDATE counter_entry SET variants = ? WHERE id = ?').run(JSON.stringify(v), e.id);
-          }
-        }
-        for (const u of db.prepare('SELECT user_id FROM counter_ingredient WHERE variant = ?').all(from))
-          db.prepare(`INSERT INTO counter_ingredient (user_id, ing_key, variant) VALUES (?,?,?) ON CONFLICT(user_id, ing_key) DO UPDATE SET variant = excluded.variant`).run(u.user_id, key, to);
-        db.prepare('UPDATE counter_ingredient SET variant = NULL WHERE variant = ?').run(from);
-      }
-    },
+    run: (db) => giveOwnFood(db, insideWordOnly),
   },
   {
     // What one serving of a product weighs ("Portiegrootte" on ah.nl). NULL: not looked up yet, 0: the shop has none.
@@ -162,7 +132,56 @@ export const MIGRATIONS = [
       food_id INTEGER NOT NULL, source TEXT NOT NULL, source_ref TEXT NOT NULL, data TEXT NOT NULL,
       gone_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (food_id, source, source_ref));`,
   },
+  {
+    // Loose products were also put under an ingredient they only taste of: "Optimel Drinkyoghurt Peer" under "Peer".
+    id: '009_taste_products',
+    run: (db) => giveOwnFood(db, tasteOnly),
+  },
 ];
+
+/** Products for which `stray(product, food)` holds get a food of their own; meals that count them follow, and the ingredient forgets them. */
+function giveOwnFood(db, stray) {
+  const has = db.prepare(`SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='food_source'`).get().n;
+  if (!has) return;
+  const rows = db.prepare(`SELECT s.id, s.source, s.source_ref, s.source_name, s.brand, s.basis_unit, f.name, COALESCE(f.merged_into, f.id) AS root
+    FROM food_source s JOIN food f ON f.id = s.food_id WHERE s.source IN ('ah', 'manual') AND s.source_name IS NOT NULL`).all();
+  const taken = db.prepare('SELECT 1 FROM food WHERE slug = ?');
+  const addFood = db.prepare(`INSERT INTO food (slug, name, class, base_unit, review_state) VALUES (?, ?, 'generic', ?, 'confirmed')`);
+  for (const s of rows) {
+    if (!stray(s.source_name, s.name)) continue;
+    const name = s.source_name.replace(/^AH\s+/i, '').trim();
+    const base = `keukenkast-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}`;
+    let slug = base;
+    for (let i = 2; taken.get(slug); i++) slug = `${base}-${i}`;
+    const food = Number(addFood.run(slug, name, s.basis_unit === 'ml' ? 'ml' : 'g').lastInsertRowid);
+    db.prepare('UPDATE food_source SET food_id = ? WHERE id = ?').run(food, s.id);
+    const from = `${s.root}:${s.source}:${s.source_ref ?? ''}`;
+    const to = `${food}:${s.source}:${s.source_ref ?? ''}`;
+    const key = name.toLowerCase();
+    for (const e of db.prepare('SELECT id, food_key, variants FROM counter_entry WHERE instr(variants, ?) > 0').all(JSON.stringify(from))) {
+      const v = JSON.parse(e.variants);
+      if (e.food_key && v[e.food_key] === from) db.prepare('UPDATE counter_entry SET food_key = ?, food_label = ?, variants = ? WHERE id = ?').run(key, name, JSON.stringify({ [key]: to }), e.id);
+      else {
+        for (const k of Object.keys(v)) if (v[k] === from) delete v[k];
+        db.prepare('UPDATE counter_entry SET variants = ? WHERE id = ?').run(JSON.stringify(v), e.id);
+      }
+    }
+    for (const u of db.prepare('SELECT user_id FROM counter_ingredient WHERE variant = ?').all(from))
+      db.prepare(`INSERT INTO counter_ingredient (user_id, ing_key, variant) VALUES (?,?,?) ON CONFLICT(user_id, ing_key) DO UPDATE SET variant = excluded.variant`).run(u.user_id, key, to);
+    db.prepare('UPDATE counter_ingredient SET variant = NULL WHERE variant = ?').run(from);
+  }
+}
+
+/** The name ends with the food, but something made stands before it: drinkyoghurt with the taste of pear (as `matchIngredient` in src/lib/ingmatch.ts). */
+export function tasteOnly(product, food) {
+  const words = (x) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter((w) => w && !/^\d/.test(w));
+  const stem = (w) => w.replace(/([aeou])\1/g, '$1');
+  const same = (x, y) => x === y || ['s', 'n', 'en', 'eren'].some((e) => x === y + e || y === x + e);
+  const [p, f] = [words(product), words(food)];
+  if (!f.length || p.length <= f.length || p.some((w) => ['en', 'met', 'zonder', 'in', 'op', 'van', 'voor', 'smaak'].includes(w))) return false;
+  if (!f.every((w, i) => same(stem(p[p.length - f.length + i]), stem(w)))) return false;
+  return p.slice(0, -f.length).some((w) => /(yog?hurt|kwark|skyr|kefir|drink|drank|limonade|siroop|sap|nectar|smoothie|shake|thee|frisdrank|vla|pudding|mousse|toetje|dessert|roomijs|waterijs|koek|koeken|koekjes?|biscuits?|wafels?|reep|repen|chips|crackers?|snoep|taart|cake|muffins?|jam|confiture|knijpfruit|soep|saus|dressing|muesli|granola|cruesli)$|^ijs$/.test(w));
+}
 
 /** The food's name occurs in the product's name, but only in the middle of a word ("ei" in "Pasteitjes"). */
 export function insideWordOnly(product, food) {

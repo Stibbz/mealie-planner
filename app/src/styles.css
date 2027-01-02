@@ -1757,3 +1757,9 @@ button.brand { min-height: 44px; border-radius: 12px; }
 .content, .sheet, .onb { overflow-wrap: break-word; }
 .lrow-l, .krow *, .wrec-t, .llist b { min-width: 0; overflow-wrap: anywhere; }
 .llist svg, .gh-t svg { flex: none; }
+
+/* Is what you tapped one of your ingredients, or a product of its own? Under its row. */
+.same-q { display: grid; gap: 12px; margin: 0 10px 12px; padding: 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); }
+.same-q p { display: grid; gap: 4px; margin: 0; font-size: 15px; color: var(--text); } .same-q p span { font-size: 13px; color: var(--text-2); }
+.same-b { display: grid; gap: 8px; } .ap-ah > .vadd-l .same-q { margin-left: 0; margin-right: 0; }
+.desk .same-b { grid-template-columns: 1fr 1fr; }

@@ -795,9 +795,11 @@ function withFood(info: CState['info'], k: string, { food, piece, variants }: In
   const same = Object.keys(info).filter((x) => x !== k && food && info[x].food?.id === food.id);
   return { ...info, ...Object.fromEntries([k, ...same].map((x) => [x, { ...info[x], food, piece, variants }])) };
 }
-/** Adds a product to the database for this ingredient and makes it the pick. Returns its variant key. */
-export async function addProduct(p: NewProduct & { food_id?: number }): Promise<string> {
-  const food_id = p.food_id ?? state.info[p.k]?.food?.id;
+/** Adds a product to the database for this ingredient and makes it the pick. Returns its variant key. `own`: it is no ingredient you have, so it gets its own food. */
+export async function addProduct({ own, ...p }: NewProduct & { food_id?: number; own?: boolean }): Promise<string> {
+  const food = state.info[p.k]?.food;
+  // A product of its own stays out of a food that only looks like it ("Drinkyoghurt" under "Yoghurt").
+  const food_id = p.food_id ?? (own && food?.name.trim().toLowerCase() !== p.label.trim().toLowerCase() ? undefined : food?.id);
   const r = await api<IngInfo & { key: string }>('POST', '/api/counter/product', { ...p, food_id });
   if (p.serving_g) fresh.add(r.key);
   set((s) => ({
@@ -822,9 +824,9 @@ export function moreOf(v: Variant) {
 }
 
 /** Picks a product that already exists in the database (another food's variant, or a NEVO entry). */
-export async function adoptVariant(k: string, label: string, v: Variant): Promise<string> {
+export async function adoptVariant(k: string, label: string, v: Variant, own?: boolean): Promise<string> {
   const m = /^(\d+):/.exec(v.key);
-  if (v.key.startsWith('n:')) return addProduct({ k, label, kind: 'nevo', nevo: v.key.slice(2) });
+  if (v.key.startsWith('n:')) return addProduct({ k, label, own, kind: 'nevo', nevo: v.key.slice(2) });
   if (m) {
     // Another food's product: copy it onto this ingredient's food so it shows up next to the others.
     if (state.info[k]?.food?.id === Number(m[1])) return v.key;

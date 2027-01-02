@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { insideWordOnly, migrate } from '../migrations.mjs';
+import { insideWordOnly, migrate, tasteOnly } from '../migrations.mjs';
 import { servingGrams, weightOf } from '../ah.mjs';
 import { likeness } from '../barcode.mjs';
 import { buildFoods } from './fixture.mjs';
@@ -374,6 +374,31 @@ test('a product filed under an ingredient that is only letters in its name gets 
   assert.deepEqual(e('loose'), { food_key: key, food_label: 'Jos Poell Pasteitjes traditioneel', variants: JSON.stringify({ [key]: `${own}:ah:1` }) });
   assert.equal(e('recipe').variants, JSON.stringify({ melk: '9:ah:3' }));
   assert.deepEqual({ ...db.prepare("SELECT variant, grams FROM counter_ingredient WHERE ing_key = 'ei'").get() }, { variant: null, grams: 50 });
+  db.close();
+});
+
+test('a product that only tastes of an ingredient gets its own food', () => {
+  assert.ok(tasteOnly('Optimel Drinkyoghurt Peer', 'Peer'));
+  assert.ok(tasteOnly('Optimel Proteïne drinkyoghurt perzik peer', 'Peer'));
+  for (const [p, f] of [['AH Conference peren', 'Peer'], ['Optimel Drinkyoghurt', 'Drinkyoghurt'], ['Magere kwark', 'Kwark'], ['Yoghurt met peer', 'Peer'], ['Wijn azijn', 'Azijn'], ['Prei', 'Ei']]) assert.ok(!tasteOnly(p, f), p);
+  const file = join(dir, 'taste.db');
+  buildFoods(file);
+  const db = new DatabaseSync(file);
+  migrate(db);
+  db.exec("DELETE FROM app_migration WHERE id = '009_taste_products'");
+  const peer = Number(db.prepare("INSERT INTO food (slug, name, class, base_unit, review_state) VALUES ('peer-t', 'Peer', 'generic', 'g', 'confirmed')").run().lastInsertRowid);
+  const put = db.prepare("INSERT INTO food_source (food_id, source, source_ref, source_name, brand, kcal) VALUES (?, 'ah', ?, ?, ?, 40)");
+  put.run(peer, '1', 'Optimel Drinkyoghurt Peer', 'Optimel');
+  put.run(peer, '2', 'AH Conference peren', 'AH');
+  db.prepare("INSERT INTO counter_ingredient (user_id, ing_key, variant) VALUES ('u', 'peer', ?)").run(`${peer}:ah:1`);
+  db.prepare("INSERT INTO counter_entry (id, user_id, day, meal, food_key, food_label, grams, variants) VALUES ('e', 'u', '2027-01-02', 'ontbijt', 'peer', 'Peer', 200, ?)").run(JSON.stringify({ peer: `${peer}:ah:1` }));
+  assert.deepEqual(migrate(db), ['009_taste_products']);
+  const own = db.prepare("SELECT id FROM food WHERE name = 'Optimel Drinkyoghurt Peer'").get().id;
+  const e = db.prepare("SELECT food_label, variants FROM counter_entry WHERE id = 'e'").get();
+  assert.equal(e.food_label, 'Optimel Drinkyoghurt Peer');
+  assert.equal(JSON.parse(e.variants)['optimel drinkyoghurt peer'], `${own}:ah:1`);
+  assert.equal(db.prepare("SELECT variant FROM counter_ingredient WHERE ing_key = 'peer'").get().variant, null);
+  assert.deepEqual(db.prepare('SELECT source_ref FROM food_source WHERE food_id = ?').all(peer).map((x) => x.source_ref), ['2']);
   db.close();
 });
 

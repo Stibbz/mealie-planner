@@ -32,6 +32,13 @@ const PIECES: [string, number, number, string[]][] = [
   ['blokje', 4, 15, ['bouillon', 'groentebouillon', 'kippenbouillon', 'runderbouillon']],
 ];
 
+/** How to ask whether something is this: "een peer", or "gewoon yoghurt" for what you don't count. */
+export function askName(label: string): string {
+  const l = label.trim().toLowerCase();
+  const hit = PIECES.find(([one, , , names]) => names[0] === one && names.includes(l));
+  return hit ? `een ${hit[0]}` : `gewoon ${l}`;
+}
+
 /** "1 ei is circa 60 g", or "1 portie is circa 150 g" when there is no word for one of it. */
 export function pieceLine(label: string, grams: number): string {
   const words = label.toLowerCase().trim().split(/[\s(,]+/).filter(Boolean);
